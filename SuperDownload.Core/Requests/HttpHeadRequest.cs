@@ -13,6 +13,9 @@ namespace SuperDownload.Core.Requests
         // SearcherValues features underlying SIMD hardware acceleration optimization,
         // delivering extremely high search efficiency.
         // SearchValues 在底层进行了 SIMD 硬件加速优化，查找效率极高。 
+        
+        // Used to sanitize filenames to prevent characters unsupported by Windows.
+        //用于清洗文件名，以防止出现 Windows 不支持的字符。
         private static readonly SearchValues<char> InvalidChars = 
             SearchValues.Create(Path.GetInvalidFileNameChars());
 
@@ -50,7 +53,7 @@ namespace SuperDownload.Core.Requests
             throw new NotImplementedException();
         }
 
-        private string GetFileName(HttpResponseMessage response)
+        private string GetFileName(HttpResponseMessage response, Func<string> fallbackNameStrategy)
         {
             throw new NotImplementedException();
         }
