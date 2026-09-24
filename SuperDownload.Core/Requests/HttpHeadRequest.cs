@@ -3,20 +3,23 @@ using System.Net.Http.Headers;
 using System.Net.Http;
 using System;
 using System.Buffers;
+using System.Text.RegularExpressions;
+using System.Web;
+using SuperDownload.Core.Strings;
 
 namespace SuperDownload.Core.Requests
 {
     public class HttpHeadRequest
     {
         private readonly HttpClient _httpClient;
-        
+
         // SearcherValues features underlying SIMD hardware acceleration optimization,
         // delivering extremely high search efficiency.
         // SearchValues 在底层进行了 SIMD 硬件加速优化，查找效率极高。 
-        
+
         // Used to sanitize filenames to prevent characters unsupported by Windows.
         //用于清洗文件名，以防止出现 Windows 不支持的字符。
-        private static readonly SearchValues<char> InvalidChars = 
+        private static readonly SearchValues<char> InvalidChars =
             SearchValues.Create(Path.GetInvalidFileNameChars());
 
         public HttpHeadRequest(HttpClient httpClient)
@@ -50,18 +53,143 @@ namespace SuperDownload.Core.Requests
 
         private HttpHeadRequestItem ParseResponse(string url, HttpResponseMessage response)
         {
-            throw new NotImplementedException();
+            return new HttpHeadRequestItem()
+            {
+                Url = url,
+                FileName = GetFileName(response)
+            };
         }
 
-        private string GetFileName(HttpResponseMessage response, Func<string> fallbackNameStrategy)
+        private string GetFileName(HttpResponseMessage response, Func<string>? fallbackNameStrategy = null)
         {
-            throw new NotImplementedException();
+            ArgumentNullException.ThrowIfNull(response);
+
+            string? fileName = null;
+
+            // 1. Attempt to retrieve the filename from the Content-Disposition header
+            // 1. 尝试从 Content-Disposition 标头获取文件名
+            ContentDispositionHeaderValue? disposition = response.Content.Headers.ContentDisposition;
+            if (disposition != null)
+            {
+                // Prioritize obtaining UTF-8 encoded filenames (filename*) that comply with RFC 5987
+                // 优先获取符合 RFC 5987 规范的 UTF-8 编码文件名 (filename*)
+                if (!string.IsNullOrWhiteSpace(disposition.FileNameStar))
+                {
+                    fileName = disposition.FileNameStar;
+                }
+                // Select the standard filename
+                // 次选择普通的 filename
+                else if (!string.IsNullOrWhiteSpace(disposition.FileName))
+                {
+                    fileName = disposition.FileName;
+                }
+            }
+
+            // Some non-compliant servers may have manually crafted the `Content-Disposition` header;
+            // use regular expressions to perform secondary extraction.
+            // 某些不规范服务器可能手写了 Content-Disposition 标头，使用正则二次挖掘
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                bool hasHeader =
+                    response.Content.Headers.NonValidated.TryGetValues("Content-Disposition", out var values);
+                string? rawDisposition = hasHeader ? string.Join("; ", values) : null;
+
+                if (!string.IsNullOrEmpty(rawDisposition))
+                {
+                    fileName = ExtractFileNameFromRawHeader(rawDisposition);
+                }
+            }
+
+            // 2. If not found in the headers, attempt to extract it from the final request URL (accounting for redirects)
+            // 2. 如果 Header 中未找到，尝试从最终请求的 URL (考虑了重定向) 中截取
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                Uri? requestUri = response.RequestMessage?.RequestUri;
+                if (requestUri != null)
+                {
+                    // Get the last segment of the absolute URL path.
+                    // 获取 URL 绝对路径中的最后一段
+                    string path = requestUri.AbsolutePath;
+                    string rawFileName = Path.GetFileName(path);
+
+                    if (!string.IsNullOrWhiteSpace(rawFileName))
+                    {
+                        // URL decoding (e.g., converting %20 back to a space)
+                        // URL 解码（例如将 %20 还原为空格）
+                        fileName = HttpUtility.UrlDecode(rawFileName);
+                    }
+                }
+            }
+
+            // 3. Clean up invalid file characters early before evaluating fallback
+            // 3. 在兜底前先行清洗非法字符（防止清洗后变为空串）
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                fileName = CleanFileName(fileName);
+            }
+
+            // 4. Fallback handling: If it still hasn't been retrieved or became invalid, use fallback strategy
+            // 4. 兜底处理：如果仍未获取到（或清理完变为空），使用兜底文件名
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                fallbackNameStrategy ??= FallbackNameStrategies.Default;
+                fileName = CleanFileName(fallbackNameStrategy());
+            }
+
+            return fileName;
+        }
+
+        // Extract the filename from a non-standard header using regular expressions
+        // 使用正则表达式提取不规范标头中的 filename
+        private string? ExtractFileNameFromRawHeader(string? rawHeader)
+        {
+            // 匹配 filename*=utf-8''xxxx 或 filename="xxxx"
+            var matchStar = Regex.Match(rawHeader, @"filename\*=utf-8''([^;\s]+)", RegexOptions.IgnoreCase);
+            if (matchStar.Success)
+            {
+                return HttpUtility.UrlDecode(matchStar.Groups[1].Value);
+            }
+
+            var matchNormal = Regex.Match(rawHeader, @"filename=""?([^"";\s]+)""?", RegexOptions.IgnoreCase);
+            if (matchNormal.Success)
+            {
+                return matchNormal.Groups[1].Value;
+            }
+
+            return null;
+        }
+
+        private static string CleanFileName(string fileName)
+        {
+            // Strip quotes and surrounding whitespace
+            // 剥离引号和前后空白符
+            fileName = fileName.Trim().Trim('"').Trim('\'');
+
+            // 2. If it does not contain illegal characters, return immediately.
+            // 2. 如果不包含非法字符，直接返回
+            if (!fileName.AsSpan().ContainsAny(InvalidChars))
+            {
+                return fileName;
+            }
+
+            // 3. When illegal characters are present, convert to `char` data to perform the replacement.
+            // 3. 存在非法字符时，转为 char 数据进行替换
+            char[] chars = fileName.ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (InvalidChars.Contains(chars[i]))
+                {
+                    chars[i] = '_';
+                }
+            }
+
+            return fileName;
         }
     }
 
     public class HttpHeadRequestItem
     {
-        public string Url { get; init; }
+        public string? Url { get; init; }
 
         public string? ContentType { get; init; }
         public string? FileName { get; init; }
@@ -79,5 +207,46 @@ namespace SuperDownload.Core.Requests
 
         public string? HttpHeaders { get; init; }
         public HttpResponseHeader? HttpRawResponseHeader { get; init; }
+
+        public string FileSize => ToReadableFileSize(true);
+
+        private static readonly string[] SizeSuffixes = { "B", "KB", "MB", "GB", "TB", "PB" };
+
+        /// <summary>
+        /// 将字节大小格式化为最易读的单位字符串(Human Readable File Size)
+        /// </summary>
+        /// <param name="bytes">可空字节数(Nullable Bytes)</param>
+        /// <param name="useBinary">true 使用 1024 进位(KiB/MiB)，false 使用 1000 进位(KB/MB)</param>
+        /// <summary>
+        /// 将 ContentLength 格式化为最易读的单位字符串(Human Readable File Size)
+        /// </summary>
+        /// <param name="useBinary">true 使用 1024 进位(KiB/MiB)，false 使用 1000 进位(KB/MB)</param>
+        public string ToReadableFileSize(bool useBinary = true)
+        {
+            if (!ContentLength.HasValue || ContentLength.Value < 0)
+                return "未知(Unknown)";
+
+            long bytes = ContentLength.Value;
+
+            if (bytes == 0)
+                return "0 B";
+
+            double unitBase = useBinary ? 1024.0 : 1000.0;
+
+            // 小于 1 KB 的情况，无需计算 Log，直接返回 B
+            if (bytes < unitBase)
+                return $"{bytes} B";
+
+            // 计算对应的单位索引
+            int i = (int)Math.Floor(Math.Log(bytes, unitBase));
+
+            // 边界防护：防止超过数组上限
+            if (i >= SizeSuffixes.Length)
+                i = SizeSuffixes.Length - 1;
+
+            double size = bytes / Math.Pow(unitBase, i);
+
+            return $"{size:N2} {SizeSuffixes[i]}";
+        }
     }
 }
