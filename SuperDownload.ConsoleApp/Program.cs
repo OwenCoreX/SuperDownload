@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks.Sources;
+﻿using System.Reflection.Metadata;
+using System.Threading.Tasks.Sources;
 using SuperDownload.Core;
 using SuperDownload.Core.Requests;
 
@@ -15,6 +16,9 @@ public class Program
         
         HttpHeadRequestItem headRequestItem = await headRequest.GetHeadAsync(testUrl, cts.Token);
         
-        
+        var info = string.Join("\n", headRequestItem.GetType().GetProperties()
+            .Select(p => $"{p.Name}: {p.GetValue(headRequestItem)}"));
+
+        Console.WriteLine(info);
     }
 }
