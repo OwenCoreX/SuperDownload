@@ -38,7 +38,7 @@ namespace SuperDownload.Core.Requests
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken);
 
-                return ParseResponse(url, response);
+                return await ParseResponse(url, response);
             }
             catch (Exception exception)
             {
@@ -51,14 +51,88 @@ namespace SuperDownload.Core.Requests
             }
         }
 
-        private HttpHeadRequestItem ParseResponse(string url, HttpResponseMessage response)
+        private async Task<HttpHeadRequestItem> ParseResponse(string url, HttpResponseMessage response)
         {
             return new HttpHeadRequestItem()
             {
                 Url = url,
                 FileName = GetFileName(response),
-                ContentLength = response.Content.Headers.ContentLength,
+                ContentLength = GetContentLength(response),
+                SupportsRange = await SupportsRangeAsync(response, url)
             };
+        }
+
+        private async Task<bool> SupportsRangeAsync(HttpResponseMessage? response,
+            string url, CancellationToken  cancellationToken = default)
+        {
+            if (response == null)
+                return false;
+            
+            // 检查 1：状态码直接是 206 Partial Content
+            if (response.StatusCode == HttpStatusCode.PartialContent)
+                return true;
+            
+            // 检查 2：响应头中包含了 Accept-Ranges: bytes
+            if (response.Headers.AcceptRanges?.Contains("bytes") == true)
+                return true;
+            
+            // 检查 3：响应体头中存在 Content-Range 信息
+            if (response.Content?.Headers?.ContentRange != null) 
+                return true;
+            
+            // 兜底检测 4：发送真实请求测试响应状态码
+            using var request = new HttpRequestMessage(HttpMethod.Head, url);
+            request.Headers.Range = new RangeHeaderValue(0, 0);
+
+            try
+            {
+                using var responseReal = await _httpClient.SendAsync(
+                    request, 
+                    HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken);
+                
+                // 如果返回 206 Partial Content，说明绝对支持 Range
+                if (responseReal.StatusCode == System.Net.HttpStatusCode.PartialContent)
+                {
+                    return true;
+                }
+
+                // 兜底：如果服务器忽略了 Range 标头返回了 200，但带有 Content-Range 头
+                if (responseReal.Content?.Headers?.ContentRange != null)
+                {
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            
+            return false;
+        }
+        
+        private long? GetContentLength(HttpResponseMessage? response)
+        {
+            if (response == null)
+                return null;
+
+            // 1. 优先读取 Content.Headers
+            if (response.Content?.Headers?.ContentLength is long length)
+            {
+                return length;
+            }
+
+            // 2. 兜底，如果 Content-Length 在 Header 中
+            if (response.Headers.TryGetValues("Content-Length", out var values))
+            {
+                var rawValue = values.FirstOrDefault();
+                if (long.TryParse(rawValue, out var parsedValue))
+                {
+                    return parsedValue;
+                }
+            }
+
+            return null;
         }
 
         private string GetFileName(HttpResponseMessage response, Func<string>? fallbackNameStrategy = null)
