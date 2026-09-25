@@ -27,6 +27,13 @@ namespace SuperDownload.Core.Requests
             _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         }
 
+        /// <summary>
+        /// Send HTTP HEAD request and parse response to get file information
+        /// 发送 HTTP HEAD 请求并解析响应以获取文件信息
+        /// </summary>
+        /// <param name="url">The URL to request</param>
+        /// <param name="cancellationToken">Cancellation token</param>
+        /// <returns>HttpHeadRequestItem with parsed response data</returns>
         public async Task<HttpHeadRequestItem> GetHeadAsync(string url, CancellationToken cancellationToken = default)
         {
             using var request = new HttpRequestMessage(HttpMethod.Head, url);
@@ -65,25 +72,37 @@ namespace SuperDownload.Core.Requests
             };
         }
 
+        /// <summary>
+        /// Check if the server supports Range requests for partial content
+        /// 检查服务器是否支持 Range 请求以获取部分内容
+        /// </summary>
+        /// <param name="response">HTTP response message / HTTP 响应消息</param>
+        /// <param name="url">The URL to check / 要检查的 URL</param>
+        /// <param name="cancellationToken">Cancellation token / 取消令牌</param>
+        /// <returns>True if server supports Range requests, false otherwise / 如果服务器支持 Range 请求则为 True，否则为 False</returns>
         private async Task<bool> SupportsRangeAsync(HttpResponseMessage? response,
             string url, CancellationToken  cancellationToken = default)
         {
             if (response == null)
                 return false;
             
+            // Check 1: Status code is directly 206 Partial Content
             // 检查 1：状态码直接是 206 Partial Content
             if (response.StatusCode == HttpStatusCode.PartialContent)
                 return true;
             
+            // Check 2: Response headers contain Accept-Ranges: bytes
             // 检查 2：响应头中包含了 Accept-Ranges: bytes
             if (response.Headers.AcceptRanges?.Contains("bytes") == true)
                 return true;
             
+            // Check 3: Content-Range information exists in response body headers
             // 检查 3：响应体头中存在 Content-Range 信息
             if (response.Content?.Headers?.ContentRange != null) 
                 return true;
             
-            // 兜底检测 4：发送真实请求测试响应状态码
+            // Fallback check 4: Send actual request to test response status code
+            // 兜底检测 4：发送实际请求以测试响应状态码
             using var request = new HttpRequestMessage(HttpMethod.Head, url);
             request.Headers.Range = new RangeHeaderValue(0, 0);
 
@@ -94,12 +113,14 @@ namespace SuperDownload.Core.Requests
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken);
                 
+                    // If returning 206 Partial Content, Range is definitely supported
                 // 如果返回 206 Partial Content，说明绝对支持 Range
                 if (responseReal.StatusCode == System.Net.HttpStatusCode.PartialContent)
                 {
                     return true;
                 }
 
+                // Fallback: If server ignores Range header and returns 200 but has Content-Range header
                 // 兜底：如果服务器忽略了 Range 标头返回了 200，但带有 Content-Range 头
                 if (responseReal.Content?.Headers?.ContentRange != null)
                 {
@@ -114,17 +135,23 @@ namespace SuperDownload.Core.Requests
             return false;
         }
         
+        /// <summary>
+        /// Get Content-Length header value from response
+        /// 从响应中获取 Content-Length 标头值
+        /// </summary>
         private long? GetContentLength(HttpResponseMessage? response)
         {
             if (response == null)
                 return null;
 
+            // 1. Priority read Content.Headers
             // 1. 优先读取 Content.Headers
             if (response.Content?.Headers?.ContentLength is long length)
             {
                 return length;
             }
 
+            // 2. Fallback, if Content-Length is in Header
             // 2. 兜底，如果 Content-Length 在 Header 中
             if (response.Headers.TryGetValues("Content-Length", out var values))
             {
@@ -138,13 +165,17 @@ namespace SuperDownload.Core.Requests
             return null;
         }
 
+        /// <summary>
+        /// Get filename from response headers, with fallback strategy support
+        /// 从响应标头获取文件名，支持兜底策略
+        /// </summary>
         private string GetFileName(HttpResponseMessage response, Func<string>? fallbackNameStrategy = null)
         {
             ArgumentNullException.ThrowIfNull(response);
 
             string? fileName = null;
 
-            // 1. Attempt to retrieve the filename from the Content-Disposition header
+            // Attempt to retrieve the filename from the Content-Disposition header
             // 1. 尝试从 Content-Disposition 标头获取文件名
             ContentDispositionHeaderValue? disposition = response.Content.Headers.ContentDisposition;
             if (disposition != null)
@@ -264,21 +295,31 @@ namespace SuperDownload.Core.Requests
             return fileName;
         }
 
+        /// <summary>
+        /// Get ETag header value from response
+        /// 从响应中获取 ETag 标头值
+        /// </summary>
         private string? GetETag(HttpResponseMessage? response)
         {
             if (response == null || response.Headers?.ETag == null)
                 return null;
 
             // ETag header value is already properly formatted
+            // ETag 标头值已正确格式化
             return response.Headers.ETag.ToString();
         }
 
+        /// <summary>
+        /// Get Last-Modified header value from response and parse to DateTimeOffset
+        /// 从响应中获取 Last-Modified 标头值并解析为 DateTimeOffset
+        /// </summary>
         private DateTimeOffset? GetLastModified(HttpResponseMessage? response)
         {
             if (response == null || response.Content?.Headers?.LastModified == null)
                 return null;
 
             // TryParse the LastModified header value
+            // 尝试解析 LastModified 标头值
             if (DateTimeOffset.TryParse(response.Content.Headers.LastModified.ToString(), out var result))
             {
                 return result;
@@ -314,13 +355,14 @@ namespace SuperDownload.Core.Requests
         private static readonly string[] SizeSuffixes = { "B", "KB", "MB", "GB", "TB", "PB" };
 
         /// <summary>
+        /// Format byte size to the most readable unit string (Human Readable File Size)
+        /// </summary>
+        /// <param name="bytes">Nullable bytes</param>
+        /// <param name="useBinary">true uses 1024 base (KiB/MiB), false uses 1000 base (KB/MB)</param>
+        /// <summary>
         /// 将字节大小格式化为最易读的单位字符串(Human Readable File Size)
         /// </summary>
         /// <param name="bytes">可空字节数(Nullable Bytes)</param>
-        /// <param name="useBinary">true 使用 1024 进位(KiB/MiB)，false 使用 1000 进位(KB/MB)</param>
-        /// <summary>
-        /// 将 ContentLength 格式化为最易读的单位字符串(Human Readable File Size)
-        /// </summary>
         /// <param name="useBinary">true 使用 1024 进位(KiB/MiB)，false 使用 1000 进位(KB/MB)</param>
         public string ToReadableFileSize(bool useBinary = true)
         {
@@ -334,7 +376,8 @@ namespace SuperDownload.Core.Requests
 
             double unitBase = useBinary ? 1024.0 : 1000.0;
 
-            // 小于 1 KB 的情况，无需计算 Log，直接返回 B
+            // For sizes less than 1 KB, no logarithmic calculation is needed, directly return in bytes
+            // 对于小于 1 KB 的情况，无需计算对数(Log)，直接返回字节(B)
             if (bytes < unitBase)
                 return $"{bytes} B";
 
