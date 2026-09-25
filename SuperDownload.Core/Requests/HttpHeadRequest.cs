@@ -56,7 +56,8 @@ namespace SuperDownload.Core.Requests
             return new HttpHeadRequestItem()
             {
                 Url = url,
-                FileName = GetFileName(response)
+                FileName = GetFileName(response),
+                ContentLength = response.Content.Headers.ContentLength,
             };
         }
 
