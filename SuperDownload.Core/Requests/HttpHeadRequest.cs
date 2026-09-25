@@ -58,7 +58,10 @@ namespace SuperDownload.Core.Requests
                 Url = url,
                 FileName = GetFileName(response),
                 ContentLength = GetContentLength(response),
-                SupportsRange = await SupportsRangeAsync(response, url)
+                SupportsRange = await SupportsRangeAsync(response, url),
+                ETag = GetETag(response),
+                LastModified = GetLastModified(response),
+                HttpStatusCode = response.StatusCode
             };
         }
 
@@ -259,6 +262,29 @@ namespace SuperDownload.Core.Requests
             }
 
             return fileName;
+        }
+
+        private string? GetETag(HttpResponseMessage? response)
+        {
+            if (response == null || response.Headers?.ETag == null)
+                return null;
+
+            // ETag header value is already properly formatted
+            return response.Headers.ETag.ToString();
+        }
+
+        private DateTimeOffset? GetLastModified(HttpResponseMessage? response)
+        {
+            if (response == null || response.Content?.Headers?.LastModified == null)
+                return null;
+
+            // TryParse the LastModified header value
+            if (DateTimeOffset.TryParse(response.Content.Headers.LastModified.ToString(), out var result))
+            {
+                return result;
+            }
+
+            return null;
         }
     }
 
