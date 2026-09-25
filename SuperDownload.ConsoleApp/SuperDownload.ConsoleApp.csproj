@@ -7,4 +7,8 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
 
+    <ItemGroup>
+      <ProjectReference Include="..\SuperDownload.Core\SuperDownload.Core.csproj" />
+    </ItemGroup>
+
 </Project>
