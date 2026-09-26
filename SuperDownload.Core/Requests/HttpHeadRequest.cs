@@ -3,9 +3,11 @@ using System.Net.Http.Headers;
 using System.Net.Http;
 using System;
 using System.Buffers;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
 using SuperDownload.Core.Strings;
+using Microsoft.AspNetCore.StaticFiles;
 
 namespace SuperDownload.Core.Requests
 {
@@ -68,8 +70,37 @@ namespace SuperDownload.Core.Requests
                 SupportsRange = await SupportsRangeAsync(response, url),
                 ETag = GetETag(response),
                 LastModified = GetLastModified(response),
-                HttpStatusCode = response.StatusCode
+                HttpStatusCode = response.StatusCode,
+                MimeType = GetMimeType(response, url),
+                IsSuccess = true,
+                IsDownloadable = IsDownloadableBinaryFile(response),
+                HttpHeadersString = GetHttpHeaderString(response),
+                HttpRawResponseMessage = response
             };
+        }
+
+        private string GetHttpHeaderString(HttpResponseMessage? response)
+        {
+            if (response == null)
+                return string.Empty;
+
+            StringBuilder builder = new StringBuilder();
+
+            // 状态行 (e.g. HTTP/1.1 200 OK)
+            builder.AppendLine($"HTTP/{(response.Version)} {(int)response.StatusCode} {response.ReasonPhrase}");
+            builder.AppendLine();
+
+            builder.AppendLine(response.Headers.ToString());
+            builder.AppendLine();
+
+            if (response.Content is not null)
+            {
+                builder.AppendLine(response.Content.Headers.ToString());
+                builder.AppendLine();
+                builder.AppendLine(response.Content.ToString());
+            }
+
+            return builder.ToString();
         }
 
         /// <summary>
@@ -81,26 +112,26 @@ namespace SuperDownload.Core.Requests
         /// <param name="cancellationToken">Cancellation token / 取消令牌</param>
         /// <returns>True if server supports Range requests, false otherwise / 如果服务器支持 Range 请求则为 True，否则为 False</returns>
         private async Task<bool> SupportsRangeAsync(HttpResponseMessage? response,
-            string url, CancellationToken  cancellationToken = default)
+            string url, CancellationToken cancellationToken = default)
         {
             if (response == null)
                 return false;
-            
+
             // Check 1: Status code is directly 206 Partial Content
             // 检查 1：状态码直接是 206 Partial Content
             if (response.StatusCode == HttpStatusCode.PartialContent)
                 return true;
-            
+
             // Check 2: Response headers contain Accept-Ranges: bytes
             // 检查 2：响应头中包含了 Accept-Ranges: bytes
             if (response.Headers.AcceptRanges?.Contains("bytes") == true)
                 return true;
-            
+
             // Check 3: Content-Range information exists in response body headers
             // 检查 3：响应体头中存在 Content-Range 信息
-            if (response.Content?.Headers?.ContentRange != null) 
+            if (response.Content?.Headers?.ContentRange != null)
                 return true;
-            
+
             // Fallback check 4: Send actual request to test response status code
             // 兜底检测 4：发送实际请求以测试响应状态码
             using var request = new HttpRequestMessage(HttpMethod.Head, url);
@@ -109,11 +140,11 @@ namespace SuperDownload.Core.Requests
             try
             {
                 using var responseReal = await _httpClient.SendAsync(
-                    request, 
+                    request,
                     HttpCompletionOption.ResponseHeadersRead,
                     cancellationToken);
-                
-                    // If returning 206 Partial Content, Range is definitely supported
+
+                // If returning 206 Partial Content, Range is definitely supported
                 // 如果返回 206 Partial Content，说明绝对支持 Range
                 if (responseReal.StatusCode == System.Net.HttpStatusCode.PartialContent)
                 {
@@ -131,10 +162,10 @@ namespace SuperDownload.Core.Requests
             {
                 return false;
             }
-            
+
             return false;
         }
-        
+
         /// <summary>
         /// Get Content-Length header value from response
         /// 从响应中获取 Content-Length 标头值
@@ -304,9 +335,23 @@ namespace SuperDownload.Core.Requests
             if (response == null || response.Headers?.ETag == null)
                 return null;
 
-            // ETag header value is already properly formatted
-            // ETag 标头值已正确格式化
-            return response.Headers.ETag.ToString();
+            // 1. 标准 HTTP ETag
+            string? etag = response.Headers.ETag?.Tag ?? response.Headers.ETag?.ToString();
+
+            // 2. 兜底方案：如果标准 ETag 拿不到，尝试获取对象存储(COS/OSS)自定义的 MD5 标头
+            if (string.IsNullOrEmpty(etag))
+            {
+                if (response.Headers.TryGetValues("X-COS-META-MD5", out var cosMd5Values))
+                {
+                    etag = cosMd5Values.FirstOrDefault();
+                }
+                else if (response.Headers.TryGetValues("x-oss-hash-metamd5", out var ossMd5Values)) // 阿里云 OSS
+                {
+                    etag = ossMd5Values.FirstOrDefault();
+                }
+            }
+
+            return etag;
         }
 
         /// <summary>
@@ -327,13 +372,137 @@ namespace SuperDownload.Core.Requests
 
             return null;
         }
+
+        private string GetMimeType(HttpResponseMessage? response, string url)
+        {
+            if (response == null || response.Content.Headers.ContentType?.MediaType == null)
+                return null;
+
+            // 1. 优先尝试从 HTTP 响应头提取 MIME 类型
+            string? mimeType = response.Content.Headers.ContentType?.MediaType;
+
+            // 2. 如果响应头未返回类型，且不是通用二进制流，才尝试通过文件名后缀推断
+            // application/octet-stream 是 MIME 类型(MIME Type) 中的通用二进制流(Arbitrary Binary Data / Generic Binary Stream)
+            if (string.IsNullOrEmpty(mimeType) || mimeType == "application/octet-stream")
+            {
+                string filename = GetFileName(response);
+
+                if (!string.IsNullOrEmpty(filename))
+                {
+                    var provider = new FileExtensionContentTypeProvider();
+                    if (provider.TryGetContentType(filename, out var inferredMimeType))
+                    {
+                        mimeType = inferredMimeType;
+                    }
+                }
+
+                // 如果 provider 识别出的是 generic octet-stream，且扩展名是 .exe，可以二次纠正：
+
+                //StringComparison.OrdinalIgnoreCase 是 C# 中用于字符串比较(String Comparison)的一个枚举选项，
+                //它的意思是：忽略大小写(IgnoreCase)，按照字符的二进制字节码/序数(Ordinal)逐位进行快速比较。
+                if (mimeType == "application/octet-stream" &&
+                    filename.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    mimeType = "application/x-msdownload";
+                }
+            }
+
+            // 3. 如果还是没匹配到，最后兜底为二进制流
+            string result = !string.IsNullOrWhiteSpace(mimeType)
+                ? mimeType
+                : "application/octet-stream";
+
+            return result;
+        }
+
+        private bool IsDownloadableBinaryFile(HttpResponseMessage? response)
+        {
+            if (response == null)
+                return false;
+
+            // 1. 检查请求是否成功
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            // 2. 检查 Content-Disposition (最明确的下载意图指示)
+            ContentDispositionHeaderValue? contentDisposition = response.Content.Headers.ContentDisposition;
+            if (contentDisposition != null)
+            {
+                // 如果明确标注了 attachment (附件) 或存在文件名，通常就是下载文件
+                if (string.Equals(contentDisposition.DispositionType, "attachment",
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !string.IsNullOrEmpty(contentDisposition.FileName) ||
+                    !string.IsNullOrEmpty(contentDisposition.FileNameStar))
+                {
+                    return true;
+                }
+            }
+
+            // 3. 检查 Content-Type (MIME Type)
+            MediaTypeHeaderValue? contentType = response.Content.Headers.ContentType;
+            if (contentType?.MediaType == null)
+            {
+                // 没有 Content-Type，通常不建议当成合法文件处理
+                return false;
+            }
+
+            string mediaType = contentType.MediaType.ToLowerInvariant();
+
+            // 排除明确的非二进制文本类型 (HTML, JSON, XML, Plain Text 等)
+            string[] nonBinaryMediaTypes = new[]
+            {
+                "text/html",
+                "text/plain",
+                "application/json",
+                "text/json",
+                "application/xml",
+                "text/xml",
+                "application/javascript",
+                "text/javascript",
+                "text/css"
+            };
+
+            if (nonBinaryMediaTypes.Contains(mediaType))
+            {
+                return false;
+            }
+
+            // 明确的通用二进制流类型
+            if (mediaType == "application/octet-stream")
+            {
+                return true;
+            }
+
+            // 匹配常见的二进制文件类别 (如 application/pdf, image/jpeg, audio/mpeg 等)
+            if (mediaType.StartsWith("image/") ||
+                mediaType.StartsWith("audio/") ||
+                mediaType.StartsWith("video/") ||
+                mediaType.StartsWith("font/") ||
+                mediaType.EndsWith("+zip") ||
+                mediaType.EndsWith("+xml") == false && mediaType.StartsWith("application/"))
+            {
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    public enum LengthSizingMode
+    {
+        Unknown = 0, // 未知长度 (Unknown / Indeterminate)
+        Known = 1, // 已知且固定 (Known / Fixed / Bounded)
+        Chunked = 2 // 分块/流式 (Unbounded / Chunked - 潜在可扩展项)
     }
 
     public class HttpHeadRequestItem
     {
         public string? Url { get; init; }
+        public bool IsDownloadable { get; init; }
 
-        public string? ContentType { get; init; }
+        public string? MimeType { get; init; }
         public string? FileName { get; init; }
 
         public long? ContentLength { get; init; }
@@ -347,8 +516,8 @@ namespace SuperDownload.Core.Requests
         public int HttpStatusCodeInt => (int)HttpStatusCode;
         public string? ErrorMessage { get; init; }
 
-        public string? HttpHeaders { get; init; }
-        public HttpResponseHeader? HttpRawResponseHeader { get; init; }
+        public string? HttpHeadersString { get; init; }
+        public HttpResponseMessage? HttpRawResponseMessage { get; init; }
 
         public string FileSize => ToReadableFileSize(true);
 
@@ -367,7 +536,7 @@ namespace SuperDownload.Core.Requests
         public string ToReadableFileSize(bool useBinary = true)
         {
             if (!ContentLength.HasValue || ContentLength.Value < 0)
-                return "未知(Unknown)";
+                return "Unknown";
 
             long bytes = ContentLength.Value;
 
@@ -381,9 +550,11 @@ namespace SuperDownload.Core.Requests
             if (bytes < unitBase)
                 return $"{bytes} B";
 
+            // Calculate the corresponding unit index.
             // 计算对应的单位索引
             int i = (int)Math.Floor(Math.Log(bytes, unitBase));
 
+            // Boundary protection: Prevent exceeding the array's upper bound.
             // 边界防护：防止超过数组上限
             if (i >= SizeSuffixes.Length)
                 i = SizeSuffixes.Length - 1;
