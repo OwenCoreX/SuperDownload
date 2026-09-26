@@ -15,12 +15,12 @@ namespace SuperDownload.Core.Requests
     {
         private readonly HttpClient _httpClient;
 
-        // SearcherValues features underlying SIMD hardware acceleration optimization,
+        // SearchValues features underlying SIMD hardware acceleration optimization,
         // delivering extremely high search efficiency.
-        // SearchValues 在底层进行了 SIMD 硬件加速优化，查找效率极高。 
+        // SearchValues 在底层进行了 SIMD 硬件加速优化，查找效率极高。
 
         // Used to sanitize filenames to prevent characters unsupported by Windows.
-        //用于清洗文件名，以防止出现 Windows 不支持的字符。
+        // 用于清洗文件名，以防止出现 Windows 不支持的字符。
         private static readonly SearchValues<char> InvalidChars =
             SearchValues.Create(Path.GetInvalidFileNameChars());
 
@@ -42,6 +42,8 @@ namespace SuperDownload.Core.Requests
 
             try
             {
+                // Send HTTP HEAD request with response headers read option
+                // 发送 HTTP HEAD 请求，使用响应头读取选项
                 using var response = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
@@ -62,6 +64,8 @@ namespace SuperDownload.Core.Requests
 
         private async Task<HttpHeadRequestItem> ParseResponse(string url, HttpResponseMessage response)
         {
+            // Build HttpHeadRequestItem from response data
+            // 从响应数据构建 HttpHeadRequestItem
             return new HttpHeadRequestItem()
             {
                 Url = url,
@@ -86,15 +90,20 @@ namespace SuperDownload.Core.Requests
 
             StringBuilder builder = new StringBuilder();
 
-            // 状态行 (e.g. HTTP/1.1 200 OK)
+            // Status line (e.g., HTTP/1.1 200 OK)
+            // 状态行（例如：HTTP/1.1 200 OK）
             builder.AppendLine($"HTTP/{(response.Version)} {(int)response.StatusCode} {response.ReasonPhrase}");
             builder.AppendLine();
 
+            // Append response headers
+            // 添加响应头
             builder.AppendLine(response.Headers.ToString());
             builder.AppendLine();
 
             if (response.Content is not null)
             {
+                // Append content headers
+                // 添加内容头
                 builder.AppendLine(response.Content.Headers.ToString());
                 builder.AppendLine();
                 builder.AppendLine(response.Content.ToString());
@@ -182,8 +191,8 @@ namespace SuperDownload.Core.Requests
                 return length;
             }
 
-            // 2. Fallback, if Content-Length is in Header
-            // 2. 兜底，如果 Content-Length 在 Header 中
+            // 2. Fallback: If Content-Length is present in the response headers
+            // 2. 兜底方案：如果 Content-Length 标头在响应头中
             if (response.Headers.TryGetValues("Content-Length", out var values))
             {
                 var rawValue = values.FirstOrDefault();
@@ -206,32 +215,34 @@ namespace SuperDownload.Core.Requests
 
             string? fileName = null;
 
-            // Attempt to retrieve the filename from the Content-Disposition header
-            // 1. 尝试从 Content-Disposition 标头获取文件名
+            // 1. Attempt to retrieve the filename from the Content-Disposition header
+            // 1. 尝试从 Content-Disposition 响应标头中获取文件名
             ContentDispositionHeaderValue? disposition = response.Content.Headers.ContentDisposition;
             if (disposition != null)
             {
-                // Prioritize obtaining UTF-8 encoded filenames (filename*) that comply with RFC 5987
-                // 优先获取符合 RFC 5987 规范的 UTF-8 编码文件名 (filename*)
+                // Prioritize UTF-8 encoded filenames (filename*) compliant with RFC 5987
+                // 优先获取符合 RFC 5987 标准的 UTF-8 编码文件名 (filename*)
                 if (!string.IsNullOrWhiteSpace(disposition.FileNameStar))
                 {
                     fileName = disposition.FileNameStar;
                 }
-                // Select the standard filename
-                // 次选择普通的 filename
+                // Otherwise, use the standard filename parameter
+                // 其次使用标准的 filename 参数
                 else if (!string.IsNullOrWhiteSpace(disposition.FileName))
                 {
                     fileName = disposition.FileName;
                 }
             }
 
-            // Some non-compliant servers may have manually crafted the `Content-Disposition` header;
-            // use regular expressions to perform secondary extraction.
-            // 某些不规范服务器可能手写了 Content-Disposition 标头，使用正则二次挖掘
+            // Some non-compliant servers manually craft the Content-Disposition header;
+            // use regular expressions for secondary extraction as a fallback.
+            // 某些不符合规范的服务器可能会手动构建 Content-Disposition 标头，此时使用正则表达式进行兜底提取
             if (string.IsNullOrWhiteSpace(fileName))
             {
                 bool hasHeader =
                     response.Content.Headers.NonValidated.TryGetValues("Content-Disposition", out var values);
+                // Join header values with semicolon-space separator if available
+                // 如有多个标头值，使用分号加空格连接
                 string? rawDisposition = hasHeader ? string.Join("; ", values) : null;
 
                 if (!string.IsNullOrEmpty(rawDisposition))
@@ -301,12 +312,12 @@ namespace SuperDownload.Core.Requests
 
         private static string CleanFileName(string fileName)
         {
-            // Strip quotes and surrounding whitespace
-            // 剥离引号和前后空白符
+            // Trim leading/trailing whitespace and remove surrounding quotes
+            // 移除首尾空白字符并删除外围引号
             fileName = fileName.Trim().Trim('"').Trim('\'');
 
-            // 2. If it does not contain illegal characters, return immediately.
-            // 2. 如果不包含非法字符，直接返回
+            // 2. If the filename contains no invalid characters, return it directly
+            // 2. 如果文件名不包含非法字符，则直接返回
             if (!fileName.AsSpan().ContainsAny(InvalidChars))
             {
                 return fileName;
@@ -355,16 +366,16 @@ namespace SuperDownload.Core.Requests
         }
 
         /// <summary>
-        /// Get Last-Modified header value from response and parse to DateTimeOffset
-        /// 从响应中获取 Last-Modified 标头值并解析为 DateTimeOffset
+        /// Retrieves the Last-Modified header value from the response and parses it as DateTimeOffset
+        /// 从响应中获取 Last-Modified 标头值并解析为 DateTimeOffset 类型
         /// </summary>
         private DateTimeOffset? GetLastModified(HttpResponseMessage? response)
         {
             if (response == null || response.Content?.Headers?.LastModified == null)
                 return null;
 
-            // TryParse the LastModified header value
-            // 尝试解析 LastModified 标头值
+            // Attempt to parse the LastModified header value
+            // 尝试解析 LastModified 标头的日期时间值
             if (DateTimeOffset.TryParse(response.Content.Headers.LastModified.ToString(), out var result))
             {
                 return result;
@@ -378,11 +389,15 @@ namespace SuperDownload.Core.Requests
             if (response == null || response.Content.Headers.ContentType?.MediaType == null)
                 return null;
 
-            // 1. 优先尝试从 HTTP 响应头提取 MIME 类型
+            // 1. Priority: Attempt to extract the MIME type from HTTP response headers
+            // 1. 优先尝试从 HTTP 响应标头中提取 MIME 类型
             string? mimeType = response.Content.Headers.ContentType?.MediaType;
 
-            // 2. 如果响应头未返回类型，且不是通用二进制流，才尝试通过文件名后缀推断
-            // application/octet-stream 是 MIME 类型(MIME Type) 中的通用二进制流(Arbitrary Binary Data / Generic Binary Stream)
+            // 2. If the response headers do not return a type and it is not a generic binary stream,
+            // attempt to infer the type from the file extension.
+            // application/octet-stream represents the generic binary stream in MIME types
+            // 2. 如果响应标头未返回类型，且不是通用二进制流，则尝试通过文件名扩展名推断
+            // application/octet-stream 是 MIME 类型中的通用二进制流（任意二进制数据）
             if (string.IsNullOrEmpty(mimeType) || mimeType == "application/octet-stream")
             {
                 string filename = GetFileName(response);
@@ -396,10 +411,13 @@ namespace SuperDownload.Core.Requests
                     }
                 }
 
-                // 如果 provider 识别出的是 generic octet-stream，且扩展名是 .exe，可以二次纠正：
+                // If the provider identifies a generic octet-stream and the extension is .exe,
+                // perform a secondary correction to identify it as an executable.
 
-                //StringComparison.OrdinalIgnoreCase 是 C# 中用于字符串比较(String Comparison)的一个枚举选项，
-                //它的意思是：忽略大小写(IgnoreCase)，按照字符的二进制字节码/序数(Ordinal)逐位进行快速比较。
+                // StringComparison.OrdinalIgnoreCase is a C# string comparison option that
+                // performs ordinal (binary) comparison while ignoring case.
+                // StringComparison.OrdinalIgnoreCase 是 C# 中用于字符串比较的枚举选项，
+                // 表示忽略大小写并按字符的二进制序数进行快速比较。
                 if (mimeType == "application/octet-stream" &&
                     filename.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
@@ -407,7 +425,7 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 3. 如果还是没匹配到，最后兜底为二进制流
+            // 3. Final fallback: If still no match, default to binary stream
             string result = !string.IsNullOrWhiteSpace(mimeType)
                 ? mimeType
                 : "application/octet-stream";
@@ -420,17 +438,19 @@ namespace SuperDownload.Core.Requests
             if (response == null)
                 return false;
 
+            // 1. Check if the request was successful
             // 1. 检查请求是否成功
             if (!response.IsSuccessStatusCode)
             {
                 return false;
             }
 
-            // 2. 检查 Content-Disposition (最明确的下载意图指示)
+            // 2. Check Content-Disposition header (indicates explicit download intent)
+            // 2. 检查 Content-Disposition 标头（最明确的下载意图指示）
             ContentDispositionHeaderValue? contentDisposition = response.Content.Headers.ContentDisposition;
             if (contentDisposition != null)
             {
-                // 如果明确标注了 attachment (附件) 或存在文件名，通常就是下载文件
+                // If explicitly marked as attachment or has a filename, it is typically a downloadable file
                 if (string.Equals(contentDisposition.DispositionType, "attachment",
                         StringComparison.OrdinalIgnoreCase) ||
                     !string.IsNullOrEmpty(contentDisposition.FileName) ||
@@ -440,17 +460,19 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 3. 检查 Content-Type (MIME Type)
+            // 3. Check Content-Type header (MIME type)
+            // 3. 检查 Content-Type 标头（MIME 类型）
             MediaTypeHeaderValue? contentType = response.Content.Headers.ContentType;
             if (contentType?.MediaType == null)
             {
-                // 没有 Content-Type，通常不建议当成合法文件处理
+                // If no Content-Type is present, it is generally not advisable to treat it as a valid file
                 return false;
             }
 
             string mediaType = contentType.MediaType.ToLowerInvariant();
 
-            // 排除明确的非二进制文本类型 (HTML, JSON, XML, Plain Text 等)
+            // Exclude clearly non-binary text types (HTML, JSON, XML, Plain Text, etc.)
+            // 排除明确的非二进制文本类型（如 HTML、JSON、XML、纯文本等）
             string[] nonBinaryMediaTypes = new[]
             {
                 "text/html",
@@ -469,13 +491,14 @@ namespace SuperDownload.Core.Requests
                 return false;
             }
 
-            // 明确的通用二进制流类型
+            // Explicit generic binary stream type
             if (mediaType == "application/octet-stream")
             {
                 return true;
             }
 
-            // 匹配常见的二进制文件类别 (如 application/pdf, image/jpeg, audio/mpeg 等)
+            // Match common binary file types (e.g., application/pdf, image/jpeg, audio/mpeg, etc.)
+            // 匹配常见的二进制文件类型（如 application/pdf、image/jpeg、audio/mpeg 等）
             if (mediaType.StartsWith("image/") ||
                 mediaType.StartsWith("audio/") ||
                 mediaType.StartsWith("video/") ||
