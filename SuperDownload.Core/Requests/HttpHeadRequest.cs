@@ -435,22 +435,15 @@ namespace SuperDownload.Core.Requests
 
         private bool IsDownloadableBinaryFile(HttpResponseMessage? response)
         {
-            if (response == null)
-                return false;
-
-            // 1. Check if the request was successful
-            // 1. 检查请求是否成功
-            if (!response.IsSuccessStatusCode)
+            if (response == null || !response.IsSuccessStatusCode)
             {
                 return false;
             }
 
-            // 2. Check Content-Disposition header (indicates explicit download intent)
-            // 2. 检查 Content-Disposition 标头（最明确的下载意图指示）
+            // 1. 检查 Content-Disposition 标头 (Content-Disposition Header)
             ContentDispositionHeaderValue? contentDisposition = response.Content.Headers.ContentDisposition;
             if (contentDisposition != null)
             {
-                // If explicitly marked as attachment or has a filename, it is typically a downloadable file
                 if (string.Equals(contentDisposition.DispositionType, "attachment",
                         StringComparison.OrdinalIgnoreCase) ||
                     !string.IsNullOrEmpty(contentDisposition.FileName) ||
@@ -460,19 +453,32 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 3. Check Content-Type header (MIME type)
-            // 3. 检查 Content-Type 标头（MIME 类型）
+            // 2. 检查 URL 扩展名 (URL File Extension Check - 补漏极佳手段)
+            Uri? requestUri = response.RequestMessage?.RequestUri;
+            if (requestUri != null)
+            {
+                string absolutePath = requestUri.AbsolutePath;
+                string extension = Path.GetExtension(absolutePath).ToLowerInvariant();
+
+                // 如果 URL 包含明显的二进制/可执行文件扩展名
+                string[] binaryExtensions = new[]
+                    { ".exe", ".msi", ".zip", ".tar", ".gz", ".7z", ".rar", ".dmg", ".pkg", ".iso", ".bin" };
+                if (binaryExtensions.Contains(extension))
+                {
+                    return true;
+                }
+            }
+
+            // 3. 检查 Content-Type 标头 (MIME Type Check)
             MediaTypeHeaderValue? contentType = response.Content.Headers.ContentType;
             if (contentType?.MediaType == null)
             {
-                // If no Content-Type is present, it is generally not advisable to treat it as a valid file
                 return false;
             }
 
             string mediaType = contentType.MediaType.ToLowerInvariant();
 
-            // Exclude clearly non-binary text types (HTML, JSON, XML, Plain Text, etc.)
-            // 排除明确的非二进制文本类型（如 HTML、JSON、XML、纯文本等）
+            // 排除明确的非二进制文本类型 (Non-binary Text Types)
             string[] nonBinaryMediaTypes = new[]
             {
                 "text/html",
@@ -491,20 +497,20 @@ namespace SuperDownload.Core.Requests
                 return false;
             }
 
-            // Explicit generic binary stream type
-            if (mediaType == "application/octet-stream")
+            // 显式支持通用的二进制流类型 (Generic Binary Streams)
+            if (mediaType == "application/octet-stream" || mediaType == "binary/octet-stream")
             {
                 return true;
             }
 
-            // Match common binary file types (e.g., application/pdf, image/jpeg, audio/mpeg, etc.)
-            // 匹配常见的二进制文件类型（如 application/pdf、image/jpeg、audio/mpeg 等）
+            // 匹配常见的二进制类型
             if (mediaType.StartsWith("image/") ||
                 mediaType.StartsWith("audio/") ||
                 mediaType.StartsWith("video/") ||
                 mediaType.StartsWith("font/") ||
+                mediaType.StartsWith("binary/") || // 增加 binary/ 通用匹配
                 mediaType.EndsWith("+zip") ||
-                mediaType.EndsWith("+xml") == false && mediaType.StartsWith("application/"))
+                (!mediaType.EndsWith("+xml") && mediaType.StartsWith("application/")))
             {
                 return true;
             }
