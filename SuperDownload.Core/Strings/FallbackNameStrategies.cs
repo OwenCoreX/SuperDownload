@@ -101,6 +101,6 @@
         /// 使用截取的 20 位短 GUID 格式生成兜底文件名。
         /// </summary>
         public static string ShortGuid() =>
-            $"{Guid.NewGuid():N}[..20]{UnknownFileTypeExtension}";
+            $"{Guid.NewGuid().ToString("N")[..20]}{UnknownFileTypeExtension}";
     }
 }
