@@ -590,7 +590,7 @@ namespace SuperDownload.Core.Requests
 
             double size = bytes / Math.Pow(unitBase, i);
 
-            return $"{size:N2} {SizeSuffixes[i]}";
+            return $"{size:N3} {SizeSuffixes[i]}";
         }
     }
 }
