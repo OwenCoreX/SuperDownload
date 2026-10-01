@@ -127,7 +127,7 @@ namespace SuperDownload.Core.Requests
                 return false;
 
             // Check 1: Status code is directly 206 Partial Content
-            // 检查 1：状态码直接是 206 Partial Content
+            // 检查 1：状态码直接是 Transfer-Encoding: chunkedt
             if (response.StatusCode == HttpStatusCode.PartialContent)
                 return true;
 
