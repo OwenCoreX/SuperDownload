@@ -27,5 +27,12 @@
         
         public string? ETag { get; set; }
         public string? Checksum { get; set; } // 该 Chunk 的哈希校验值 (如 MD5/SHA256，可选)
+
+        public Chunk(int index, long startByte, long endByte)
+        {
+            Index = index;
+            StartByte = startByte;
+            EndByte = endByte;
+        }
     }
 }
