@@ -24,6 +24,6 @@ public class HttpHeadRequestItem
     public string? HttpHeadersString { get; init; }
     public HttpResponseMessage? HttpRawResponseMessage { get; init; }
 
-    public string FileSize => Helper.FileHelper.ToReadableFileSize(ContentLength, true);
+    public string FileSize => Helper.FileHelper.ToReadableFileSize(ContentLength);
     
 }
