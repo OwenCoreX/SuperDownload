@@ -1,6 +1,6 @@
 ﻿using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
-using SuperDownload.Core.Helper;
+using SuperDownload.Core.Helpers;
 
 namespace SuperDownload.Core.Models
 {

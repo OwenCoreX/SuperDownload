@@ -1,4 +1,4 @@
-﻿namespace SuperDownload.Core.Helper
+﻿namespace SuperDownload.Core.Helpers
 {
     public static class FileHelper
     {
