@@ -44,5 +44,29 @@
 
             return $"{size:N3} {SizeSuffixes[i]}";
         }
+        
+        /// <summary>
+        /// 用于将下载字节转换成人类可阅读的格式
+        /// </summary>
+        /// <param name="bytesPerSecond">目前下载的字节数 Byte/s</param>
+        /// <returns></returns>
+        public static string FormatSpeed(double bytesPerSecond)
+        {
+            if (bytesPerSecond < 0) bytesPerSecond = 0;
+            
+            // C# 12+ 集合表达式 (Collection Expressions)
+            // 编译器会直接生成对只读元数据内联常量的切片，连 static 数组对象的开销都不需要
+            ReadOnlySpan<string> units = ["Byte/s", "KB/s", "MB/s", "GB/s", "TB/s", "PB/s"];
+            
+            int unitIndex = 0;
+
+            while (bytesPerSecond >= 1024 && unitIndex < units.Length - 1)
+            {
+                bytesPerSecond /= 1024;
+                unitIndex++;
+            }
+
+            return $"{bytesPerSecond:F3} {units[unitIndex]}";
+        }
     }
 }
