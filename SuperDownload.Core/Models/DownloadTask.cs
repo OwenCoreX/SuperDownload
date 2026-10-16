@@ -12,7 +12,7 @@ namespace SuperDownload.Core.Models
         public string DestinationPath { get; init; }
         
         public string FileName { get; set; }
-        public string MineType { get; init; }
+        public string MimeType { get; init; }
 
         public string? Etag { get; set; }
         public DateTime LastModified { get; set; }
@@ -26,6 +26,14 @@ namespace SuperDownload.Core.Models
         public string? ErrorMessage { get; set; }
 
         public List<Chunk>? Chunks { get; set; } = [];
+        
+        public long DownloadBytes => Chunks.Count > 0 ? Chunks.Sum(c => c.DownloadedBytes) : 0;
+
+        public double ProgressPercentage => (ContentLength is > 0)
+            ? Math.Clamp((double)DownloadBytes / ContentLength.Value * 100, 0.0, 100.0)
+            : 0.0;
+
+        public bool IsCompleted => ContentLength > 0 && Chunks.Count > 0 && Chunks.All(c => c.IsCompleted);
 
         public string FileSize => FileHelper.ToReadableFileSize(ContentLength);
     }
