@@ -1,6 +1,8 @@
-﻿using SuperDownload.Core.Chunking;
+﻿using System.Buffers;
+using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
+using SuperDownload.Core.Metrics;
 
 namespace SuperDownload.Core.Models
 {
@@ -18,6 +20,8 @@ namespace SuperDownload.Core.Models
         public DateTime LastModified { get; set; }
 
         public long? ContentLength { get; set; }
+        public long TotalBytes => ContentLength ?? -1;
+        
         public bool SupportsRange { get; init; }
 
         public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
@@ -36,5 +40,27 @@ namespace SuperDownload.Core.Models
         public bool IsCompleted => ContentLength > 0 && Chunks.Count > 0 && Chunks.All(c => c.IsCompleted);
 
         public string FileSize => FileHelper.ToReadableFileSize(ContentLength);
+        
+        public TaskSpeedTracker SpeedTracker { get; } = new();
+        public double SpeedBytesPerSecond => SpeedTracker.CurrentSpeedBps;
+        
+        /// <summary>
+        /// 人类可读的速度格式化输出 (如: 12.50 MB/s)
+        /// </summary>
+        public string FormattedSpeed => FileHelper.FormatSpeed(SpeedBytesPerSecond);
+
+        /// <summary>
+        /// 预计剩余时间 (ETA, Estimated Time of Arrival)
+        /// </summary>
+        public TimeSpan? EstimatedRemainingTime
+        {
+            get
+            {
+                if (TotalBytes <= 0 || SpeedBytesPerSecond <= 0) return null;
+                long remainingBytes = TotalBytes - DownloadBytes;
+                if (remainingBytes <= 0) return TimeSpan.Zero;
+                return TimeSpan.FromSeconds((double)remainingBytes / SpeedBytesPerSecond);
+            }
+        }
     }
 }
