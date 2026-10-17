@@ -22,7 +22,7 @@
         
         public long DownloadedBytes { get; set; }
         public long RemainingBytes => TotalBytes - DownloadedBytes;
-        public bool IsCompleted => DownloadedBytes >= TotalBytes;
+        public bool IsCompleted => TotalBytes > 0 && DownloadedBytes >= TotalBytes;
         
         public int RetryCount { get; set; }
         public string? LastErrorMessage { get; set; }
