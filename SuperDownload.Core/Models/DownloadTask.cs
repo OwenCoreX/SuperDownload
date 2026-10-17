@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+﻿using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
