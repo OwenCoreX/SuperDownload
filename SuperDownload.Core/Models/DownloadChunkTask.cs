@@ -5,7 +5,7 @@ namespace SuperDownload.Core.Models
 {
     public sealed record DownloadChunkTask(
         string Url,
-        Chunk chunk,
+        Chunk Chunk,
         SafeFileHandle FileHandle
     );
 }
