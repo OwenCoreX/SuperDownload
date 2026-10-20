@@ -7,6 +7,7 @@
         Downloading = 2, // 下载中
         Pausing = 3, // 正在暂停 or 刷盘
         Paused = 4, // 已暂停
-        Completed = 5 // 异常 or 失败
+        Completed = 5, // 完成
+        Failed = 6 //失败
     }
 }
