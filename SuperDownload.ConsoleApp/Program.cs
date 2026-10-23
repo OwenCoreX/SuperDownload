@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
+using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 using SuperDownload.Core.Requests;
 
@@ -86,7 +87,7 @@ public class Program
             double speedMB = report.BytesPerSecond / (1024.0 * 1024.0);
             double downloadedMB = report.DownloadedBytes / (1024.0 * 1024.0);
             double totalMB = report.TotalBytes / (1024.0 * 1024.0);
-            
+
             maxSpeedMB = Math.Max(maxSpeedMB, speedMB);
 
             const int barWidth = 16;
@@ -105,11 +106,12 @@ public class Program
             }
 
             // Current elapsed transfer time
-            string elapsedStr = transferStopwatch.IsRunning 
-                ? transferStopwatch.Elapsed.ToString(@"mm\:ss") 
+            string elapsedStr = transferStopwatch.IsRunning
+                ? transferStopwatch.Elapsed.ToString(@"mm\:ss")
                 : "00:00";
 
-            Console.WriteLine($"[{timeStamp}] [#{step++,03}] [{bar}] {report.ProgressPercentage,6:F2}% | {downloadedMB,7:F2} / {totalMB:F2} MB | Speed: {speedMB,6:F2} MB/s | Elapsed: {elapsedStr} | ETA: {etaStr}");
+            Console.WriteLine(
+                $"[{timeStamp}] [#{step++,03}] [{bar}] {report.ProgressPercentage,6:F2}% | {downloadedMB,7:F2} / {totalMB:F2} MB | Speed: {speedMB,6:F2} MB/s | Elapsed: {elapsedStr} | ETA: {etaStr}");
         };
 
         using var cancellationTokenSource = new CancellationTokenSource();
@@ -155,7 +157,8 @@ public class Program
             Console.WriteLine("\n======================= SuperDownload Report =======================");
             Console.WriteLine($"File Name: {task.FileName}");
             Console.WriteLine($"File Size: {headRequestItem.FileSize} ({task.ContentLength:N0} bytes)");
-            Console.WriteLine($"Chunk Count: {task.Chunks?.Count ?? 0}");
+            Console.WriteLine(
+                $"Chunk Count: {task.Chunks?.Count ?? 0} (ChunkSize:{FileHelper.ToReadableFileSize(chunkingStrategy.ChunkSize)}, LastChunkSize:{FileHelper.ToReadableFileSize(chunkingStrategy.LastChunkSize)})");
             Console.WriteLine($"Transfer Duration (实际下载耗时): {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
             Console.WriteLine($"Average Speed (平均传输速度): {avgSpeedMB:F2} MB/s");
             Console.WriteLine($"Peak Speed (最大下载速度): {maxSpeedMB:F2} MB/s");
