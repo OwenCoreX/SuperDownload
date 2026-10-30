@@ -1,6 +1,6 @@
 ﻿using System.Net;
 
-namespace SuperDownload.Core.Engine
+namespace SuperDownload.Core.Models
 {
     public sealed record DownloadOption
     {
