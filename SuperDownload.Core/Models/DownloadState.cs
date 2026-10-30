@@ -1,4 +1,4 @@
-﻿namespace SuperDownload.Core.Engine
+﻿namespace SuperDownload.Core.Models
 {
     public enum DownloadState
     {
