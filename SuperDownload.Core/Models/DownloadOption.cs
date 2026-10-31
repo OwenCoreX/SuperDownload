@@ -22,7 +22,7 @@ namespace SuperDownload.Core.Models
         /// <summary>
         /// 单个 Chunk 遭遇故障时的最大重试次数
         /// </summary>
-        public int MaxRetriesPerChunk { get; init; } = 3;
+        public int MaxConsecutiveRetries { get; init; } = 3;
 
         /// <summary>
         /// 指数退避重试的最大延迟时限
