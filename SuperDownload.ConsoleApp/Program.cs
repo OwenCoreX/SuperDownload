@@ -214,16 +214,16 @@ public class Program
                 : 0.0;
 
             Console.WriteLine("\n======================= SuperDownload Report =======================");
-            Console.WriteLine($"File Name: {task.FileName}");
-            Console.WriteLine($"File Size: {FileHelper.ToReadableFileSize(task.ContentLength)} ({task.ContentLength:N0} bytes)");
+            Console.WriteLine($"FileName(文件名): {task.FileName}");
+            Console.WriteLine($"FileSize(文件大小): {FileHelper.ToReadableFileSize(task.ContentLength)} ({task.ContentLength:N0} bytes)");
             Console.WriteLine(
-                $"Chunk Count: {task.Chunks?.Count ?? 0} (ChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.ChunkSize)}, LastChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.LastChunkSize)}, Stolen: {stealCount})");
-            Console.WriteLine($"Transfer Duration: {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"Average Speed: {FileHelper.FormatSpeed(avgSpeedBps)}");
-            Console.WriteLine($"Peak Speed: {FileHelper.FormatSpeed(maxSpeedBps)}");
-            Console.WriteLine($"Hash Duration: {hashStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"End-to-End Total: {totalStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"SHA-256 Checksum: {sha256}");
+                $"ChunkCount(分块数量): {task.Chunks?.Count ?? 0} (ChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.ChunkSize)}, LastChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.LastChunkSize)}, Stolen: {stealCount})");
+            Console.WriteLine($"TransferDuration(实际下载耗时): {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
+            Console.WriteLine($"AverageSpeed(平均传输速度): {FileHelper.FormatSpeed(avgSpeedBps)}");
+            Console.WriteLine($"PeakSpeed(最大下载速度): {FileHelper.FormatSpeed(maxSpeedBps)}");
+            Console.WriteLine($"HashDuration(哈希计算耗时): {hashStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
+            Console.WriteLine($"End-to-End Total(端到端总耗时): {totalStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
+            Console.WriteLine($"SHA-256 Checksum(SHA-256校验和): {sha256}");
             Console.WriteLine("====================================================================");
 
             Console.ReadKey();
