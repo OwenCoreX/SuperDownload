@@ -10,10 +10,36 @@ namespace SuperDownload.Core.Models
         public string Id { get; init; }
         
         /// <summary>
-        /// 物理文件底层句柄 (供 RandomAccess 执行无锁落盘)
+        /// 物理文件写入句柄 (供 RandomAccess 执行无锁落盘；由调用方打开并持有，本类不负责释放)
         /// </summary>
         public SafeFileHandle FileHandle { get; init; }
-        
+
+        /// <summary>
+        /// 目标文件的绝对物理路径（用于校验和计算及断点续传预检）
+        /// </summary>
+        public string? OutputFilePath { get; init; }
+
+        private long _downloadedBytes;
+
+        /// <summary>
+        /// 当前已成功落盘的字节数 (用于断点续传与进度上报，线程安全)
+        /// </summary>
+        public long DownloadedBytes
+        {
+            get => Interlocked.Read(ref _downloadedBytes);
+            set => Interlocked.Exchange(ref _downloadedBytes, value);
+        }
+
+        /// <summary>
+        /// 线程安全地累加已下载字节数，返回累加后的总字节数
+        /// </summary>
+        public long AddDownloadedBytes(long bytes) => Interlocked.Add(ref _downloadedBytes, bytes);
+
+        /// <summary>
+        /// 是否启用稀疏文件预分配 (避免 NTFS 元数据碎片化)；仅在首次下载时生效
+        /// </summary>
+        public bool EnablePreAllocation { get; init; } = true;
+
         /// <summary>
         /// 目标资源总字节长度 (用于 Content-Range 与分块越界防御)
         /// </summary>

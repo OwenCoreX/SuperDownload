@@ -52,5 +52,23 @@
                     : ChunkState.Downloading;
             }
         }
+
+        public void MarkCompleted()
+        {
+            lock (_syncRoot)
+            {
+                DownloadedBytes = TotalBytes;
+                State = ChunkState.Completed;
+            }
+        }
+
+        public void MarkFailed(string? errorMessage = null)
+        {
+            lock (_syncRoot)
+            {
+                LastErrorMessage = errorMessage;
+                State = ChunkState.Failed;
+            }
+        }
     }
 }
