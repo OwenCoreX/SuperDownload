@@ -23,6 +23,22 @@ namespace SuperDownload.Core.Engine
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
         private readonly object _signalLock = new();
         private TaskCompletionSource _workSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _activeWorkers;
+
+        /// <summary>
+        /// Total number of workers in this pool.
+        /// </summary>
+        public int TotalWorkers => _maxWorkers;
+
+        /// <summary>
+        /// Number of workers currently downloading a chunk or stream.
+        /// </summary>
+        public int ActiveWorkers => Volatile.Read(ref _activeWorkers);
+
+        /// <summary>
+        /// Raised when an idle worker steals an unfinished byte range from another active worker.
+        /// </summary>
+        public event EventHandler<WorkStealEventArgs>? WorkStolen;
 
         public WorkerPoolScheduler(HttpClient? httpClient = null, DownloadOption? downloadOption = null)
         {
@@ -44,7 +60,8 @@ namespace SuperDownload.Core.Engine
 
             for (int i = 0; i < _maxWorkers; i++)
             {
-                _workers[i] = Task.Run(() => WorkLoopAsync(_channel.Reader, _cancellationTokenSource.Token));
+                int workerId = i + 1;
+                _workers[i] = Task.Run(() => WorkLoopAsync(workerId, _channel.Reader, _cancellationTokenSource.Token));
             }
         }
 
@@ -85,13 +102,14 @@ namespace SuperDownload.Core.Engine
             toRelease.TrySetResult();
         }
 
-        private bool TryStealChunk(out DownloadChunkTask? stolenTask)
+        private bool TryStealChunk(int thiefWorkerId, out DownloadChunkTask? stolenTask, out WorkStealEventArgs? stealEvent)
         {
             stolenTask = null;
+            stealEvent = null;
 
             foreach (var job in _activeJobs.Values)
             {
-                if (job.TryStealChunk(_effectiveMinStealChunkSize, out stolenTask))
+                if (job.TryStealChunk(thiefWorkerId, _effectiveMinStealChunkSize, out stolenTask, out stealEvent))
                 {
                     return true;
                 }
@@ -109,6 +127,7 @@ namespace SuperDownload.Core.Engine
             var ct = linkedCts.Token;
 
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_downloadOption.BufferSize);
+            Interlocked.Increment(ref _activeWorkers);
             try
             {
                 for (int retryCount = 1; ; retryCount++)
@@ -161,11 +180,12 @@ namespace SuperDownload.Core.Engine
             }
             finally
             {
+                Interlocked.Decrement(ref _activeWorkers);
                 ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 
-        private async Task WorkLoopAsync(ChannelReader<DownloadChunkTask> channelReader, CancellationToken schedulerToken)
+        private async Task WorkLoopAsync(int workerId, ChannelReader<DownloadChunkTask> channelReader, CancellationToken schedulerToken)
         {
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_downloadOption.BufferSize);
 
@@ -179,14 +199,21 @@ namespace SuperDownload.Core.Engine
                     // 1. 优先消费 Channel 中待执行的工单
                     if (channelReader.TryRead(out var task))
                     {
-                        await ProcessChunkTaskAsync(task, buffer, schedulerToken).ConfigureAwait(false);
+                        await ProcessChunkTaskAsync(workerId, task, buffer, schedulerToken).ConfigureAwait(false);
                         continue;
                     }
 
                     // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间
-                    if (_downloadOption.EnableWorkStealing && TryStealChunk(out var stolenTask) && stolenTask != null)
+                    if (_downloadOption.EnableWorkStealing &&
+                        TryStealChunk(workerId, out var stolenTask, out var stealEvent) &&
+                        stolenTask != null)
                     {
-                        await ProcessChunkTaskAsync(stolenTask, buffer, schedulerToken).ConfigureAwait(false);
+                        if (stealEvent != null)
+                        {
+                            WorkStolen?.Invoke(this, stealEvent);
+                        }
+
+                        await ProcessChunkTaskAsync(workerId, stolenTask, buffer, schedulerToken).ConfigureAwait(false);
                         continue;
                     }
 
@@ -209,7 +236,7 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private async Task ProcessChunkTaskAsync(DownloadChunkTask task, byte[] buffer, CancellationToken schedulerToken)
+        private async Task ProcessChunkTaskAsync(int workerId, DownloadChunkTask task, byte[] buffer, CancellationToken schedulerToken)
         {
             if (schedulerToken.IsCancellationRequested)
             {
@@ -234,7 +261,8 @@ namespace SuperDownload.Core.Engine
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
 
-            task.JobTracker?.RegisterActiveChunk(task.Chunk);
+            Interlocked.Increment(ref _activeWorkers);
+            task.JobTracker?.RegisterActiveChunk(task.Chunk, workerId);
             if (_downloadOption.EnableWorkStealing && task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
             {
                 // 唤醒可能正在休眠的空闲 Worker 来协助分担大块
@@ -267,6 +295,10 @@ namespace SuperDownload.Core.Engine
                 }
 
                 task.Completion?.TrySetException(ex);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _activeWorkers);
             }
         }
 

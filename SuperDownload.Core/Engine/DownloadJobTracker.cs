@@ -12,8 +12,10 @@ namespace SuperDownload.Core.Engine
     /// </summary>
     public sealed class DownloadJobTracker
     {
-        private readonly ConcurrentDictionary<string, Chunk> _activeChunks = new();
+        private readonly ConcurrentDictionary<string, ActiveChunkEntry> _activeChunks = new();
         private readonly TaskCompletionSource _completionTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private sealed record ActiveChunkEntry(Chunk Chunk, int OwnerWorkerId);
 
         // 初始值为 1，代表“入队阶段”本身；入队结束后调用 MarkEnqueueCompleted() 减 1，
         // 避免首批分块极快完成时计数器提前归零。
@@ -51,10 +53,10 @@ namespace SuperDownload.Core.Engine
             DecrementPending();
         }
 
-        public void RegisterActiveChunk(Chunk chunk)
+        public void RegisterActiveChunk(Chunk chunk, int ownerWorkerId)
         {
             chunk.MarkDownloading();
-            _activeChunks[chunk.Uuid] = chunk;
+            _activeChunks[chunk.Uuid] = new ActiveChunkEntry(chunk, ownerWorkerId);
         }
 
         public void UnregisterActiveChunk(Chunk chunk)
@@ -97,9 +99,14 @@ namespace SuperDownload.Core.Engine
         /// <summary>
         /// 从当前任务的活跃分块中寻找剩余字节最多的分块，尝试原子窃取其后半段未下载区间。
         /// </summary>
-        public bool TryStealChunk(long minRemainingPerChunk, out DownloadChunkTask? stolenTask)
+        public bool TryStealChunk(
+            int thiefWorkerId,
+            long minRemainingPerChunk,
+            out DownloadChunkTask? stolenTask,
+            out WorkStealEventArgs? stealEvent)
         {
             stolenTask = null;
+            stealEvent = null;
 
             if (TaskCts.IsCancellationRequested || _activeChunks.IsEmpty)
             {
@@ -110,11 +117,11 @@ namespace SuperDownload.Core.Engine
 
             // 按剩余字节数从大到小筛选候选受害分块，优先帮最慢 / 剩余最多的分块分担
             var candidates = _activeChunks.Values
-                .Select(c => (Chunk: c, Remaining: c.GetRemainingBytesSnapshot()))
+                .Select(entry => (entry.Chunk, entry.OwnerWorkerId, Remaining: entry.Chunk.GetRemainingBytesSnapshot()))
                 .Where(x => x.Remaining >= minThreshold)
                 .OrderByDescending(x => x.Remaining);
 
-            foreach (var (victim, _) in candidates)
+            foreach (var (victim, victimWorkerId, _) in candidates)
             {
                 if (TaskCts.IsCancellationRequested)
                 {
@@ -137,6 +144,15 @@ namespace SuperDownload.Core.Engine
                         CancellationToken: TaskCts.Token,
                         Completion: null,
                         JobTracker: this);
+
+                    stealEvent = new WorkStealEventArgs(
+                        ThiefWorkerId: thiefWorkerId,
+                        VictimWorkerId: victimWorkerId,
+                        VictimChunkIndex: victim.Index,
+                        StolenChunkIndex: stolenChunk.Index,
+                        StolenBytes: stolenChunk.TotalBytes,
+                        StartByte: stolenChunk.StartByte,
+                        EndByte: stolenChunk.EndByte);
 
                     return true;
                 }

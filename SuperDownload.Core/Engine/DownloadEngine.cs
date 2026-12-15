@@ -37,6 +37,18 @@ public sealed class DownloadEngine : IDisposable
     /// </summary>
     public event EventHandler<DownloadReport>? ProgressChanged;
 
+    /// <summary>
+    /// 工作窃取事件转发（供 UI / CLI 记录窃取日志）
+    /// </summary>
+    public event EventHandler<WorkStealEventArgs>? WorkStolen
+    {
+        add => _scheduler.WorkStolen += value;
+        remove => _scheduler.WorkStolen -= value;
+    }
+
+    public int TotalWorkers => _scheduler.TotalWorkers;
+    public int ActiveWorkers => _scheduler.ActiveWorkers;
+
     public DownloadEngine(WorkerPoolScheduler scheduler)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
