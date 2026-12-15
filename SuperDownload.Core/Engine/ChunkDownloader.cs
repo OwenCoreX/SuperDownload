@@ -13,17 +13,16 @@ namespace SuperDownload.Core.Engine
     {
         private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         private readonly DownloadOption _options = options ?? throw new ArgumentNullException(nameof(options));
-        // 从共享池中租 (Rent) 一个数组，而不是直接 new。
-        // new byte[1MB] 会进入 Large Object Heap (>85KB)，GC 压力大且回收慢
-        // Shared Pool 内部维护了一组可复用的缓冲区，用完 Return 回去即可复用
+        // Rent reusable buffers from ArrayPool instead of allocating large arrays on the LOH (>85 KB) to reduce GC pressure.
+        // 从共享池租用可复用缓冲区，避免每次 new 大数组进入 LOH（>85KB）增加 GC 压力。
         private readonly int _bufferSize = options.BufferSize;
 
         public async Task DownloadChunkAsync(DownloadContext context, Chunk chunk, IProgress<DownloadReport>? progressReport = null, CancellationToken cancelToken = default)
         {
             if (chunk.IsCompleted) return;
 
-            // 每次调用从 Pool 租一个 buffer（方法级租约，WorkerPool 场景下多个并发
-            // 任务不会互相干扰）；finally 中 Return，确保异常路径也能归还
+            // Rent a per-call buffer from the shared pool (safe across concurrent workers) and always return it in finally.
+            // 每次调用从共享池租用独立缓冲区（并发 Worker 互不干扰），并在 finally 中归还以防异常泄漏。
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
 
             try
@@ -33,7 +32,9 @@ namespace SuperDownload.Core.Engine
                     try
                     {
                         await DownloadSingleAttemptAsync(context, chunk, buffer, progressReport, cancelToken).ConfigureAwait(false);
-                        return; // 成功则直接退出，无需重试
+                        // Succeeded; exit without retrying.
+                        // 成功则直接退出，无需重试。
+                        return;
                     }
                     catch (Exception ex) when (!cancelToken.IsCancellationRequested &&
                                                retryCount <= _options.MaxConsecutiveRetries &&
@@ -50,7 +51,8 @@ namespace SuperDownload.Core.Engine
             }
             catch (OperationCanceledException) when (cancelToken.IsCancellationRequested)
             {
-                // 外部主动取消，不记录为错误
+                // External cancellation; do not treat as a chunk error.
+                // 外部主动取消，不记录为错误。
                 throw;
             }
             catch (Exception ex)
@@ -66,23 +68,26 @@ namespace SuperDownload.Core.Engine
 
         private async Task DownloadSingleAttemptAsync(DownloadContext context, Chunk chunk, byte[] buffer, IProgress<DownloadReport>? progressReport, CancellationToken cancelToken)
         {
-            // 文件句柄由调用方通过 context.FileHandle 提供（RandomAccess 无锁写盘）；断点续传时从 chunk.CurrentOffset 处继续写入
+            // File handle is supplied by the caller via context.FileHandle (lock-free RandomAccess writes), resuming from chunk.CurrentOffset.
+            // 文件句柄由调用方通过 context.FileHandle 提供（RandomAccess 无锁写盘），断点续传时从 chunk.CurrentOffset 处继续写入。
 
             using var request = new HttpRequestMessage(HttpMethod.Get, context.Url);
 
-            // Range 头语义为 [起始字节, 结束字节]（闭区间），无论首次下载还是断点续传都必须无条件携带
+            // Range header is an inclusive [start, end] interval and must be sent unconditionally for both initial download and resume.
+            // Range 头语义为 [起始字节, 结束字节]（闭区间），无论首次下载还是断点续传都必须无条件携带。
             long requestedStart = chunk.CurrentOffset;
             request.Headers.Range = new RangeHeaderValue(requestedStart, chunk.EndByte);
 
-            // 发送请求，ResponseHeadersRead：只等待响应头到达即可返回，不预加载整个 Body；
-            // 对于大文件下载，这样可以尽早拿到流并开始逐块读取，而不是等全部内容缓冲完毕
+            // Use ResponseHeadersRead to start streaming immediately without buffering the entire response body.
+            // 使用 ResponseHeadersRead 仅等待响应头返回即开始流式读取，避免大文件预缓冲整个响应体。
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancelToken).ConfigureAwait(false);
 
-            // 确保响应成功（非 4xx / 5xx），否则直接抛出 HttpRequestException；
-            // 该异常若属于瞬时故障，会被外层重试循环捕获并触发指数退避重试
+            // Ensure a 2xx response; transient HTTP status codes are caught and retried with exponential backoff by the outer loop.
+            // 确保响应成功（非 4xx / 5xx），若属于瞬时故障则由外层重试循环捕获并执行指数退避重试。
             response.EnsureSuccessStatusCode();
 
-            // 严格校验 206 Partial Content，防止服务端忽略 Range 返回 200 整文件导致覆盖写坏
+            // Strictly verify 206 Partial Content so a server returning 200 full-file cannot overwrite and corrupt the destination file.
+            // 严格校验 206 Partial Content，防止服务端忽略 Range 返回 200 整文件导致覆盖写坏。
             if (response.StatusCode != HttpStatusCode.PartialContent)
             {
                 throw new InvalidOperationException(
@@ -95,9 +100,8 @@ namespace SuperDownload.Core.Engine
                     $"服务端返回的 Content-Range 起始偏移不匹配（预期 {requestedStart}，实际 {actualFrom}），Chunk #{chunk.Index}");
             }
 
-            // ETag 一致性校验：仅对首次请求（CurrentOffset == StartByte）检查服务端返回的 ETag。
-            // 断点续传时服务端可能因缓存过期等原因返回不同的 ETag，此时强制从头下载以保证完整性；
-            // ExpectedEtag 为空时跳过此校验（兼容不支持 ETag 的服务端）。
+            // ETag consistency check on the initial request (skipped when ExpectedEtag is empty for servers without ETag support).
+            // 首次请求时执行 ETag 一致性校验（ExpectedEtag 为空时跳过，以兼容不支持 ETag 的服务端）。
             if (requestedStart == chunk.StartByte && !string.IsNullOrEmpty(context.ExpectedEtag))
             {
                 var responseETag = response.Headers.ETag?.Tag;
@@ -105,51 +109,62 @@ namespace SuperDownload.Core.Engine
                 if (!string.IsNullOrEmpty(responseETag) && context.ExpectedEtag != responseETag)
                     throw new InvalidOperationException($"服务端 ETag 已变更（{context.ExpectedEtag} → {responseETag}），文件已被修改，需从头下载");
 
-                // 首次成功后将最新 ETag 记录到 Chunk，供后续断点续传一致性校验使用
+                // Record the latest ETag on the chunk for subsequent resume verification.
+                // 首次成功后将最新 ETag 记录到 Chunk，供后续断点续传一致性校验使用。
                 chunk.ETag = responseETag;
             }
 
-            // 打开响应 Body 的流式读取通道；using 确保无论正常退出还是异常都会释放底层连接资源
+            // Open response body stream; await using guarantees underlying connection cleanup on both normal and error paths.
+            // 打开响应体流式读取通道；await using 确保正常或异常退出都能释放底层连接资源。
             await using var networkStream = await response.Content.ReadAsStreamAsync(cancelToken).ConfigureAwait(false);
 
-            // 使用 RemainingBytes > 0（等价于 CurrentOffset <= EndByte）避免闭区间少读最后 1 字节，并限制读取长度不越界
+            // Loop while RemainingBytes > 0 (equivalent to CurrentOffset <= EndByte) and cap read size to prevent out-of-bounds writes.
+            // 使用 RemainingBytes > 0（等价于 CurrentOffset <= EndByte）避免闭区间少读最后 1 字节，并限制读取长度不越界。
             while (chunk.RemainingBytes > 0 && !cancelToken.IsCancellationRequested)
             {
                 int toRead = (int)Math.Min(_bufferSize, chunk.RemainingBytes);
                 int bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, toRead), cancelToken).ConfigureAwait(false);
-                if (bytesRead == 0) break; // 流意外提前结束（如服务端中断），退出循环
+                // Stream ended prematurely (e.g., server disconnect); exit loop to trigger retry.
+                // 流意外提前结束（如服务端中断），退出循环并交由重试逻辑处理。
+                if (bytesRead == 0) break;
 
-                // 将已下载的字节写入本地文件的对应偏移位置；
-                // CurrentOffset 即当前 Chunk 在目标文件中的绝对写入位置
+                // Write downloaded bytes to the exact absolute file offset (CurrentOffset).
+                // 将已下载的字节写入本地文件的对应绝对偏移位置 (CurrentOffset)。
                 await RandomAccess.WriteAsync(context.FileHandle, buffer.AsMemory(0, bytesRead), chunk.CurrentOffset, cancelToken).ConfigureAwait(false);
 
-                chunk.AdvanceProgress(bytesRead); // 更新 Chunk 内部进度（CurrentOffset += bytesRead）
-                long totalDownloaded = context.AddDownloadedBytes(bytesRead); // 线程安全地累加全局已下载字节数
+                // Advance chunk progress and thread-safely accumulate total downloaded bytes.
+                // 更新 Chunk 内部进度并线程安全地累加全局已下载字节数。
+                chunk.AdvanceProgress(bytesRead);
+                long totalDownloaded = context.AddDownloadedBytes(bytesRead);
 
-                // 上报整体下载进度：DownloadedBytes / ContentLength 得到百分比及速度信息；
-                // ProgressReport 为 null 时跳过（如单元测试或无 UI 场景）
+                // Report aggregate progress if a reporter is provided (skipped when null, e.g., unit tests or headless mode).
+                // 上报整体下载进度；ProgressReport 为 null 时跳过（如单元测试或无 UI 场景）。
                 if (progressReport != null)
                     progressReport.Report(new DownloadReport
                     {
                         DownloadedBytes = totalDownloaded,
                         TotalBytes = context.ContentLength,
-                        BytesPerSecond = 0, // 由上层聚合计算，此处不单独统计速度
+                        // Aggregated by upper layer; speed is not computed per chunk here.
+                        // 由上层聚合计算，此处不单独统计速度。
+                        BytesPerSecond = 0,
                         ProgressPercentage = context.ContentLength > 0 ? (double)totalDownloaded / context.ContentLength * 100 : 0
                     });
             }
 
-            // Chunk 下载完成：标记为已完成，防止下次启动时重复下载；
-            // CurrentOffset == EndByte + 1（闭区间末尾的下一个位置）是判断完成的依据
+            // Mark chunk completed once CurrentOffset reaches EndByte + 1.
+            // 当 CurrentOffset 达到 EndByte + 1 时标记 Chunk 已完成。
             if (chunk.IsCompleted)
                 chunk.MarkCompleted();
 
-            // 服务端提前关闭流但 Chunk 未下完：视为瞬时故障，交由外层重试循环重新发起请求续传
+            // Server closed the stream before the chunk finished: throw transient IOException for outer retry loop.
+            // 服务端提前关闭流但 Chunk 未下完：抛出瞬时 IOException 交由外层重试循环续传。
             if (!chunk.IsCompleted && !cancelToken.IsCancellationRequested)
                 throw new IOException($"连接被服务端中断，Chunk #{chunk.Index} 仅下载至 {chunk.DownloadedBytes}/{chunk.TotalBytes} 字节");
         }
 
         /// <summary>
-        /// 计算单个 Chunk 的校验值（供上层在 Chunk 完成后做完整性验证）
+        /// Computes the SHA-256 checksum for a single chunk for upper-layer integrity verification.
+        /// 计算单个 Chunk 的 SHA-256 校验值（供上层在 Chunk 完成后做完整性验证）。
         /// </summary>
         public async Task<string?> CalculateChecksumAsync(DownloadContext context, Chunk chunk, CancellationToken cancelToken = default)
         {
@@ -163,13 +178,17 @@ namespace SuperDownload.Core.Engine
 
             try
             {
-                long remaining = chunk.TotalBytes; // Chunk 总字节数（闭区间）
+                // Total bytes of this inclusive chunk range.
+                // Chunk 总字节数（闭区间）。
+                long remaining = chunk.TotalBytes;
 
                 while (remaining > 0)
                 {
                     int toRead = (int)Math.Min(remaining, _bufferSize);
                     int read = await stream.ReadAsync(buffer.AsMemory(0, toRead), cancelToken).ConfigureAwait(false);
-                    if (read == 0) break; // 文件长度不足，按实际数据计算
+                    // File ended early; hash available data.
+                    // 文件长度不足，按实际数据计算。
+                    if (read == 0) break;
 
                     sha256.AppendData(buffer.AsSpan(0, read));
                     remaining -= read;
@@ -185,16 +204,16 @@ namespace SuperDownload.Core.Engine
         }
 
         /// <summary>
+        /// Opens the destination file handle and performs optional sparse pre-allocation before starting download.
         /// 按需打开目标文件句柄并完成稀疏预分配（由上层在启动下载前调用一次）。
-        /// EnablePreAllocation=true 时将文件扩展到目标大小，避免下载过程中频繁追加导致磁盘碎片；
-        /// 断点续传恢复后文件大小已正确，无需重复扩展。
         /// </summary>
         public static SafeFileHandle OpenTargetFile(DownloadContext context)
         {
             if (string.IsNullOrEmpty(context.OutputFilePath))
                 throw new InvalidOperationException("OutputFilePath 未设置，无法打开目标文件");
 
-            // FileOptions.RandomAccess：禁用 OS 缓存与元数据同步干扰，配合 RandomAccess API 实现无锁并发写
+            // Use FileOptions.RandomAccess with RandomAccess API for lock-free concurrent writes.
+            // 配合 FileOptions.RandomAccess 与 RandomAccess API 实现无锁并发写盘。
             var handle = File.OpenHandle(
                 context.OutputFilePath,
                 FileMode.OpenOrCreate,
@@ -202,7 +221,8 @@ namespace SuperDownload.Core.Engine
                 FileShare.None,
                 FileOptions.Asynchronous | FileOptions.RandomAccess);
 
-            // 预分配：仅首次下载（文件尚未达到目标大小）时执行
+            // Pre-allocate only when the file has not yet reached the target ContentLength.
+            // 预分配：仅首次下载（文件尚未达到目标大小）时执行。
             if (context.EnablePreAllocation && context.ContentLength > 0 && RandomAccess.GetLength(handle) < context.ContentLength)
                 RandomAccess.SetLength(handle, context.ContentLength);
 

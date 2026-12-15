@@ -5,15 +5,17 @@
         private static readonly string[] SizeSuffixes = { "B", "KB", "MB", "GB", "TB", "PB" };
 
         /// <summary>
-        /// Format byte size to the most readable unit string (Human Readable File Size)
+        /// Formats byte size to the most readable unit string (Human Readable File Size).
+        /// 将字节大小格式化为最易读的单位字符串 (Human Readable File Size)。
         /// </summary>
-        /// <param name="bytes">Nullable bytes</param>
-        /// <param name="useBinary">true uses 1024 base (KiB/MiB), false uses 1000 base (KB/MB) </param>
-        /// <summary>
-        /// 将字节大小格式化为最易读的单位字符串(Human Readable File Size)
-        /// </summary>
-        /// <param name="bytes">可空字节数(Nullable Bytes)</param>
-        /// <param name="useBinary">true 使用 1024 进位(KiB/MiB)，false 使用 1000 进位(KB/MB)</param>
+        /// <param name="contentLength">
+        /// Nullable byte count.
+        /// 可空字节数 (Nullable Bytes)。
+        /// </param>
+        /// <param name="useBinary">
+        /// true uses 1024 base (KiB/MiB), false uses 1000 base (KB/MB).
+        /// true 使用 1024 进位 (KiB/MiB)，false 使用 1000 进位 (KB/MB)。
+        /// </param>
         public static string ToReadableFileSize(long? contentLength, bool useBinary = true)
         {
             if (!contentLength.HasValue || contentLength.Value < 0)
@@ -47,9 +49,16 @@
         
         /// <summary>
         /// Formats transfer speed into a human-readable string using Byte/s, KB/s, MB/s, GB/s (1024-based).
+        /// 将传输速度格式化为人类可读的字符串，自动在 Byte/s、KB/s、MB/s、GB/s（1024 进制）间切换。
         /// </summary>
-        /// <param name="bytesPerSecond">Transfer speed in bytes per second.</param>
-        /// <returns>Formatted speed string (e.g., "512 Byte/s", "245.60 KB/s", "12.50 MB/s", "1.08 GB/s").</returns>
+        /// <param name="bytesPerSecond">
+        /// Transfer speed in bytes per second.
+        /// 当前传输速度（字节/秒）。
+        /// </param>
+        /// <returns>
+        /// Formatted speed string (e.g., "512 Byte/s", "245.60 KB/s", "12.50 MB/s", "1.08 GB/s").
+        /// 格式化后的速度字符串（例如 "512 Byte/s"、"245.60 KB/s"、"12.50 MB/s"、"1.08 GB/s"）。
+        /// </returns>
         public static string FormatSpeed(double bytesPerSecond)
         {
             if (double.IsNaN(bytesPerSecond) || double.IsInfinity(bytesPerSecond) || bytesPerSecond <= 0)

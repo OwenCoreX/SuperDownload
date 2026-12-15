@@ -2,12 +2,26 @@
 {
     public enum DownloadState
     {
-        Idle = 0, // 空闲
-        Preparing = 1, // 准备中 or 元数据嗅探 or 预分配空间
-        Downloading = 2, // 下载中
-        Pausing = 3, // 正在暂停 or 刷盘
-        Paused = 4, // 已暂停
-        Completed = 5, // 完成
-        Failed = 6 //失败
+        // Idle state.
+        // 空闲。
+        Idle = 0,
+        // Preparing, sniffing metadata, or pre-allocating disk space.
+        // 准备中 / 元数据嗅探 / 预分配空间。
+        Preparing = 1,
+        // Actively downloading.
+        // 下载中。
+        Downloading = 2,
+        // Pausing or flushing data to disk.
+        // 正在暂停 / 刷盘。
+        Pausing = 3,
+        // Paused.
+        // 已暂停。
+        Paused = 4,
+        // Completed.
+        // 完成。
+        Completed = 5,
+        // Failed.
+        // 失败。
+        Failed = 6
     }
 }

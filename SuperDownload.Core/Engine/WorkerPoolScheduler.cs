@@ -27,16 +27,19 @@ namespace SuperDownload.Core.Engine
 
         /// <summary>
         /// Total number of workers in this pool.
+        /// 调度器线程池中的总 Worker 数量。
         /// </summary>
         public int TotalWorkers => _maxWorkers;
 
         /// <summary>
         /// Number of workers currently downloading a chunk or stream.
+        /// 当前正在执行分块或单流下载的活跃 Worker 数量。
         /// </summary>
         public int ActiveWorkers => Volatile.Read(ref _activeWorkers);
 
         /// <summary>
         /// Raised when an idle worker steals an unfinished byte range from another active worker.
+        /// 当空闲 Worker 从其他活跃 Worker 窃取未完成的字节区间时触发。
         /// </summary>
         public event EventHandler<WorkStealEventArgs>? WorkStolen;
 
@@ -46,7 +49,8 @@ namespace SuperDownload.Core.Engine
             _downloadOption = downloadOption ?? new DownloadOption();
 
             _maxWorkers = _downloadOption.MaxDegreeOfParallelism;
-            // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠
+            // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
+            // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠。
             _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _downloadOption.BufferSize);
 
             _channel = Channel.CreateUnbounded<DownloadChunkTask>(new UnboundedChannelOptions
@@ -119,7 +123,8 @@ namespace SuperDownload.Core.Engine
         }
 
         /// <summary>
-        /// 单流降级下载：用于服务端不支持 Range 或无法确定 Content-Length 的场景
+        /// Single-stream fallback download for servers that do not support Range requests or omit Content-Length.
+        /// 单流降级下载：用于服务端不支持 Range 或无法确定 Content-Length 的场景。
         /// </summary>
         public async Task DownloadSingleStreamAsync(DownloadTask task, SafeFileHandle fileHandle, CancellationToken cancellationToken)
         {
@@ -193,17 +198,20 @@ namespace SuperDownload.Core.Engine
             {
                 while (!schedulerToken.IsCancellationRequested)
                 {
-                    // 先捕获信号版本，避免检查队列/窃取与挂起等待之间出现 lost wakeup
+                    // Capture the current signal version before checking predicates to prevent lost wakeups.
+                    // 先捕获信号版本，避免检查队列/窃取与挂起等待之间出现 lost wakeup。
                     Task workSignal = GetWorkSignalTask();
 
-                    // 1. 优先消费 Channel 中待执行的工单
+                    // 1. Prioritize consuming queued work items from the Channel.
+                    // 1. 优先消费 Channel 中待执行的工单。
                     if (channelReader.TryRead(out var task))
                     {
                         await ProcessChunkTaskAsync(workerId, task, buffer, schedulerToken).ConfigureAwait(false);
                         continue;
                     }
 
-                    // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间
+                    // 2. Never stay idle when the queue is empty: steal half of an active slow chunk.
+                    // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间。
                     if (_downloadOption.EnableWorkStealing &&
                         TryStealChunk(workerId, out var stolenTask, out var stealEvent) &&
                         stolenTask != null)
@@ -222,13 +230,15 @@ namespace SuperDownload.Core.Engine
                         break;
                     }
 
-                    // 3. 暂时无待执行工单也无可窃取分块，零开销挂起等待新信号
+                    // 3. No queued work and no stealable chunks: suspend with zero CPU usage until signaled.
+                    // 3. 暂时无待执行工单也无可窃取分块，零开销挂起等待新信号。
                     await workSignal.WaitAsync(schedulerToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (schedulerToken.IsCancellationRequested)
             {
-                // 调度器正常关闭
+                // Normal scheduler shutdown.
+                // 调度器正常关闭。
             }
             finally
             {
@@ -265,7 +275,8 @@ namespace SuperDownload.Core.Engine
             task.JobTracker?.RegisterActiveChunk(task.Chunk, workerId);
             if (_downloadOption.EnableWorkStealing && task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
             {
-                // 唤醒可能正在休眠的空闲 Worker 来协助分担大块
+                // Wake sleeping idle workers so they can help split and download this large chunk.
+                // 唤醒可能正在休眠的空闲 Worker 来协助分担大块。
                 NotifyWorkAvailable();
             }
 
@@ -360,7 +371,8 @@ namespace SuperDownload.Core.Engine
                 long remaining = task.Chunk.GetRemainingBytesSnapshot();
                 if (remaining <= 0)
                 {
-                    // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）
+                    // Chunk completed (including when its trailing range was stolen and shrunk to the current offset).
+                    // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）。
                     break;
                 }
 
@@ -378,7 +390,8 @@ namespace SuperDownload.Core.Engine
                         $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
                 }
 
-                // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间
+                // Clamp write length against live remaining bytes to guarantee we never overwrite a stolen range.
+                // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间。
                 long remainingBeforeWrite = task.Chunk.GetRemainingBytesSnapshot();
                 int bytesToWrite = (int)Math.Min(bytesRead, remainingBeforeWrite);
                 if (bytesToWrite <= 0)

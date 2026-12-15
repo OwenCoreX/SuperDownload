@@ -295,7 +295,8 @@ namespace SuperDownload.Core.Requests
         // 使用正则表达式提取不规范标头中的 filename
         private string? ExtractFileNameFromRawHeader(string? rawHeader)
         {
-            // 匹配 filename*=utf-8''xxxx 或 filename="xxxx"
+            // Match filename*=utf-8''xxxx or filename="xxxx".
+            // 匹配 filename*=utf-8''xxxx 或 filename="xxxx"。
             var matchStar = Regex.Match(rawHeader, @"filename\*=utf-8''([^;\s]+)", RegexOptions.IgnoreCase);
             if (matchStar.Success)
             {
@@ -347,17 +348,21 @@ namespace SuperDownload.Core.Requests
             if (response == null || response.Headers?.ETag == null)
                 return null;
 
-            // 1. 标准 HTTP ETag
+            // 1. Standard HTTP ETag.
+            // 1. 标准 HTTP ETag。
             string? etag = response.Headers.ETag?.Tag ?? response.Headers.ETag?.ToString();
 
-            // 2. 兜底方案：如果标准 ETag 拿不到，尝试获取对象存储(COS/OSS)自定义的 MD5 标头
+            // 2. Fallback: attempt to read custom object storage (COS/OSS) MD5 headers when standard ETag is missing.
+            // 2. 兜底方案：如果标准 ETag 拿不到，尝试获取对象存储 (COS/OSS) 自定义的 MD5 标头。
             if (string.IsNullOrEmpty(etag))
             {
                 if (response.Headers.TryGetValues("X-COS-META-MD5", out var cosMd5Values))
                 {
                     etag = cosMd5Values.FirstOrDefault();
                 }
-                else if (response.Headers.TryGetValues("x-oss-hash-metamd5", out var ossMd5Values)) // 阿里云 OSS
+                // Alibaba Cloud OSS custom MD5 header.
+                // 阿里云 OSS 自定义 MD5 标头。
+                else if (response.Headers.TryGetValues("x-oss-hash-metamd5", out var ossMd5Values))
                 {
                     etag = ossMd5Values.FirstOrDefault();
                 }
@@ -412,13 +417,11 @@ namespace SuperDownload.Core.Requests
                     }
                 }
 
-                // If the provider identifies a generic octet-stream and the extension is .exe,
-                // perform a secondary correction to identify it as an executable.
+                // If the provider identifies a generic octet-stream and the extension is .exe, correct it to an executable MIME type.
+                // 如果提供程序识别为通用字节流且扩展名为 .exe，则二次修正为可执行文件类型。
 
-                // StringComparison.OrdinalIgnoreCase is a C# string comparison option that
-                // performs ordinal (binary) comparison while ignoring case.
-                // StringComparison.OrdinalIgnoreCase 是 C# 中用于字符串比较的枚举选项，
-                // 表示忽略大小写并按字符的二进制序数进行快速比较。
+                // StringComparison.OrdinalIgnoreCase performs ordinal (binary) comparison while ignoring case.
+                // StringComparison.OrdinalIgnoreCase 表示忽略大小写并按字符的二进制序数进行快速比较。
                 if (mimeType == "application/octet-stream" &&
                     filename.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
@@ -426,7 +429,8 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 3. Final fallback: If still no match, default to binary stream
+            // 3. Final fallback: default to generic binary stream if still unmatched.
+            // 3. 最终兜底：若仍未匹配，则默认回退为通用二进制流。
             string result = !string.IsNullOrWhiteSpace(mimeType)
                 ? mimeType
                 : "application/octet-stream";
@@ -441,7 +445,8 @@ namespace SuperDownload.Core.Requests
                 return false;
             }
 
-            // 1. 检查 Content-Disposition 标头 (Content-Disposition Header)
+            // 1. Check the Content-Disposition header.
+            // 1. 检查 Content-Disposition 标头。
             ContentDispositionHeaderValue? contentDisposition = response.Content.Headers.ContentDisposition;
             if (contentDisposition != null)
             {
@@ -454,14 +459,16 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 2. 检查 URL 扩展名 (URL File Extension Check - 补漏极佳手段)
+            // 2. Check the URL file extension as a fallback.
+            // 2. 检查 URL 扩展名（补漏极佳手段）。
             Uri? requestUri = response.RequestMessage?.RequestUri;
             if (requestUri != null)
             {
                 string absolutePath = requestUri.AbsolutePath;
                 string extension = Path.GetExtension(absolutePath).ToLowerInvariant();
 
-                // 如果 URL 包含明显的二进制/可执行文件扩展名
+                // Check whether the URL ends with a common binary or archive file extension.
+                // 如果 URL 包含明显的二进制/可执行文件扩展名。
                 string[] binaryExtensions = new[]
                     { ".exe", ".msi", ".zip", ".tar", ".gz", ".7z", ".rar", ".dmg", ".pkg", ".iso", ".bin" };
                 if (binaryExtensions.Contains(extension))
@@ -470,7 +477,8 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 3. 检查 Content-Type 标头 (MIME Type Check)
+            // 3. Check the Content-Type (MIME Type) header.
+            // 3. 检查 Content-Type 标头 (MIME Type)。
             MediaTypeHeaderValue? contentType = response.Content.Headers.ContentType;
             if (contentType?.MediaType == null)
             {
@@ -479,7 +487,8 @@ namespace SuperDownload.Core.Requests
 
             string mediaType = contentType.MediaType.ToLowerInvariant();
 
-            // 排除明确的非二进制文本类型 (Non-binary Text Types)
+            // Exclude explicit non-binary text media types.
+            // 排除明确的非二进制文本类型。
             string[] nonBinaryMediaTypes = new[]
             {
                 "text/html",
@@ -498,18 +507,20 @@ namespace SuperDownload.Core.Requests
                 return false;
             }
 
-            // 显式支持通用的二进制流类型 (Generic Binary Streams)
+            // Explicitly allow generic binary stream types.
+            // 显式支持通用的二进制流类型。
             if (mediaType == "application/octet-stream" || mediaType == "binary/octet-stream")
             {
                 return true;
             }
 
-            // 匹配常见的二进制类型
+            // Match common binary media types (including binary/* prefix).
+            // 匹配常见的二进制类型（包含 binary/ 通用匹配）。
             if (mediaType.StartsWith("image/") ||
                 mediaType.StartsWith("audio/") ||
                 mediaType.StartsWith("video/") ||
                 mediaType.StartsWith("font/") ||
-                mediaType.StartsWith("binary/") || // 增加 binary/ 通用匹配
+                mediaType.StartsWith("binary/") ||
                 mediaType.EndsWith("+zip") ||
                 (!mediaType.EndsWith("+xml") && mediaType.StartsWith("application/")))
             {
@@ -522,8 +533,14 @@ namespace SuperDownload.Core.Requests
 
     public enum LengthSizingMode
     {
-        Unknown = 0, // 未知长度 (Unknown / Indeterminate)
-        Known = 1, // 已知且固定 (Known / Fixed / Bounded)
-        Chunked = 2 // 分块/流式 (Unbounded / Chunked - 潜在可扩展项)
+        // Unknown or indeterminate length.
+        // 未知长度。
+        Unknown = 0,
+        // Known, fixed, and bounded length.
+        // 已知且固定长度。
+        Known = 1,
+        // Unbounded chunked/streaming transfer (extensible).
+        // 分块/流式传输（潜在可扩展项）。
+        Chunked = 2
     }
 }

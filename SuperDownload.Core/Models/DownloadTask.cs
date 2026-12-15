@@ -92,12 +92,14 @@ namespace SuperDownload.Core.Models
         public double SpeedBytesPerSecond => SpeedTracker.CurrentSpeedBps;
         
         /// <summary>
-        /// 人类可读的速度格式化输出 (如: 12.50 MB/s)
+        /// Human-readable formatted download speed (e.g., 12.50 MB/s).
+        /// 人类可读的速度格式化输出（如：12.50 MB/s）。
         /// </summary>
         public string FormattedSpeed => FileHelper.FormatSpeed(SpeedBytesPerSecond);
 
         /// <summary>
-        /// 预计剩余时间 (ETA, Estimated Time of Arrival)
+        /// Estimated Time of Arrival (ETA) for the remaining bytes.
+        /// 预计剩余时间 (ETA, Estimated Time of Arrival)。
         /// </summary>
         public TimeSpan? EstimatedRemainingTime
         {

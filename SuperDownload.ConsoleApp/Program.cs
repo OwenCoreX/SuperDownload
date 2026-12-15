@@ -33,7 +33,8 @@ public class Program
         using var client = new HttpClient(handler);
         using var cts = new CancellationTokenSource();
 
-        // 1. Total timer: Begins before issuing the HEAD metadata request
+        // 1. Total timer: begins before issuing the HEAD metadata request.
+        // 1. 总计时器：在发起 HEAD 元数据探测请求之前启动。
         var totalStopwatch = Stopwatch.StartNew();
 
         var headRequest = new HttpHeadRequest(client);
@@ -85,7 +86,8 @@ public class Program
         int stealCount = 0;
         double maxSpeedBps = 0.0;
 
-        // 2. Transfer timer: Starts immediately when the first byte of payload data arrives
+        // 2. Transfer timer: starts immediately when the first byte of payload data arrives.
+        // 2. 传输计时器：在收到首批有效载荷字节时立即启动。
         var transferStopwatch = new Stopwatch();
 
         void RefreshStatusBar()
@@ -130,7 +132,8 @@ public class Program
             string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
             string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : "Unknown";
 
-            // Calculate Estimated Time of Arrival (ETA)
+            // Calculate Estimated Time of Arrival (ETA).
+            // 计算预计剩余时间 (ETA)。
             string etaStr = "--:--";
             if (report.BytesPerSecond > 1024 && report.TotalBytes > report.DownloadedBytes)
             {
@@ -139,7 +142,8 @@ public class Program
                 etaStr = eta.ToString(@"mm\:ss");
             }
 
-            // Current elapsed transfer time
+            // Current elapsed transfer time.
+            // 当前已耗费的传输时间。
             string elapsedStr = transferStopwatch.IsRunning
                 ? transferStopwatch.Elapsed.ToString(@"mm\:ss")
                 : "00:00";
@@ -163,7 +167,8 @@ public class Program
         ui.Start();
         RefreshStatusBar();
 
-        // Keep the bottom green taskbar responsive even between progress ticks
+        // Keep the bottom green taskbar responsive even between progress ticks.
+        // 即使在进度采样间隔之间，也持续刷新底部绿色任务栏。
         var statusBarLoop = Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
@@ -176,7 +181,8 @@ public class Program
             }
             catch (OperationCanceledException)
             {
-                // Normal shutdown
+                // Normal shutdown.
+                // 正常退出。
             }
         });
 
@@ -200,7 +206,8 @@ public class Program
 
         if (downloadSuccess && File.Exists(destinationPath))
         {
-            // 3. Compute SHA-256 and print summary
+            // 3. Compute SHA-256 and print summary report.
+            // 3. 计算 SHA-256 校验和并输出汇总报告。
             Console.WriteLine("\n[Hashing] Computing SHA-256 checksum...");
             var hashStopwatch = Stopwatch.StartNew();
             string sha256 = await ComputeSha256Async(destinationPath, cancellationTokenSource.Token);
@@ -232,6 +239,7 @@ public class Program
 
     /// <summary>
     /// Computes the SHA-256 hash asynchronously using a 1 MB buffer to minimize memory overhead.
+    /// 使用 1 MB 缓冲区异步计算文件的 SHA-256 哈希值，以降低内存开销。
     /// </summary>
     private static async Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken)
     {

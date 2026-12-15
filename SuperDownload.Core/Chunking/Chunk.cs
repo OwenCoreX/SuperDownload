@@ -2,7 +2,9 @@
 {
     public enum ChunkState
     {
-        Pending, // 等待被下载
+        // Waiting to be downloaded.
+        // 等待被下载。
+        Pending,
         Downloading,
         Completed,
         Failed
@@ -28,7 +30,9 @@
         public string? LastErrorMessage { get; set; }
         
         public string? ETag { get; set; }
-        public string? Checksum { get; set; } // 该 Chunk 的哈希校验值 (如 MD5/SHA256，可选)
+        // Optional hash checksum for this chunk (e.g., MD5/SHA256).
+        // 该 Chunk 的哈希校验值（如 MD5/SHA256，可选）。
+        public string? Checksum { get; set; }
         
         private readonly object _syncRoot = new object();
 
@@ -73,7 +77,9 @@
         }
 
         /// <summary>
+        /// Attempts to steal half of the remaining byte range from this actively downloading chunk and split it into a new Chunk.
         /// 尝试从当前正在下载的分块尾部窃取一半剩余区间，拆分为一个新的 Chunk。
+        /// Thread-safe: synchronized via _syncRoot with AdvanceProgress so ranges remain contiguous with zero overlap.
         /// 线程安全：通过 _syncRoot 与 AdvanceProgress 互斥，保证原分块与新分块区间严密无缝且无重叠。
         /// </summary>
         public bool TrySplit(long minRemainingPerChunk, int newChunkIndex, out Chunk? stolenChunk)
@@ -98,7 +104,8 @@
                 long oldEndByte = EndByte;
                 long newEndByte = oldEndByte - stealBytes;
 
-                // 收缩当前分块右边界，后半段 [newEndByte + 1, oldEndByte] 交给窃取者
+                // Shrink this chunk's upper bound and hand the second half [newEndByte + 1, oldEndByte] to the thief.
+                // 收缩当前分块右边界，后半段 [newEndByte + 1, oldEndByte] 交给窃取者。
                 EndByte = newEndByte;
                 stolenChunk = new Chunk(newChunkIndex, newEndByte + 1, oldEndByte)
                 {

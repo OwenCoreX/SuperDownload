@@ -5,9 +5,8 @@ using System.Linq;
 namespace SuperDownload.ConsoleApp
 {
     /// <summary>
-    /// Manages the console visual layout: scrolling English log area above and
-    /// a pinned green taskbar on the bottom line of the shell window.
-    /// Designed to be easily extensible via <see cref="SetStatusItem"/>.
+    /// Manages the console visual layout: scrolling English log area above and a pinned green taskbar on the bottom line of the shell window.
+    /// 管理控制台视觉布局：上方为滚动英文日志区，Shell 最底行为固定绿色任务栏（可通过 SetStatusItem 扩展更多状态项）。
     /// </summary>
     public sealed class ConsoleUILayout : IDisposable
     {
@@ -27,6 +26,7 @@ namespace SuperDownload.ConsoleApp
 
         /// <summary>
         /// Activates the pinned bottom taskbar and hides the cursor during live updates.
+        /// 启用底部固定任务栏，并在实时刷新期间隐藏光标。
         /// </summary>
         public void Start()
         {
@@ -36,7 +36,9 @@ namespace SuperDownload.ConsoleApp
 
                 _isActive = true;
                 _logRow = Console.CursorTop;
-                try { Console.CursorVisible = false; } catch { /* ignore on unsupported terminals */ }
+                // Ignore if the current terminal does not support cursor visibility toggling.
+                // 若当前终端不支持隐藏光标则忽略异常。
+                try { Console.CursorVisible = false; } catch { }
 
                 EnsureSpaceForStatusBarLocked();
                 RenderStatusBarLocked();
@@ -45,7 +47,7 @@ namespace SuperDownload.ConsoleApp
 
         /// <summary>
         /// Adds or updates a key-value status item displayed in the bottom green taskbar.
-        /// Call this to append more telemetry items to the taskbar in the future.
+        /// 新增或更新底部绿色任务栏中显示的键值对状态项（便于后续扩展更多状态信息）。
         /// </summary>
         public void SetStatusItem(string key, string value)
         {
@@ -70,6 +72,7 @@ namespace SuperDownload.ConsoleApp
 
         /// <summary>
         /// Batch-updates multiple status items and repaints the bottom green taskbar once.
+        /// 批量更新多个状态项并一次性重绘底部绿色任务栏。
         /// </summary>
         public void UpdateStatusItems(params (string Key, string Value)[] items)
         {
@@ -97,6 +100,7 @@ namespace SuperDownload.ConsoleApp
 
         /// <summary>
         /// Writes a log line into the scrolling area above the bottom taskbar.
+        /// 向底部任务栏上方的滚动区域写入一行日志。
         /// </summary>
         public void WriteLog(string message, ConsoleColor? foregroundColor = null)
         {
@@ -113,7 +117,8 @@ namespace SuperDownload.ConsoleApp
                 int bottomRow = GetBottomRow();
                 if (_logRow >= bottomRow)
                 {
-                    // Scroll the console window up by 1 line so the bottom row stays reserved for the taskbar
+                    // Scroll the console window up by 1 line so the bottom row stays reserved for the taskbar.
+                    // 将控制台窗口向上滚动 1 行，确保最底行始终留给任务栏。
                     Console.SetCursorPosition(0, bottomRow);
                     Console.WriteLine();
                     bottomRow = GetBottomRow();
@@ -131,6 +136,7 @@ namespace SuperDownload.ConsoleApp
 
         /// <summary>
         /// Stops the live bottom taskbar, clears it cleanly, and restores cursor position for final output.
+        /// 停止实时底部任务栏，清理底行并恢复光标位置以便打印最终报告。
         /// </summary>
         public void Stop()
         {
@@ -142,7 +148,9 @@ namespace SuperDownload.ConsoleApp
                 int targetRow = Math.Clamp(_logRow, 0, Math.Max(0, Console.BufferHeight - 1));
                 Console.SetCursorPosition(0, targetRow);
 
-                try { Console.CursorVisible = true; } catch { /* ignore */ }
+                // Restore cursor visibility; ignore if unsupported by the terminal.
+                // 恢复光标可见性；若终端不支持则忽略。
+                try { Console.CursorVisible = true; } catch { }
                 _isActive = false;
             }
         }

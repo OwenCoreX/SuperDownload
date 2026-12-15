@@ -18,8 +18,14 @@ namespace SuperDownload.Core.Chunking
         public long ChunkSize { get; private set; }
         public long LastChunkSize { get; private set; }
 
-        /// <param name="minChunkSize">最小分块大小，默认 512 KB</param>
-        /// <param name="maxChunkSize">最大分块大小，默认 64 MB</param>
+        /// <param name="minChunkSize">
+        /// Minimum chunk size in bytes (default: 512 KB).
+        /// 最小分块大小，默认 512 KB。
+        /// </param>
+        /// <param name="maxChunkSize">
+        /// Maximum chunk size in bytes (default: 64 MB).
+        /// 最大分块大小，默认 64 MB。
+        /// </param>
         public AdaptiveMicroChunkingStrategy(long minChunkSize = 512 * 1024, long maxChunkSize = 64 * Megabyte)
         {
             if (minChunkSize <= 0)
@@ -36,13 +42,15 @@ namespace SuperDownload.Core.Chunking
         {
             var chunks = new List<Chunk>();
 
-            // 校验：若大小为 null 或 <= 0，直接返回空列表触发降级
+            // Validation: return an empty list to trigger single-stream fallback when size is null or <= 0.
+            // 校验：若大小为 null 或 <= 0，直接返回空列表触发降级。
             if (totalSize is null or <= 0)
             {
                 return chunks;
             }
 
-            // 解包可空值，后续计算无需重复使用 .Value
+            // Unwrap the nullable value to avoid repeated .Value access in subsequent calculations.
+            // 解包可空值，后续计算无需重复使用 .Value。
             long validTotalSize = totalSize.Value;
 
             long rawChunkSize = DetermineChunkSize(validTotalSize);
@@ -50,13 +58,15 @@ namespace SuperDownload.Core.Chunking
             
             ChunkSize = targetChunkSize;
 
-            // 2. 切分区间并构建 Chunk 列表
+            // 2. Partition byte ranges and build the Chunk list.
+            // 2. 切分区间并构建 Chunk 列表。
             long currentStart = 0;
             int index = 0;
 
             while (currentStart < validTotalSize)
             {
-                // 闭区间计算：终点为当前起点 + 目标块大小 - 1，且不能超过 validTotalSize - 1
+                // Inclusive range calculation: end is start + targetChunkSize - 1, capped at validTotalSize - 1.
+                // 闭区间计算：终点为当前起点 + 目标块大小 - 1，且不能超过 validTotalSize - 1。
                 long currentEnd = Math.Min(currentStart + targetChunkSize - 1, validTotalSize - 1);
                 chunks.Add(new Chunk(index++, currentStart, currentEnd));
 
