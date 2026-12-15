@@ -46,27 +46,29 @@
         }
         
         /// <summary>
-        /// 用于将下载字节转换成人类可阅读的格式
+        /// Formats transfer speed into a human-readable string using Byte/s, KB/s, MB/s, GB/s (1024-based).
         /// </summary>
-        /// <param name="bytesPerSecond">目前下载的字节数 Byte/s</param>
-        /// <returns></returns>
+        /// <param name="bytesPerSecond">Transfer speed in bytes per second.</param>
+        /// <returns>Formatted speed string (e.g., "512 Byte/s", "245.60 KB/s", "12.50 MB/s", "1.08 GB/s").</returns>
         public static string FormatSpeed(double bytesPerSecond)
         {
-            if (bytesPerSecond < 0) bytesPerSecond = 0;
-            
-            // C# 12+ 集合表达式 (Collection Expressions)
-            // 编译器会直接生成对只读元数据内联常量的切片，连 static 数组对象的开销都不需要
-            ReadOnlySpan<string> units = ["Byte/s", "KB/s", "MB/s", "GB/s", "TB/s", "PB/s"];
-            
-            int unitIndex = 0;
-
-            while (bytesPerSecond >= 1024 && unitIndex < units.Length - 1)
+            if (double.IsNaN(bytesPerSecond) || double.IsInfinity(bytesPerSecond) || bytesPerSecond <= 0)
             {
-                bytesPerSecond /= 1024;
+                return "0 Byte/s";
+            }
+
+            ReadOnlySpan<string> units = ["Byte/s", "KB/s", "MB/s", "GB/s"];
+
+            int unitIndex = 0;
+            while (bytesPerSecond >= 1024.0 && unitIndex < units.Length - 1)
+            {
+                bytesPerSecond /= 1024.0;
                 unitIndex++;
             }
 
-            return $"{bytesPerSecond:F3} {units[unitIndex]}";
+            return unitIndex == 0
+                ? $"{bytesPerSecond:F0} {units[unitIndex]}"
+                : $"{bytesPerSecond:F2} {units[unitIndex]}";
         }
     }
 }
