@@ -12,8 +12,8 @@ namespace SuperDownload.Core.Chunking
         private readonly long _minChunkSize;
         private readonly long _maxChunkSize;
 
-        private const long Megabyte = 1024L * 1024 * 1024;
-        private const long Gigabyte = 1024L * 1024 * 1024 * 1024;
+        private const long Megabyte = 1024L * 1024;
+        private const long Gigabyte = 1024L * 1024 * 1024;
 
         public long ChunkSize { get; private set; }
         public long LastChunkSize { get; private set; }
