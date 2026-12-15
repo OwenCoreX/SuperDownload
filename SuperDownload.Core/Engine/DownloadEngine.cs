@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
@@ -17,6 +19,7 @@ public sealed class DownloadEngine : IDisposable
     private CancellationTokenSource? _cts;
     private PeriodicTimer? _metricsTimer;
     private SafeFileHandle? _fileHandle;
+    private TaskCompletionSource? _runCompletedTcs;
     private bool _isDisposed;
 
     /// <summary>
@@ -56,13 +59,18 @@ public sealed class DownloadEngine : IDisposable
         }
 
         CurrentTask = task;
+        _cts?.Dispose();
         _cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
         var ct = _cts.Token;
+        var runCompletedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _runCompletedTcs = runCompletedTcs;
 
         TransitionTo(DownloadState.Preparing);
 
         // 初始化当前任务专属的速度追踪器 (TaskSpeedTracker)
         task.SpeedTracker.Start(task.DownloadBytes);
+
+        Task? progressLoopTask = null;
 
         try
         {
@@ -88,15 +96,27 @@ public sealed class DownloadEngine : IDisposable
             }
 
             // 4. 启动周期性指标采样上报 (每 500ms 触发一次，使用 task.SpeedTracker)
-            _ = StartProgressReportingLoopAsync(task, ct);
+            progressLoopTask = StartProgressReportingLoopAsync(task, ct);
 
             TransitionTo(DownloadState.Downloading);
 
-            // 5. 核心工单分发：将 task.Chunks 转换为自包含工单逐个推入调度器传送带
-            await EnqueueChunksAsync(task, _fileHandle, ct).ConfigureAwait(false);
+            bool canUseChunkedDownload = task.SupportsRange &&
+                                         task.ContentLength is > 0 &&
+                                         task.Chunks is { Count: > 0 };
 
-            // 6. 等待当前任务下的所有分块全部下载落盘
-            await WaitForTaskCompletionAsync(task, ct).ConfigureAwait(false);
+            if (canUseChunkedDownload)
+            {
+                // 5. 核心工单分发：将 task.Chunks 转换为携带取消令牌与完成信号的微观工单并入队
+                var chunkTasks = await EnqueueChunksAsync(task, _fileHandle, ct).ConfigureAwait(false);
+
+                // 6. 等待所有分块完成；若任意分块失败，立即取消同任务其余分块并等待在途 Worker 安全退出
+                await WaitForChunksAsync(chunkTasks, _cts).ConfigureAwait(false);
+            }
+            else
+            {
+                // 降级路径：服务端不支持 Range 或文件大小未知时，使用单流顺序下载
+                await _scheduler.DownloadSingleStreamAsync(task, _fileHandle, ct).ConfigureAwait(false);
+            }
 
             TransitionTo(DownloadState.Completed);
         }
@@ -114,14 +134,21 @@ public sealed class DownloadEngine : IDisposable
         finally
         {
             StopProgressReporting();
+            if (progressLoopTask != null)
+            {
+                await progressLoopTask.ConfigureAwait(false);
+            }
+
             task.SpeedTracker.Reset();
             _fileHandle?.Dispose();
             _fileHandle = null;
+            runCompletedTcs.TrySetResult();
+            _runCompletedTcs = null;
         }
     }
 
     /// <summary>
-    /// 优雅暂停当前下载任务
+    /// 优雅暂停当前下载任务，并等待在途 Worker 停止及句柄安全释放
     /// </summary>
     public async Task PauseAsync()
     {
@@ -133,51 +160,89 @@ public sealed class DownloadEngine : IDisposable
 
         TransitionTo(DownloadState.Pausing);
 
-        // 触发取消令牌，秒级通知所有关联 Worker 优雅收工
-        _cts?.Cancel();
+        // 触发任务级取消令牌，通知所有关联 Worker 立即停止并跳过队列中未开始的分块
+        if (_cts != null)
+        {
+            await _cts.CancelAsync().ConfigureAwait(false);
+        }
+
+        // 等待 StartAsync 完成在途 Worker 回收、文件句柄释放及状态流转到 Paused
+        var runCompleted = _runCompletedTcs?.Task;
+        if (runCompleted != null)
+        {
+            await runCompleted.ConfigureAwait(false);
+        }
 
         // TODO: 在此处触发元数据落盘 (将 CurrentTask 序列化保存为 .superdownload)
-
-        TransitionTo(DownloadState.Paused);
-        await Task.CompletedTask;
     }
 
     /// <summary>
     /// 将宏观 Task 中的 Chunk 切片转换为携带执行上下文的微观工单并入队
     /// </summary>
-    private async Task EnqueueChunksAsync(DownloadTask task, SafeFileHandle fileHandle, CancellationToken ct)
+    private async Task<List<Task>> EnqueueChunksAsync(DownloadTask task, SafeFileHandle fileHandle, CancellationToken ct)
     {
-        if (task.Chunks == null) return;
+        var chunkTasks = new List<Task>();
+        if (task.Chunks == null) return chunkTasks;
 
         foreach (var chunk in task.Chunks)
         {
+            if (ct.IsCancellationRequested)
+            {
+                break;
+            }
+
             // 断点续传：跳过已经完成的分块
             if (chunk.IsCompleted)
             {
                 continue;
             }
 
-            // 自包含原子工单：仅保留 URL、Chunk 与 SafeFileHandle
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // 自包含原子工单：携带任务级 CancellationToken 与完成信号，支持暂停联动与异常回传
             var chunkTask = new DownloadChunkTask(
                 Url: task.Url,
                 Chunk: chunk,
-                FileHandle: fileHandle
+                FileHandle: fileHandle,
+                CancellationToken: ct,
+                Completion: completion
             );
 
-            await _scheduler.EnqueueChunkAsync(chunkTask, ct).ConfigureAwait(false);
+            await _scheduler.EnqueueChunkAsync(chunkTask, CancellationToken.None).ConfigureAwait(false);
+            chunkTasks.Add(completion.Task);
         }
+
+        return chunkTasks;
     }
 
     /// <summary>
-    /// 轮询监测当前 Task 的全部分块是否全部被 Worker 标记完成
+    /// 等待任务下所有分块结束；遇到首个非取消异常时立即取消同任务其余分块，并在所有在途 Worker 退出后再重新抛出
     /// </summary>
-    private static async Task WaitForTaskCompletionAsync(DownloadTask task, CancellationToken ct)
+    private static async Task WaitForChunksAsync(List<Task> chunkTasks, CancellationTokenSource taskCts)
     {
-        while (!task.IsCompleted)
+        if (chunkTasks.Count == 0) return;
+
+        var remaining = new HashSet<Task>(chunkTasks);
+        Exception? firstFailure = null;
+
+        while (remaining.Count > 0)
         {
-            ct.ThrowIfCancellationRequested();
-            await Task.Delay(200, ct).ConfigureAwait(false);
+            Task finished = await Task.WhenAny(remaining).ConfigureAwait(false);
+            remaining.Remove(finished);
+
+            if (finished.IsFaulted && firstFailure == null)
+            {
+                firstFailure = finished.Exception?.GetBaseException();
+                await taskCts.CancelAsync().ConfigureAwait(false);
+            }
         }
+
+        if (firstFailure != null)
+        {
+            ExceptionDispatchInfo.Capture(firstFailure).Throw();
+        }
+
+        taskCts.Token.ThrowIfCancellationRequested();
     }
 
     /// <summary>

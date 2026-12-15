@@ -6,6 +6,8 @@ namespace SuperDownload.Core.Models
     public sealed record DownloadChunkTask(
         string Url,
         Chunk Chunk,
-        SafeFileHandle FileHandle
+        SafeFileHandle FileHandle,
+        CancellationToken CancellationToken = default,
+        TaskCompletionSource? Completion = null
     );
 }
