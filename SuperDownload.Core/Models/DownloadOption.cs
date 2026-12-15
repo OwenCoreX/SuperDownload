@@ -53,5 +53,15 @@ namespace SuperDownload.Core.Models
         /// 可选的网络代理配置 (Web Proxy)
         /// </summary>
         public IWebProxy? Proxy { get; init; }
+
+        /// <summary>
+        /// 是否启用工作窃取 (Work Stealing)：空闲 Worker 自动从慢速分块拆分并接管一半剩余区间
+        /// </summary>
+        public bool EnableWorkStealing { get; init; } = true;
+
+        /// <summary>
+        /// 工作窃取拆分后每个分块的最小字节数（仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）
+        /// </summary>
+        public long MinStealChunkSize { get; init; } = 256 * 1024;
     }
 }

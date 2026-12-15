@@ -1,5 +1,6 @@
 ﻿using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
+using SuperDownload.Core.Engine;
 
 namespace SuperDownload.Core.Models
 {
@@ -8,6 +9,7 @@ namespace SuperDownload.Core.Models
         Chunk Chunk,
         SafeFileHandle FileHandle,
         CancellationToken CancellationToken = default,
-        TaskCompletionSource? Completion = null
+        TaskCompletionSource? Completion = null,
+        DownloadJobTracker? JobTracker = null
     );
 }

@@ -53,6 +53,61 @@
             }
         }
 
+        public void MarkDownloading()
+        {
+            lock (_syncRoot)
+            {
+                if (!IsCompleted)
+                {
+                    State = ChunkState.Downloading;
+                }
+            }
+        }
+
+        public long GetRemainingBytesSnapshot()
+        {
+            lock (_syncRoot)
+            {
+                return Math.Max(0L, EndByte - (StartByte + DownloadedBytes) + 1);
+            }
+        }
+
+        /// <summary>
+        /// 尝试从当前正在下载的分块尾部窃取一半剩余区间，拆分为一个新的 Chunk。
+        /// 线程安全：通过 _syncRoot 与 AdvanceProgress 互斥，保证原分块与新分块区间严密无缝且无重叠。
+        /// </summary>
+        public bool TrySplit(long minRemainingPerChunk, int newChunkIndex, out Chunk? stolenChunk)
+        {
+            stolenChunk = null;
+            if (minRemainingPerChunk <= 0) return false;
+
+            lock (_syncRoot)
+            {
+                if (State != ChunkState.Downloading)
+                {
+                    return false;
+                }
+
+                long remaining = EndByte - (StartByte + DownloadedBytes) + 1;
+                if (remaining < minRemainingPerChunk * 2)
+                {
+                    return false;
+                }
+
+                long stealBytes = remaining / 2;
+                long oldEndByte = EndByte;
+                long newEndByte = oldEndByte - stealBytes;
+
+                // 收缩当前分块右边界，后半段 [newEndByte + 1, oldEndByte] 交给窃取者
+                EndByte = newEndByte;
+                stolenChunk = new Chunk(newChunkIndex, newEndByte + 1, oldEndByte)
+                {
+                    ETag = ETag
+                };
+                return true;
+            }
+        }
+
         public void MarkCompleted()
         {
             lock (_syncRoot)

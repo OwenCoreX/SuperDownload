@@ -29,9 +29,20 @@ namespace SuperDownload.Core.Models
         public DownloadState State { get; set; } = DownloadState.Idle;
         public string? ErrorMessage { get; set; }
 
+        private readonly object _chunksLock = new();
         public List<Chunk>? Chunks { get; set; } = [];
 
         private long _singleStreamDownloadedBytes;
+
+        public void AddChunk(Chunk chunk)
+        {
+            ArgumentNullException.ThrowIfNull(chunk);
+            lock (_chunksLock)
+            {
+                Chunks ??= [];
+                Chunks.Add(chunk);
+            }
+        }
 
         public void ReportSingleStreamProgress(long bytesRead)
         {
@@ -46,16 +57,34 @@ namespace SuperDownload.Core.Models
             Interlocked.Exchange(ref _singleStreamDownloadedBytes, 0);
         }
 
-        public long DownloadBytes => Chunks is { Count: > 0 }
-            ? Chunks.Sum(c => c.DownloadedBytes)
-            : Interlocked.Read(ref _singleStreamDownloadedBytes);
+        public long DownloadBytes
+        {
+            get
+            {
+                lock (_chunksLock)
+                {
+                    return Chunks is { Count: > 0 }
+                        ? Chunks.Sum(c => c.DownloadedBytes)
+                        : Interlocked.Read(ref _singleStreamDownloadedBytes);
+                }
+            }
+        }
 
         public double ProgressPercentage => (ContentLength is > 0)
             ? Math.Clamp((double)DownloadBytes / ContentLength.Value * 100, 0.0, 100.0)
             : 0.0;
 
-        public bool IsCompleted => State == DownloadState.Completed ||
-            (ContentLength > 0 && Chunks is { Count: > 0 } && Chunks.All(c => c.IsCompleted));
+        public bool IsCompleted
+        {
+            get
+            {
+                if (State == DownloadState.Completed) return true;
+                lock (_chunksLock)
+                {
+                    return ContentLength > 0 && Chunks is { Count: > 0 } && Chunks.All(c => c.IsCompleted);
+                }
+            }
+        }
 
         public string FileSize => FileHelper.ToReadableFileSize(ContentLength);
         

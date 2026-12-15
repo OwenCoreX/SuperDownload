@@ -106,11 +106,21 @@ public sealed class DownloadEngine : IDisposable
 
             if (canUseChunkedDownload)
             {
-                // 5. 核心工单分发：将 task.Chunks 转换为携带取消令牌与完成信号的微观工单并入队
-                var chunkTasks = await EnqueueChunksAsync(task, _fileHandle, ct).ConfigureAwait(false);
+                // 5. 注册任务追踪器（支持空闲 Worker 动态窃取慢速分块）并分发初始工单
+                var job = new DownloadJobTracker(task, _fileHandle, _cts);
+                _scheduler.RegisterJob(job);
 
-                // 6. 等待所有分块完成；若任意分块失败，立即取消同任务其余分块并等待在途 Worker 安全退出
-                await WaitForChunksAsync(chunkTasks, _cts).ConfigureAwait(false);
+                try
+                {
+                    await EnqueueChunksAsync(task, _fileHandle, job, ct).ConfigureAwait(false);
+
+                    // 6. 等待所有初始分块与动态窃取分块全部完成
+                    await job.CompletionTask.ConfigureAwait(false);
+                }
+                finally
+                {
+                    _scheduler.UnregisterJob(job);
+                }
             }
             else
             {
@@ -179,70 +189,47 @@ public sealed class DownloadEngine : IDisposable
     /// <summary>
     /// 将宏观 Task 中的 Chunk 切片转换为携带执行上下文的微观工单并入队
     /// </summary>
-    private async Task<List<Task>> EnqueueChunksAsync(DownloadTask task, SafeFileHandle fileHandle, CancellationToken ct)
+    private async Task EnqueueChunksAsync(DownloadTask task, SafeFileHandle fileHandle, DownloadJobTracker job, CancellationToken ct)
     {
-        var chunkTasks = new List<Task>();
-        if (task.Chunks == null) return chunkTasks;
-
-        foreach (var chunk in task.Chunks)
+        try
         {
-            if (ct.IsCancellationRequested)
+            if (task.Chunks == null) return;
+
+            // 先拷贝初始分块快照，防止入队期间已有 Worker 窃取并向 task.Chunks 追加新分块导致遍历异常
+            var initialChunks = task.Chunks.ToList();
+
+            foreach (var chunk in initialChunks)
             {
-                break;
-            }
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
 
-            // 断点续传：跳过已经完成的分块
-            if (chunk.IsCompleted)
-            {
-                continue;
-            }
+                // 断点续传：跳过已经完成的分块
+                if (chunk.IsCompleted)
+                {
+                    continue;
+                }
 
-            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                job.TrackEnqueuedChunk();
 
-            // 自包含原子工单：携带任务级 CancellationToken 与完成信号，支持暂停联动与异常回传
-            var chunkTask = new DownloadChunkTask(
-                Url: task.Url,
-                Chunk: chunk,
-                FileHandle: fileHandle,
-                CancellationToken: ct,
-                Completion: completion
-            );
+                // 自包含原子工单：携带任务级 CancellationToken 与 JobTracker，支持暂停联动、异常回传与工作窃取
+                var chunkTask = new DownloadChunkTask(
+                    Url: task.Url,
+                    Chunk: chunk,
+                    FileHandle: fileHandle,
+                    CancellationToken: ct,
+                    Completion: null,
+                    JobTracker: job
+                );
 
-            await _scheduler.EnqueueChunkAsync(chunkTask, CancellationToken.None).ConfigureAwait(false);
-            chunkTasks.Add(completion.Task);
-        }
-
-        return chunkTasks;
-    }
-
-    /// <summary>
-    /// 等待任务下所有分块结束；遇到首个非取消异常时立即取消同任务其余分块，并在所有在途 Worker 退出后再重新抛出
-    /// </summary>
-    private static async Task WaitForChunksAsync(List<Task> chunkTasks, CancellationTokenSource taskCts)
-    {
-        if (chunkTasks.Count == 0) return;
-
-        var remaining = new HashSet<Task>(chunkTasks);
-        Exception? firstFailure = null;
-
-        while (remaining.Count > 0)
-        {
-            Task finished = await Task.WhenAny(remaining).ConfigureAwait(false);
-            remaining.Remove(finished);
-
-            if (finished.IsFaulted && firstFailure == null)
-            {
-                firstFailure = finished.Exception?.GetBaseException();
-                await taskCts.CancelAsync().ConfigureAwait(false);
+                await _scheduler.EnqueueChunkAsync(chunkTask, CancellationToken.None).ConfigureAwait(false);
             }
         }
-
-        if (firstFailure != null)
+        finally
         {
-            ExceptionDispatchInfo.Capture(firstFailure).Throw();
+            job.MarkEnqueueCompleted();
         }
-
-        taskCts.Token.ThrowIfCancellationRequested();
     }
 
     /// <summary>

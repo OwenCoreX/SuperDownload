@@ -1,4 +1,5 @@
 ﻿using System.Buffers;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Threading.Channels;
@@ -17,6 +18,11 @@ namespace SuperDownload.Core.Engine
         private readonly Channel<DownloadChunkTask> _channel;
         private readonly CancellationTokenSource _cancellationTokenSource = new();
         private readonly DownloadOption _downloadOption;
+        private readonly long _effectiveMinStealChunkSize;
+
+        private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
+        private readonly object _signalLock = new();
+        private TaskCompletionSource _workSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public WorkerPoolScheduler(HttpClient? httpClient = null, DownloadOption? downloadOption = null)
         {
@@ -24,6 +30,8 @@ namespace SuperDownload.Core.Engine
             _downloadOption = downloadOption ?? new DownloadOption();
 
             _maxWorkers = _downloadOption.MaxDegreeOfParallelism;
+            // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠
+            _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _downloadOption.BufferSize);
 
             _channel = Channel.CreateUnbounded<DownloadChunkTask>(new UnboundedChannelOptions
             {
@@ -40,9 +48,56 @@ namespace SuperDownload.Core.Engine
             }
         }
 
+        public void RegisterJob(DownloadJobTracker job)
+        {
+            ArgumentNullException.ThrowIfNull(job);
+            _activeJobs[job.Task.Id] = job;
+        }
+
+        public void UnregisterJob(DownloadJobTracker job)
+        {
+            ArgumentNullException.ThrowIfNull(job);
+            _activeJobs.TryRemove(job.Task.Id, out _);
+        }
+
         public async ValueTask EnqueueChunkAsync(DownloadChunkTask downloadChunkTask, CancellationToken cancellationToken = default)
         {
             await _channel.Writer.WriteAsync(downloadChunkTask, cancellationToken).ConfigureAwait(false);
+            NotifyWorkAvailable();
+        }
+
+        private Task GetWorkSignalTask()
+        {
+            lock (_signalLock)
+            {
+                return _workSignal.Task;
+            }
+        }
+
+        private void NotifyWorkAvailable()
+        {
+            TaskCompletionSource toRelease;
+            lock (_signalLock)
+            {
+                toRelease = _workSignal;
+                _workSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            toRelease.TrySetResult();
+        }
+
+        private bool TryStealChunk(out DownloadChunkTask? stolenTask)
+        {
+            stolenTask = null;
+
+            foreach (var job in _activeJobs.Values)
+            {
+                if (job.TryStealChunk(_effectiveMinStealChunkSize, out stolenTask))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -116,53 +171,32 @@ namespace SuperDownload.Core.Engine
 
             try
             {
-                while (await channelReader.WaitToReadAsync(schedulerToken).ConfigureAwait(false))
+                while (!schedulerToken.IsCancellationRequested)
                 {
-                    while (channelReader.TryRead(out var task))
+                    // 先捕获信号版本，避免检查队列/窃取与挂起等待之间出现 lost wakeup
+                    Task workSignal = GetWorkSignalTask();
+
+                    // 1. 优先消费 Channel 中待执行的工单
+                    if (channelReader.TryRead(out var task))
                     {
-                        if (schedulerToken.IsCancellationRequested)
-                        {
-                            task.Completion?.TrySetCanceled(schedulerToken);
-                            return;
-                        }
-
-                        if (task.CancellationToken.IsCancellationRequested)
-                        {
-                            task.Completion?.TrySetCanceled(task.CancellationToken);
-                            continue;
-                        }
-
-                        if (task.Chunk.IsCompleted)
-                        {
-                            task.Completion?.TrySetResult();
-                            continue;
-                        }
-
-                        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
-
-                        try
-                        {
-                            await ExecuteDownloadAsync(task, buffer, linkedCts.Token).ConfigureAwait(false);
-                            task.Completion?.TrySetResult();
-                        }
-                        catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
-                        {
-                            var canceledToken = task.CancellationToken.IsCancellationRequested
-                                ? task.CancellationToken
-                                : schedulerToken;
-                            task.Completion?.TrySetCanceled(canceledToken);
-
-                            if (schedulerToken.IsCancellationRequested)
-                            {
-                                return;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            task.Chunk.MarkFailed(ex.Message);
-                            task.Completion?.TrySetException(ex);
-                        }
+                        await ProcessChunkTaskAsync(task, buffer, schedulerToken).ConfigureAwait(false);
+                        continue;
                     }
+
+                    // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间
+                    if (_downloadOption.EnableWorkStealing && TryStealChunk(out var stolenTask) && stolenTask != null)
+                    {
+                        await ProcessChunkTaskAsync(stolenTask, buffer, schedulerToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (channelReader.Completion.IsCompleted)
+                    {
+                        break;
+                    }
+
+                    // 3. 暂时无待执行工单也无可窃取分块，零开销挂起等待新信号
+                    await workSignal.WaitAsync(schedulerToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (schedulerToken.IsCancellationRequested)
@@ -172,6 +206,67 @@ namespace SuperDownload.Core.Engine
             finally
             {
                 ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        private async Task ProcessChunkTaskAsync(DownloadChunkTask task, byte[] buffer, CancellationToken schedulerToken)
+        {
+            if (schedulerToken.IsCancellationRequested)
+            {
+                task.JobTracker?.CancelChunk(task.Chunk);
+                task.Completion?.TrySetCanceled(schedulerToken);
+                return;
+            }
+
+            if (task.CancellationToken.IsCancellationRequested)
+            {
+                task.JobTracker?.CancelChunk(task.Chunk);
+                task.Completion?.TrySetCanceled(task.CancellationToken);
+                return;
+            }
+
+            if (task.Chunk.IsCompleted)
+            {
+                task.JobTracker?.CompleteChunk(task.Chunk);
+                task.Completion?.TrySetResult();
+                return;
+            }
+
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
+
+            task.JobTracker?.RegisterActiveChunk(task.Chunk);
+            if (_downloadOption.EnableWorkStealing && task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
+            {
+                // 唤醒可能正在休眠的空闲 Worker 来协助分担大块
+                NotifyWorkAvailable();
+            }
+
+            try
+            {
+                await ExecuteDownloadAsync(task, buffer, linkedCts.Token).ConfigureAwait(false);
+                task.JobTracker?.CompleteChunk(task.Chunk);
+                task.Completion?.TrySetResult();
+            }
+            catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
+            {
+                var canceledToken = task.CancellationToken.IsCancellationRequested
+                    ? task.CancellationToken
+                    : schedulerToken;
+                task.JobTracker?.CancelChunk(task.Chunk);
+                task.Completion?.TrySetCanceled(canceledToken);
+            }
+            catch (Exception ex)
+            {
+                if (task.JobTracker != null)
+                {
+                    task.JobTracker.FailChunk(task.Chunk, ex);
+                }
+                else
+                {
+                    task.Chunk.MarkFailed(ex.Message);
+                }
+
+                task.Completion?.TrySetException(ex);
             }
         }
 
@@ -198,10 +293,16 @@ namespace SuperDownload.Core.Engine
 
         private async Task ExecuteSingleAttemptAsync(DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
         {
+            if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
+            {
+                return;
+            }
+
             long requestedStart = task.Chunk.CurrentOffset;
+            long requestedEnd = task.Chunk.EndByte;
 
             using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
-            request.Headers.Range = new RangeHeaderValue(requestedStart, task.Chunk.EndByte);
+            request.Headers.Range = new RangeHeaderValue(requestedStart, requestedEnd);
 
             using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
@@ -220,21 +321,41 @@ namespace SuperDownload.Core.Engine
 
             await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 
-            while (task.Chunk.RemainingBytes > 0)
+            while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                int toRead = (int)Math.Min(buffer.Length, task.Chunk.RemainingBytes);
+                long remaining = task.Chunk.GetRemainingBytesSnapshot();
+                if (remaining <= 0)
+                {
+                    // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）
+                    break;
+                }
+
+                int toRead = (int)Math.Min(buffer.Length, remaining);
                 int bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
 
                 if (bytesRead == 0)
                 {
+                    if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
+                    {
+                        break;
+                    }
+
                     throw new IOException(
                         $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
                 }
 
-                await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesRead), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
-                task.Chunk.AdvanceProgress(bytesRead);
+                // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间
+                long remainingBeforeWrite = task.Chunk.GetRemainingBytesSnapshot();
+                int bytesToWrite = (int)Math.Min(bytesRead, remainingBeforeWrite);
+                if (bytesToWrite <= 0)
+                {
+                    break;
+                }
+
+                await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
+                task.Chunk.AdvanceProgress(bytesToWrite);
             }
         }
 
@@ -242,10 +363,12 @@ namespace SuperDownload.Core.Engine
         {
             _channel.Writer.Complete();
             await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
+            NotifyWorkAvailable();
             await Task.WhenAll(_workers).ConfigureAwait(false);
 
             while (_channel.Reader.TryRead(out var pending))
             {
+                pending.JobTracker?.CancelChunk(pending.Chunk);
                 pending.Completion?.TrySetCanceled(_cancellationTokenSource.Token);
             }
 
