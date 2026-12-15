@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using SuperDownload.ConsoleApp;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
@@ -16,6 +17,12 @@ public class Program
     public static async Task Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        if (args.Length == 0 || string.IsNullOrWhiteSpace(args[0]))
+        {
+            Console.WriteLine("Usage: SuperDownload.ConsoleApp <url>");
+            return;
+        }
 
         var handler = new SocketsHttpHandler
         {
@@ -40,7 +47,8 @@ public class Program
             Directory.CreateDirectory(downloadsDir);
         }
 
-        string destinationPath = Path.Combine(downloadsDir, headRequestItem.FileName);
+        string fileName = headRequestItem.FileName ?? "download.bin";
+        string destinationPath = Path.Combine(downloadsDir, fileName);
 
         var chunkingStrategy = new AdaptiveMicroChunkingStrategy(512 * 1024, 1024 * 1024 * 32);
         var chunks = headRequestItem.ContentLength > 0
@@ -51,7 +59,8 @@ public class Program
         {
             Url = testUrl,
             DestinationPath = destinationPath,
-            FileName = headRequestItem.FileName,
+            FileName = fileName,
+            MimeType = headRequestItem.MimeType ?? "application/octet-stream",
             ContentLength = headRequestItem.ContentLength,
             SupportsRange = headRequestItem.SupportsRange,
             Chunks = chunks
@@ -59,7 +68,7 @@ public class Program
 
         Console.WriteLine($"Url: {task.Url}");
         Console.WriteLine($"FileName: {task.FileName}");
-        Console.WriteLine($"Chunk Count: {task.Chunks?.Count ?? 0}");
+        Console.WriteLine($"Initial Chunk Count: {task.Chunks?.Count ?? 0}");
         Console.WriteLine($"FileSize: {task.FileSize}");
         Console.WriteLine($"Destination Path: {task.DestinationPath}");
 
@@ -70,12 +79,38 @@ public class Program
 
         var scheduler = new WorkerPoolScheduler(client, option);
         using var engine = new DownloadEngine(scheduler);
+        using var ui = new ConsoleUILayout();
 
         int step = 1;
-        double maxSpeedMB = 0.0;
+        int stealCount = 0;
+        double maxSpeedBps = 0.0;
 
         // 2. Transfer timer: Starts immediately when the first byte of payload data arrives
         var transferStopwatch = new Stopwatch();
+
+        void RefreshStatusBar()
+        {
+            int totalWorkers = engine.TotalWorkers;
+            int activeWorkers = engine.ActiveWorkers;
+            ui.UpdateStatusItems(
+                ("Workers", totalWorkers.ToString()),
+                ("Active Workers", $"{activeWorkers}/{totalWorkers}"),
+                ("Idle Workers", Math.Max(0, totalWorkers - activeWorkers).ToString()),
+                ("Work Steals", Volatile.Read(ref stealCount).ToString())
+            );
+        }
+
+        engine.WorkStolen += (sender, steal) =>
+        {
+            Interlocked.Increment(ref stealCount);
+            string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
+            string stolenSize = FileHelper.ToReadableFileSize(steal.StolenBytes);
+
+            ui.WriteLog(
+                $"[{timeStamp}] [WORK-STEAL] Worker #{steal.ThiefWorkerId} stole {stolenSize} ({steal.StolenBytes:N0} B) from Worker #{steal.VictimWorkerId} (Chunk #{steal.VictimChunkIndex} -> Chunk #{steal.StolenChunkIndex})",
+                ConsoleColor.Yellow);
+            RefreshStatusBar();
+        };
 
         engine.ProgressChanged += (sender, report) =>
         {
@@ -84,17 +119,16 @@ public class Program
                 transferStopwatch.Start();
             }
 
-            double speedMB = report.BytesPerSecond / (1024.0 * 1024.0);
-            double downloadedMB = report.DownloadedBytes / (1024.0 * 1024.0);
-            double totalMB = report.TotalBytes / (1024.0 * 1024.0);
-
-            maxSpeedMB = Math.Max(maxSpeedMB, speedMB);
+            maxSpeedBps = Math.Max(maxSpeedBps, report.BytesPerSecond);
 
             const int barWidth = 16;
             int filled = (int)Math.Clamp((report.ProgressPercentage / 100.0) * barWidth, 0, barWidth);
             string bar = new string('=', filled) + new string('-', Math.Max(0, barWidth - filled));
 
             string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
+            string speedStr = FileHelper.FormatSpeed(report.BytesPerSecond);
+            string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
+            string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : "Unknown";
 
             // Calculate Estimated Time of Arrival (ETA)
             string etaStr = "--:--";
@@ -110,8 +144,9 @@ public class Program
                 ? transferStopwatch.Elapsed.ToString(@"mm\:ss")
                 : "00:00";
 
-            Console.WriteLine(
-                $"[{timeStamp}] [#{step++,03}] [{bar}] {report.ProgressPercentage,6:F2}% | {downloadedMB,7:F2} / {totalMB:F2} MB | Speed: {speedMB,6:F2} MB/s | Elapsed: {elapsedStr} | ETA: {etaStr}");
+            ui.WriteLog(
+                $"[{timeStamp}] [#{step++,03}] [{bar}] {report.ProgressPercentage,6:F2}% | {downloadedStr,10} / {totalStr,-10} | Speed: {speedStr,12} | Elapsed: {elapsedStr} | ETA: {etaStr}");
+            RefreshStatusBar();
         };
 
         using var cancellationTokenSource = new CancellationTokenSource();
@@ -123,19 +158,43 @@ public class Program
         };
 
         bool downloadSuccess = false;
+        using var statusTimerCts = new CancellationTokenSource();
+
+        ui.Start();
+        RefreshStatusBar();
+
+        // Keep the bottom green taskbar responsive even between progress ticks
+        var statusBarLoop = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(statusTimerCts.Token))
+                {
+                    RefreshStatusBar();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Normal shutdown
+            }
+        });
 
         try
         {
             await engine.StartAsync(task, cancellationTokenSource.Token);
-            downloadSuccess = true;
+            downloadSuccess = task.State == DownloadState.Completed;
         }
         catch (OperationCanceledException)
         {
-            Console.WriteLine("\n[Notice] Download operation was cancelled.");
+            ui.WriteLog("[Notice] Download operation was cancelled.", ConsoleColor.DarkYellow);
         }
         finally
         {
             transferStopwatch.Stop();
+            await statusTimerCts.CancelAsync();
+            await statusBarLoop;
+            ui.Stop();
             await scheduler.DisposeAsync();
         }
 
@@ -150,22 +209,22 @@ public class Program
             totalStopwatch.Stop();
 
             double transferSeconds = transferStopwatch.Elapsed.TotalSeconds;
-            double avgSpeedMB = transferSeconds > 0
-                ? ((task.ContentLength ?? 0) / (1024.0 * 1024.0)) / transferSeconds
+            double avgSpeedBps = transferSeconds > 0
+                ? (task.ContentLength ?? task.DownloadBytes) / transferSeconds
                 : 0.0;
 
             Console.WriteLine("\n======================= SuperDownload Report =======================");
             Console.WriteLine($"File Name: {task.FileName}");
-            Console.WriteLine($"File Size: {headRequestItem.FileSize} ({task.ContentLength:N0} bytes)");
+            Console.WriteLine($"File Size: {FileHelper.ToReadableFileSize(task.ContentLength)} ({task.ContentLength:N0} bytes)");
             Console.WriteLine(
-                $"Chunk Count: {task.Chunks?.Count ?? 0} (ChunkSize:{FileHelper.ToReadableFileSize(chunkingStrategy.ChunkSize)}, LastChunkSize:{FileHelper.ToReadableFileSize(chunkingStrategy.LastChunkSize)})");
-            Console.WriteLine($"Transfer Duration (实际下载耗时): {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"Average Speed (平均传输速度): {avgSpeedMB:F2} MB/s");
-            Console.WriteLine($"Peak Speed (最大下载速度): {maxSpeedMB:F2} MB/s");
-            Console.WriteLine($"Hash Duration (哈希计算耗时): {hashStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"End-to-End Total (端到端总耗时): {totalStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
+                $"Chunk Count: {task.Chunks?.Count ?? 0} (ChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.ChunkSize)}, LastChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.LastChunkSize)}, Stolen: {stealCount})");
+            Console.WriteLine($"Transfer Duration: {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
+            Console.WriteLine($"Average Speed: {FileHelper.FormatSpeed(avgSpeedBps)}");
+            Console.WriteLine($"Peak Speed: {FileHelper.FormatSpeed(maxSpeedBps)}");
+            Console.WriteLine($"Hash Duration: {hashStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
+            Console.WriteLine($"End-to-End Total: {totalStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
             Console.WriteLine($"SHA-256 Checksum: {sha256}");
-            Console.WriteLine("==============================================================================");
+            Console.WriteLine("====================================================================");
 
             Console.ReadKey();
         }
