@@ -206,6 +206,12 @@ namespace SuperDownload.Core.Services
             return FileHelper.ComputeSha256Async(filePath, cancellationToken);
         }
 
+        public IReadOnlyList<WorkerStatistics> GetWorkerStatistics()
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            return _engine.GetWorkerStatistics();
+        }
+
         public async ValueTask DisposeAsync()
         {
             if (_isDisposed)

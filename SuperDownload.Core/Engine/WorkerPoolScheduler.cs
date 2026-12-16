@@ -1,5 +1,6 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Threading.Channels;
@@ -17,6 +18,7 @@ namespace SuperDownload.Core.Engine
         private readonly HttpClient _httpClient;
         private readonly int _maxWorkers;
         private readonly Task[] _workers;
+        private readonly WorkerMetricSlot[] _workerMetrics;
         private readonly Channel<DownloadChunkTask> _channel;
         private readonly CancellationTokenSource _cancellationTokenSource = new();
         private readonly DownloadOption _downloadOption;
@@ -80,12 +82,72 @@ namespace SuperDownload.Core.Engine
             });
             
             _workers = new Task[_maxWorkers];
+            _workerMetrics = new WorkerMetricSlot[_maxWorkers];
 
             for (int i = 0; i < _maxWorkers; i++)
             {
                 int workerId = i + 1;
+                _workerMetrics[i] = new WorkerMetricSlot();
                 _workers[i] = Task.Run(() => WorkLoopAsync(workerId, _channel.Reader, _cancellationTokenSource.Token));
             }
+        }
+
+        /// <summary>
+        /// Resets all per-worker statistics counters before starting a new download task.
+        /// 在启动新下载任务前重置所有 Worker 的统计计数器。
+        /// </summary>
+        public void ResetWorkerMetrics()
+        {
+            for (int i = 0; i < _workerMetrics.Length; i++)
+            {
+                _workerMetrics[i].Reset();
+            }
+        }
+
+        /// <summary>
+        /// Returns an immutable snapshot of per-worker statistics for all workers in the pool.
+        /// 返回线程池中所有 Worker 的统计信息快照。
+        /// </summary>
+        public IReadOnlyList<WorkerStatistics> GetWorkerStatisticsSnapshot(long totalDownloadedBytes = 0)
+        {
+            long[] downloadedSnapshot = new long[_workerMetrics.Length];
+            long sumDownloaded = 0;
+
+            for (int i = 0; i < _workerMetrics.Length; i++)
+            {
+                long bytes = Interlocked.Read(ref _workerMetrics[i].DownloadedBytes);
+                downloadedSnapshot[i] = bytes;
+                sumDownloaded += bytes;
+            }
+
+            long denominator = totalDownloadedBytes > 0 ? totalDownloadedBytes : sumDownloaded;
+            var results = new List<WorkerStatistics>(_workerMetrics.Length);
+
+            for (int i = 0; i < _workerMetrics.Length; i++)
+            {
+                long bytes = downloadedSnapshot[i];
+                double share = denominator > 0
+                    ? Math.Clamp((double)bytes / denominator * 100.0, 0.0, 100.0)
+                    : 0.0;
+
+                long activeTicks = Interlocked.Read(ref _workerMetrics[i].ActiveStopwatchTicks);
+                TimeSpan activeDuration = activeTicks > 0
+                    ? Stopwatch.GetElapsedTime(0, activeTicks)
+                    : TimeSpan.Zero;
+
+                results.Add(new WorkerStatistics
+                {
+                    WorkerId = i + 1,
+                    DownloadedBytes = bytes,
+                    SharePercentage = share,
+                    CompletedChunks = Volatile.Read(ref _workerMetrics[i].CompletedChunks),
+                    StolenTaskCount = Volatile.Read(ref _workerMetrics[i].StolenTaskCount),
+                    StolenBytes = Interlocked.Read(ref _workerMetrics[i].StolenBytes),
+                    ActiveDuration = activeDuration
+                });
+            }
+
+            return results;
         }
 
         public void RegisterJob(DownloadJobTracker job)
@@ -276,6 +338,7 @@ namespace SuperDownload.Core.Engine
 
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_downloadOption.BufferSize);
             Interlocked.Increment(ref _activeWorkers);
+            long workStartTimestamp = Stopwatch.GetTimestamp();
             bool forceHttp11 = false;
             try
             {
@@ -286,6 +349,10 @@ namespace SuperDownload.Core.Engine
                         await WaitForRateLimitCooldownAsync(ct).ConfigureAwait(false);
 
                         task.ResetSingleStreamProgress();
+                        if (_workerMetrics.Length > 0)
+                        {
+                            Interlocked.Exchange(ref _workerMetrics[0].DownloadedBytes, 0);
+                        }
                         RandomAccess.SetLength(fileHandle, 0);
 
                         using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
@@ -318,6 +385,10 @@ namespace SuperDownload.Core.Engine
                             await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, bytesRead), offset, ct).ConfigureAwait(false);
                             offset += bytesRead;
                             task.ReportSingleStreamProgress(bytesRead);
+                            if (_workerMetrics.Length > 0)
+                            {
+                                Interlocked.Add(ref _workerMetrics[0].DownloadedBytes, bytesRead);
+                            }
                         }
 
                         if (task.ContentLength is long expectedLength and > 0 && offset < expectedLength)
@@ -328,6 +399,11 @@ namespace SuperDownload.Core.Engine
                         if (task.ContentLength is not > 0)
                         {
                             task.ContentLength = offset;
+                        }
+
+                        if (_workerMetrics.Length > 0)
+                        {
+                            Interlocked.Increment(ref _workerMetrics[0].CompletedChunks);
                         }
 
                         return;
@@ -365,6 +441,11 @@ namespace SuperDownload.Core.Engine
             }
             finally
             {
+                if (_workerMetrics.Length > 0)
+                {
+                    Interlocked.Add(ref _workerMetrics[0].ActiveStopwatchTicks, Stopwatch.GetTimestamp() - workStartTimestamp);
+                }
+
                 Interlocked.Decrement(ref _activeWorkers);
                 ArrayPool<byte>.Shared.Return(buffer);
             }
@@ -398,6 +479,9 @@ namespace SuperDownload.Core.Engine
                     {
                         if (stealEvent != null)
                         {
+                            Interlocked.Increment(ref _workerMetrics[workerId - 1].StolenTaskCount);
+                            Interlocked.Add(ref _workerMetrics[workerId - 1].StolenBytes, stealEvent.StolenBytes);
+
                             _logger.LogDebug(
                                 "Worker #{ThiefWorkerId} stole {StolenBytes} bytes from Worker #{VictimWorkerId} (Chunk #{VictimChunkIndex} -> Chunk #{StolenChunkIndex}).",
                                 stealEvent.ThiefWorkerId,
@@ -459,6 +543,7 @@ namespace SuperDownload.Core.Engine
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
 
             Interlocked.Increment(ref _activeWorkers);
+            long workStartTimestamp = Stopwatch.GetTimestamp();
             task.JobTracker?.RegisterActiveChunk(task.Chunk, workerId);
             if (_downloadOption.EnableWorkStealing && task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
             {
@@ -469,7 +554,8 @@ namespace SuperDownload.Core.Engine
 
             try
             {
-                await ExecuteDownloadAsync(task, buffer, linkedCts.Token).ConfigureAwait(false);
+                await ExecuteDownloadAsync(workerId, task, buffer, linkedCts.Token).ConfigureAwait(false);
+                Interlocked.Increment(ref _workerMetrics[workerId - 1].CompletedChunks);
                 task.JobTracker?.CompleteChunk(task.Chunk);
                 task.Completion?.TrySetResult();
             }
@@ -497,11 +583,12 @@ namespace SuperDownload.Core.Engine
             }
             finally
             {
+                Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks, Stopwatch.GetTimestamp() - workStartTimestamp);
                 Interlocked.Decrement(ref _activeWorkers);
             }
         }
 
-        private async Task ExecuteDownloadAsync(DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
+        private async Task ExecuteDownloadAsync(int workerId, DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
         {
             bool forceHttp11 = false;
 
@@ -513,7 +600,7 @@ namespace SuperDownload.Core.Engine
 
                 try
                 {
-                    await ExecuteSingleAttemptAsync(task, buffer, forceHttp11, cancellationToken).ConfigureAwait(false);
+                    await ExecuteSingleAttemptAsync(workerId, task, buffer, forceHttp11, cancellationToken).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
@@ -565,6 +652,7 @@ namespace SuperDownload.Core.Engine
         }
 
         private async Task ExecuteSingleAttemptAsync(
+            int workerId,
             DownloadChunkTask task,
             byte[] buffer,
             bool forceHttp11,
@@ -643,6 +731,25 @@ namespace SuperDownload.Core.Engine
 
                 await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
                 task.Chunk.AdvanceProgress(bytesToWrite);
+                Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, bytesToWrite);
+            }
+        }
+
+        private sealed class WorkerMetricSlot
+        {
+            public long DownloadedBytes;
+            public int CompletedChunks;
+            public int StolenTaskCount;
+            public long StolenBytes;
+            public long ActiveStopwatchTicks;
+
+            public void Reset()
+            {
+                Interlocked.Exchange(ref DownloadedBytes, 0);
+                Interlocked.Exchange(ref CompletedChunks, 0);
+                Interlocked.Exchange(ref StolenTaskCount, 0);
+                Interlocked.Exchange(ref StolenBytes, 0);
+                Interlocked.Exchange(ref ActiveStopwatchTicks, 0);
             }
         }
 

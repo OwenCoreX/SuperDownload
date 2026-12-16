@@ -80,5 +80,11 @@ namespace SuperDownload.Core.Services
         /// 异步计算已下载文件的 SHA-256 校验和。
         /// </summary>
         Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Returns a snapshot of per-worker download, chunk completion, work-stealing, and active duration statistics.
+        /// 返回每个 Worker 的下载量、分块完成数、工作窃取与有效工作时长的统计快照。
+        /// </summary>
+        IReadOnlyList<WorkerStatistics> GetWorkerStatistics();
     }
 }

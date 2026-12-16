@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -57,6 +57,18 @@ public sealed class DownloadEngine : IDisposable
     public int TotalWorkers => _scheduler.TotalWorkers;
     public int ActiveWorkers => _scheduler.ActiveWorkers;
 
+    /// <summary>
+    /// Returns a snapshot of per-worker download and work-stealing statistics for the current/last task.
+    /// 返回当前或最近一次任务中所有 Worker 的下载与工作窃取统计快照。
+    /// </summary>
+    public IReadOnlyList<WorkerStatistics> GetWorkerStatistics()
+    {
+        long totalBytes = CurrentTask?.DownloadBytes > 0
+            ? CurrentTask.DownloadBytes
+            : (CurrentTask?.ContentLength ?? 0);
+        return _scheduler.GetWorkerStatisticsSnapshot(totalBytes);
+    }
+
     public DownloadEngine(WorkerPoolScheduler scheduler, ILogger<DownloadEngine>? logger = null)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
@@ -95,6 +107,7 @@ public sealed class DownloadEngine : IDisposable
         }
 
         CurrentTask = task;
+        _scheduler.ResetWorkerMetrics();
         _cts?.Dispose();
         _cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
         var ct = _cts.Token;
@@ -186,6 +199,7 @@ public sealed class DownloadEngine : IDisposable
                 if (fallbackToSingleStream)
                 {
                     task.ClearChunks();
+                    _scheduler.ResetWorkerMetrics();
                     await _scheduler.DownloadSingleStreamAsync(task, _fileHandle, ct).ConfigureAwait(false);
                 }
             }

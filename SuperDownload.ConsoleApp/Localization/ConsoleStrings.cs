@@ -182,5 +182,29 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ReportAbsoluteFolderPath(string fullFolderPath) => IsZhCn
             ? $"目录绝对路径: {fullFolderPath}"
             : $"Folder Path: {fullFolderPath}";
+
+        public string WorkerSummaryTitle => IsZhCn
+            ? "工人工作总结"
+            : "Worker Summary";
+
+        public string WorkerSummaryFileLine(string fileName, string readableSize) => IsZhCn
+            ? $"文件: {fileName} | 大小: {readableSize}"
+            : $"File: {fileName} | Size: {readableSize}";
+
+        public string WorkerLabel(int workerId) => IsZhCn
+            ? $"工人 #{workerId:00}"
+            : $"Worker #{workerId:00}";
+
+        public string WorkerIdleText => IsZhCn
+            ? "未参与工作"
+            : "Idle (no work performed)";
+
+        public string WorkerChunksLabel => IsZhCn ? "分块" : "Chunks";
+        public string WorkerStealsLabel => IsZhCn ? "窃取" : "Steals";
+        public string WorkerDurationLabel => IsZhCn ? "耗时" : "Duration";
+
+        public string FormatWorkerStealsValue(int stealCount, string stolenSize) => IsZhCn
+            ? $"{stealCount,2} 次 ({stolenSize,10})"
+            : $"{stealCount,2} ({stolenSize,10})";
     }
 }

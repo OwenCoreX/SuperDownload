@@ -341,6 +341,8 @@ public class Program
                 Console.WriteLine(strings.ReportAbsoluteFilePath(fullFilePath));
                 Console.WriteLine(strings.ReportAbsoluteFolderPath(fullFolderPath));
                 Console.WriteLine(strings.ReportFooter);
+
+                PrintWorkerSummary(ui, downloadService.GetWorkerStatistics(), task, strings);
             }
         }
         catch (OperationCanceledException)
@@ -354,6 +356,75 @@ public class Program
         finally
         {
             Console.CancelKeyPress -= cancelHandler;
+        }
+    }
+
+    private static void PrintWorkerSummary(
+        ConsoleUILayout ui,
+        System.Collections.Generic.IReadOnlyList<WorkerStatistics> workers,
+        DownloadTask task,
+        ConsoleStrings strings)
+    {
+        Console.WriteLine();
+        string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
+        string readableFileSize = FileHelper.ToReadableFileSize(task.ContentLength ?? task.DownloadBytes);
+
+        ui.WriteColoredSegments(
+            ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+            ("[INF] ", ConsoleColor.Green),
+            ("[WorkerSummary] ", ConsoleColor.Cyan),
+            ($"=== {strings.WorkerSummaryTitle} ===", ConsoleColor.Cyan));
+
+        ui.WriteColoredSegments(
+            ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+            ("[INF] ", ConsoleColor.Green),
+            ("[WorkerSummary] ", ConsoleColor.Cyan),
+            (strings.WorkerSummaryFileLine(task.FileName, readableFileSize), ConsoleColor.White));
+
+        const int barWidth = 16;
+        foreach (WorkerStatistics worker in workers)
+        {
+            string workerTag = strings.WorkerLabel(worker.WorkerId);
+
+            if (!worker.DidWork)
+            {
+                ui.WriteColoredSegments(
+                    ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+                    ("[INF] ", ConsoleColor.DarkGray),
+                    ("[Worker] ", ConsoleColor.DarkGray),
+                    ($"{workerTag,-10}", ConsoleColor.DarkGray),
+                    (" | ", ConsoleColor.DarkGray),
+                    (strings.WorkerIdleText, ConsoleColor.DarkGray));
+                continue;
+            }
+
+            int filled = (int)Math.Clamp((worker.SharePercentage / 100.0) * barWidth, 0, barWidth);
+            string filledBar = new string('=', filled);
+            string emptyBar = new string('-', Math.Max(0, barWidth - filled));
+            string durationStr = worker.ActiveDuration.TotalHours >= 1
+                ? worker.ActiveDuration.ToString(@"hh\:mm\:ss\.fff")
+                : worker.ActiveDuration.ToString(@"mm\:ss\.fff");
+            string stealsValue = strings.FormatWorkerStealsValue(worker.StolenTaskCount, worker.FormattedStolenSize);
+            ConsoleColor stealColor = worker.StolenTaskCount > 0 ? ConsoleColor.Yellow : ConsoleColor.DarkGray;
+
+            ui.WriteColoredSegments(
+                ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+                ("[INF] ", ConsoleColor.Green),
+                ("[Worker] ", ConsoleColor.Cyan),
+                ($"{workerTag,-10}", ConsoleColor.White),
+                (" [", ConsoleColor.DarkGray),
+                (filledBar, ConsoleColor.Green),
+                (emptyBar, ConsoleColor.DarkGray),
+                ("] ", ConsoleColor.DarkGray),
+                ($"{worker.SharePercentage,6:F2}%", ConsoleColor.Cyan),
+                (" | ", ConsoleColor.DarkGray),
+                ($"{worker.FormattedDownloadedSize,10}", ConsoleColor.White),
+                ($" | {strings.WorkerStealsLabel}: ", ConsoleColor.DarkGray),
+                (stealsValue, stealColor),
+                ($" | {strings.WorkerChunksLabel}: ", ConsoleColor.DarkGray),
+                ($"{worker.CompletedChunks,3}", ConsoleColor.Cyan),
+                ($" | {strings.WorkerDurationLabel}: ", ConsoleColor.DarkGray),
+                (durationStr, ConsoleColor.DarkCyan));
         }
     }
 
