@@ -1,0 +1,186 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+
+namespace SuperDownload.ConsoleApp.Configuration
+{
+    /// <summary>
+    /// Result of loading or initializing the ConsoleApp JSONC settings file.
+    /// 加载或初始化控制台应用 JSONC 配置文件的结果。
+    /// </summary>
+    public sealed record SettingsLoadResult(
+        ConsoleAppSettings Settings,
+        string FilePath,
+        bool WasCreated,
+        string? WarningMessage = null);
+
+    /// <summary>
+    /// Manages reading and first-run generation of ./config/settings.superdownload.jsonc using System.Text.Json.
+    /// 使用 System.Text.Json 管理 ./config/settings.superdownload.jsonc 的读取与首次启动生成。
+    /// </summary>
+    public static class ConsoleSettingsManager
+    {
+        public const string ConfigDirectoryName = "config";
+        public const string ConfigFileName = "settings.superdownload.jsonc";
+
+        private static readonly JsonSerializerOptions JsonOptions = new()
+        {
+            PropertyNameCaseInsensitive = true,
+            ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true
+        };
+
+        /// <summary>
+        /// Gets the full path to ./config/settings.superdownload.jsonc under the application base directory.
+        /// 获取应用程序基目录下 ./config/settings.superdownload.jsonc 的完整路径。
+        /// </summary>
+        public static string GetConfigFilePath(string? baseDirectory = null)
+        {
+            string root = string.IsNullOrWhiteSpace(baseDirectory)
+                ? AppContext.BaseDirectory
+                : baseDirectory;
+
+            return Path.Combine(root, ConfigDirectoryName, ConfigFileName);
+        }
+
+        /// <summary>
+        /// Loads settings from ./config/settings.superdownload.jsonc, or generates a default commented file on first run.
+        /// 从 ./config/settings.superdownload.jsonc 读取配置；若文件不存在则在首次启动时生成带注释的默认配置。
+        /// </summary>
+        public static SettingsLoadResult LoadOrCreate(string? baseDirectory = null)
+        {
+            string filePath = GetConfigFilePath(baseDirectory);
+
+            if (!File.Exists(filePath))
+            {
+                var defaultSettings = CreateDefaultSettings();
+                string? directory = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                string jsoncContent = BuildJsoncTemplate(defaultSettings, DateTimeOffset.Now, Guid.NewGuid());
+                File.WriteAllText(filePath, jsoncContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+                return new SettingsLoadResult(defaultSettings, filePath, WasCreated: true);
+            }
+
+            try
+            {
+                string rawJsonc = File.ReadAllText(filePath, Encoding.UTF8);
+                ConsoleAppSettings? loaded = JsonSerializer.Deserialize<ConsoleAppSettings>(rawJsonc, JsonOptions);
+                if (loaded == null)
+                {
+                    return new SettingsLoadResult(
+                        CreateDefaultSettings(),
+                        filePath,
+                        WasCreated: false,
+                        WarningMessage: "Configuration file was empty; using default settings.");
+                }
+
+                loaded.Download ??= new DownloadSettings();
+                return new SettingsLoadResult(loaded, filePath, WasCreated: false);
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+            {
+                return new SettingsLoadResult(
+                    CreateDefaultSettings(),
+                    filePath,
+                    WasCreated: false,
+                    WarningMessage: ex.Message);
+            }
+        }
+
+        private static ConsoleAppSettings CreateDefaultSettings()
+        {
+            string defaultLanguage = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                ? "zh-cn"
+                : "en-us";
+
+            return new ConsoleAppSettings
+            {
+                Language = defaultLanguage,
+                Download = new DownloadSettings()
+            };
+        }
+
+        private static string BuildJsoncTemplate(ConsoleAppSettings settings, DateTimeOffset createdAt, Guid configGuid)
+        {
+            var d = settings.Download;
+            string createdAtText = createdAt.ToString("yyyy-MM-dd HH:mm:ss 'UTC'zzz", CultureInfo.InvariantCulture);
+
+            string SerializeString(string? value) => JsonSerializer.Serialize(value);
+            string SerializeBool(bool value) => value ? "true" : "false";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("// ============================================================================");
+            sb.AppendLine("// SuperDownload.ConsoleApp Configuration");
+            sb.AppendLine("// SuperDownload 控制台应用程序配置文件");
+            sb.AppendLine($"// Created At(创建时间): {createdAtText}");
+            sb.AppendLine($"// Config GUID(配置唯一标识): {configGuid:D}");
+            sb.AppendLine("// ============================================================================");
+            sb.AppendLine("{");
+            sb.AppendLine("  // Display language for ConsoleApp. Supported values: \"en-us\", \"zh-cn\".");
+            sb.AppendLine("  // 控制台应用程序显示语言。可选值：\"en-us\"、\"zh-cn\"。");
+            sb.AppendLine($"  \"language\": {SerializeString(settings.Language)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Download engine options mapped to DownloadOption.");
+            sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");
+            sb.AppendLine("  \"download\": {");
+            sb.AppendLine("    // Maximum number of concurrent workers (recommended: 16-32, suggested cap: 64 to avoid server throttling).");
+            sb.AppendLine("    // 最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64 以防被服务端限流封锁）。");
+            sb.AppendLine($"    \"maxDegreeOfParallelism\": {d.MaxDegreeOfParallelism},");
+            sb.AppendLine();
+            sb.AppendLine("    // Timeout in seconds for HTTP probing and response header handshake (Header Timeout).");
+            sb.AppendLine("    // HTTP 探测与响应头握手超时时限（单位：秒）。");
+            sb.AppendLine($"    \"headerTimeoutSeconds\": {d.HeaderTimeoutSeconds},");
+            sb.AppendLine();
+            sb.AppendLine("    // Idle timeout in seconds while reading from the network stream (Read Idle Timeout).");
+            sb.AppendLine("    // 网络数据流读取空闲超时时限（单位：秒）。");
+            sb.AppendLine($"    \"readIdleTimeoutSeconds\": {d.ReadIdleTimeoutSeconds},");
+            sb.AppendLine();
+            sb.AppendLine("    // Maximum consecutive retry attempts for a single chunk on transient failures.");
+            sb.AppendLine("    // 单个分块遭遇瞬时故障时的最大连续重试次数。");
+            sb.AppendLine($"    \"maxConsecutiveRetries\": {d.MaxConsecutiveRetries},");
+            sb.AppendLine();
+            sb.AppendLine("    // Upper bound in seconds for exponential backoff retry delay.");
+            sb.AppendLine("    // 指数退避重试的最大延迟时限（单位：秒）。");
+            sb.AppendLine($"    \"maxRetryDelaySeconds\": {d.MaxRetryDelaySeconds},");
+            sb.AppendLine();
+            sb.AppendLine("    // Buffer size in bytes per read/write operation (default: 65536 = 64 KiB, well-suited for gigabit throughput).");
+            sb.AppendLine("    // 网络流读取与无锁写入的单块缓冲区大小（单位：字节，默认 65536 = 64 KiB，适合千兆吞吐）。");
+            sb.AppendLine($"    \"bufferSize\": {d.BufferSize},");
+            sb.AppendLine();
+            sb.AppendLine("    // Whether to pre-allocate disk space at startup to prevent file fragmentation.");
+            sb.AppendLine("    // 是否在启动时进行磁盘空间预分配 (Pre-allocation)，防止文件碎片化。");
+            sb.AppendLine($"    \"enablePreAllocation\": {SerializeBool(d.EnablePreAllocation)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Whether to flush file buffers to physical disk on completion or pause.");
+            sb.AppendLine("    // 任务完成或暂停时是否强制执行底层物理刷盘 (Flush to Disk)。");
+            sb.AppendLine($"    \"flushToDiskWhenCompleted\": {SerializeBool(d.FlushToDiskWhenCompleted)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Custom User-Agent request header string.");
+            sb.AppendLine("    // 自定义请求头中的 User-Agent 字符串。");
+            sb.AppendLine($"    \"userAgent\": {SerializeString(d.UserAgent)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Optional HTTP web proxy URL (e.g. \"http://127.0.0.1:7890\"), or null to disable.");
+            sb.AppendLine("    // 可选的 HTTP 网络代理地址（例如 \"http://127.0.0.1:7890\"），设为 null 表示不使用代理。");
+            sb.AppendLine($"    \"proxyUrl\": {SerializeString(d.ProxyUrl)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Whether to enable work stealing so idle workers automatically split and take over half of slow active chunks.");
+            sb.AppendLine("    // 是否启用工作窃取 (Work Stealing)：空闲 Worker 自动从慢速分块拆分并接管一半剩余区间。");
+            sb.AppendLine($"    \"enableWorkStealing\": {SerializeBool(d.EnableWorkStealing)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Minimum byte size per chunk after a work-stealing split (stealing requires remaining bytes >= 2x this value).");
+            sb.AppendLine("    // 工作窃取拆分后每个分块的最小字节数（仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。");
+            sb.AppendLine($"    \"minStealChunkSize\": {d.MinStealChunkSize}");
+            sb.AppendLine("  }");
+            sb.AppendLine("}");
+
+            return sb.ToString();
+        }
+    }
+}

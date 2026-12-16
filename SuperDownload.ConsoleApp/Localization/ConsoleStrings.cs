@@ -1,0 +1,170 @@
+using System;
+using SuperDownload.Core.Models;
+
+namespace SuperDownload.ConsoleApp.Localization
+{
+    /// <summary>
+    /// Provides localized strings for SuperDownload.ConsoleApp (supports zh-cn and en-us).
+    /// 为 SuperDownload.ConsoleApp 提供本地化文本支持（支持 zh-cn 与 en-us）。
+    /// </summary>
+    public sealed class ConsoleStrings
+    {
+        public string LanguageCode { get; }
+        public bool IsZhCn => string.Equals(LanguageCode, "zh-cn", StringComparison.OrdinalIgnoreCase);
+
+        private ConsoleStrings(string languageCode)
+        {
+            LanguageCode = languageCode;
+        }
+
+        public static ConsoleStrings FromLanguage(string? language)
+        {
+            if (!string.IsNullOrWhiteSpace(language) &&
+                language.Trim().Equals("zh-cn", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ConsoleStrings("zh-cn");
+            }
+
+            return new ConsoleStrings("en-us");
+        }
+
+        public string Usage => IsZhCn
+            ? "用法: SuperDownload.ConsoleApp <url>"
+            : "Usage: SuperDownload.ConsoleApp <url>";
+
+        public string ConfigCreated(string path) => IsZhCn
+            ? $"[配置] 已生成默认配置文件: {path}"
+            : $"[Config] Generated default configuration file: {path}";
+
+        public string ConfigLoadWarning(string path, string reason) => IsZhCn
+            ? $"[配置] 读取配置文件失败 ({path}): {reason}，已回退至默认设置。"
+            : $"[Config] Failed to load configuration ({path}): {reason}. Falling back to defaults.";
+
+        public string LabelUrl => IsZhCn ? "下载地址" : "Url";
+        public string LabelFileName => IsZhCn ? "文件名" : "FileName";
+        public string LabelInitialChunkCount => IsZhCn ? "初始分块数量" : "Initial Chunk Count";
+        public string LabelFileSize => IsZhCn ? "文件大小" : "FileSize";
+        public string LabelDestinationPath => IsZhCn ? "保存路径" : "Destination Path";
+
+        public string StatusBarFallbackTitle => IsZhCn ? " SuperDownload 状态栏" : " SuperDownload Status Bar";
+        public string StatusState => IsZhCn ? "状态" : "State";
+        public string StatusWorkers => IsZhCn ? "工作线程" : "Workers";
+        public string StatusActiveWorkers => IsZhCn ? "活跃线程" : "Active Workers";
+        public string StatusIdleWorkers => IsZhCn ? "空闲线程" : "Idle Workers";
+        public string StatusWorkSteals => IsZhCn ? "工作窃取" : "Work Steals";
+
+        public string FormatDownloadState(DownloadState state)
+        {
+            if (!IsZhCn)
+            {
+                return state.ToString();
+            }
+
+            return state switch
+            {
+                DownloadState.Idle => "空闲",
+                DownloadState.Preparing => "准备中",
+                DownloadState.Downloading => "下载中",
+                DownloadState.Pausing => "暂停中",
+                DownloadState.Paused => "已暂停",
+                DownloadState.Completed => "已完成",
+                DownloadState.Failed => "已失败",
+                _ => state.ToString()
+            };
+        }
+
+        public string FormatStateChanged(string timeStamp, DownloadState previousState, DownloadState newState, string? errorMessage)
+        {
+            string suffix = string.IsNullOrWhiteSpace(errorMessage) ? string.Empty : $" ({errorMessage})";
+            string prevText = FormatDownloadState(previousState);
+            string nextText = FormatDownloadState(newState);
+
+            return IsZhCn
+                ? $"[{timeStamp}] [状态] {prevText} -> {nextText}{suffix}"
+                : $"[{timeStamp}] [STATE] {prevText} -> {nextText}{suffix}";
+        }
+
+        public string FormatWorkStolen(
+            string timeStamp,
+            int thiefWorkerId,
+            int victimWorkerId,
+            string stolenSize,
+            long stolenBytes,
+            int victimChunkIndex,
+            int stolenChunkIndex)
+        {
+            return IsZhCn
+                ? $"[{timeStamp}] [工作窃取] 线程 #{thiefWorkerId} 从线程 #{victimWorkerId} 窃取了 {stolenSize} ({stolenBytes:N0} B)（分块 #{victimChunkIndex} -> 分块 #{stolenChunkIndex}）"
+                : $"[{timeStamp}] [WORK-STEAL] Worker #{thiefWorkerId} stole {stolenSize} ({stolenBytes:N0} B) from Worker #{victimWorkerId} (Chunk #{victimChunkIndex} -> Chunk #{stolenChunkIndex})";
+        }
+
+        public string UnknownSize => IsZhCn ? "未知" : "Unknown";
+
+        public string FormatProgressLine(
+            string timeStamp,
+            int step,
+            string bar,
+            double progressPercentage,
+            string downloadedStr,
+            string totalStr,
+            string speedStr,
+            string elapsedStr,
+            string etaStr)
+        {
+            return IsZhCn
+                ? $"[{timeStamp}] [#{step,03}] [{bar}] {progressPercentage,6:F2}% | {downloadedStr,10} / {totalStr,-10} | 速度: {speedStr,12} | 已用: {elapsedStr} | 剩余: {etaStr}"
+                : $"[{timeStamp}] [#{step,03}] [{bar}] {progressPercentage,6:F2}% | {downloadedStr,10} / {totalStr,-10} | Speed: {speedStr,12} | Elapsed: {elapsedStr} | ETA: {etaStr}";
+        }
+
+        public string DownloadCancelledNotice => IsZhCn
+            ? "[提示] 下载操作已取消。"
+            : "[Notice] Download operation was cancelled.";
+
+        public string HashingNotice => IsZhCn
+            ? "\n[校验] 正在计算 SHA-256 校验和..."
+            : "\n[Hashing] Computing SHA-256 checksum...";
+
+        public string ReportHeader => IsZhCn
+            ? "\n======================= SuperDownload 下载报告 ======================="
+            : "\n======================= SuperDownload Report =======================";
+
+        public string ReportFooter =>
+            "====================================================================";
+
+        public string ReportFileName(string fileName) => IsZhCn
+            ? $"文件名: {fileName}"
+            : $"FileName: {fileName}";
+
+        public string ReportFileSize(string readableSize, long? bytes) => IsZhCn
+            ? $"文件大小: {readableSize} ({bytes:N0} 字节)"
+            : $"FileSize: {readableSize} ({bytes:N0} bytes)";
+
+        public string ReportChunkCount(int count, string initialChunkSize, string lastChunkSize, int stealCount) => IsZhCn
+            ? $"分块数量: {count}（初始分块: {initialChunkSize}，尾块: {lastChunkSize}，工作窃取: {stealCount}）"
+            : $"ChunkCount: {count} (ChunkSize: {initialChunkSize}, LastChunkSize: {lastChunkSize}, Stolen: {stealCount})";
+
+        public string ReportTransferDuration(TimeSpan elapsed) => IsZhCn
+            ? $"实际下载耗时: {elapsed:hh\\:mm\\:ss\\.fff}"
+            : $"TransferDuration: {elapsed:hh\\:mm\\:ss\\.fff}";
+
+        public string ReportAverageSpeed(string avgSpeed) => IsZhCn
+            ? $"平均传输速度: {avgSpeed}"
+            : $"AverageSpeed: {avgSpeed}";
+
+        public string ReportPeakSpeed(string peakSpeed) => IsZhCn
+            ? $"最大下载速度: {peakSpeed}"
+            : $"PeakSpeed: {peakSpeed}";
+
+        public string ReportHashDuration(TimeSpan elapsed) => IsZhCn
+            ? $"哈希计算耗时: {elapsed:hh\\:mm\\:ss\\.fff}"
+            : $"HashDuration: {elapsed:hh\\:mm\\:ss\\.fff}";
+
+        public string ReportEndToEndTotal(TimeSpan elapsed) => IsZhCn
+            ? $"端到端总耗时: {elapsed:hh\\:mm\\:ss\\.fff}"
+            : $"End-to-End Total: {elapsed:hh\\:mm\\:ss\\.fff}";
+
+        public string ReportSha256(string sha256) => IsZhCn
+            ? $"SHA-256 校验和: {sha256}"
+            : $"SHA-256 Checksum: {sha256}";
+    }
+}

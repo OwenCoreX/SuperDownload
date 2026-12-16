@@ -1,10 +1,12 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using SuperDownload.ConsoleApp;
+using SuperDownload.ConsoleApp.Configuration;
+using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 using SuperDownload.Core.Services;
@@ -15,9 +17,23 @@ public class Program
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
+        // Load or generate ./config/settings.superdownload.jsonc on startup.
+        // 启动时读取或生成 ./config/settings.superdownload.jsonc 配置文件。
+        SettingsLoadResult configResult = ConsoleSettingsManager.LoadOrCreate();
+        ConsoleStrings strings = ConsoleStrings.FromLanguage(configResult.Settings.Language);
+
+        if (configResult.WasCreated)
+        {
+            Console.WriteLine(strings.ConfigCreated(configResult.FilePath));
+        }
+        else if (!string.IsNullOrWhiteSpace(configResult.WarningMessage))
+        {
+            Console.WriteLine(strings.ConfigLoadWarning(configResult.FilePath, configResult.WarningMessage));
+        }
+
         if (args.Length == 0 || string.IsNullOrWhiteSpace(args[0]))
         {
-            Console.WriteLine("Usage: SuperDownload.ConsoleApp <url>");
+            Console.WriteLine(strings.Usage);
             return;
         }
 
@@ -30,22 +46,19 @@ public class Program
         string testUrl = args[0];
         string downloadsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
 
-        var option = new DownloadOption
-        {
-            MaxDegreeOfParallelism = 64
-        };
+        DownloadOption option = configResult.Settings.ToDownloadOption();
 
-        using var ui = new ConsoleUILayout();
+        using var ui = new ConsoleUILayout(strings.StatusBarFallbackTitle);
         using var loggerFactory = new ConsoleUiLoggerFactory(ui, LogLevel.Warning);
         await using IDownloadService downloadService = new DownloadService(option, loggerFactory: loggerFactory);
 
         DownloadTask task = await downloadService.PrepareTaskAsync(testUrl, downloadsDir, cancellationToken: cts.Token);
 
-        Console.WriteLine($"Url: {task.Url}");
-        Console.WriteLine($"FileName: {task.FileName}");
-        Console.WriteLine($"Initial Chunk Count: {task.Chunks?.Count ?? 0}");
-        Console.WriteLine($"FileSize: {task.FileSize}");
-        Console.WriteLine($"Destination Path: {task.DestinationPath}");
+        Console.WriteLine($"{strings.LabelUrl}: {task.Url}");
+        Console.WriteLine($"{strings.LabelFileName}: {task.FileName}");
+        Console.WriteLine($"{strings.LabelInitialChunkCount}: {task.Chunks?.Count ?? 0}");
+        Console.WriteLine($"{strings.LabelFileSize}: {task.FileSize}");
+        Console.WriteLine($"{strings.LabelDestinationPath}: {task.DestinationPath}");
 
         int step = 1;
         int stealCount = 0;
@@ -60,11 +73,11 @@ public class Program
             int totalWorkers = downloadService.TotalWorkers;
             int activeWorkers = downloadService.ActiveWorkers;
             ui.UpdateStatusItems(
-                ("State", downloadService.State.ToString()),
-                ("Workers", totalWorkers.ToString()),
-                ("Active Workers", $"{activeWorkers}/{totalWorkers}"),
-                ("Idle Workers", Math.Max(0, totalWorkers - activeWorkers).ToString()),
-                ("Work Steals", Volatile.Read(ref stealCount).ToString())
+                (strings.StatusState, strings.FormatDownloadState(downloadService.State)),
+                (strings.StatusWorkers, totalWorkers.ToString()),
+                (strings.StatusActiveWorkers, $"{activeWorkers}/{totalWorkers}"),
+                (strings.StatusIdleWorkers, Math.Max(0, totalWorkers - activeWorkers).ToString()),
+                (strings.StatusWorkSteals, Volatile.Read(ref stealCount).ToString())
             );
         }
 
@@ -79,12 +92,8 @@ public class Program
                 _ => ConsoleColor.Cyan
             };
 
-            string suffix = string.IsNullOrWhiteSpace(stateEvent.ErrorMessage)
-                ? string.Empty
-                : $" ({stateEvent.ErrorMessage})";
-
             ui.WriteLog(
-                $"[{timeStamp}] [STATE] {stateEvent.PreviousState} -> {stateEvent.NewState}{suffix}",
+                strings.FormatStateChanged(timeStamp, stateEvent.PreviousState, stateEvent.NewState, stateEvent.ErrorMessage),
                 color);
             RefreshStatusBar();
         };
@@ -96,7 +105,14 @@ public class Program
             string stolenSize = FileHelper.ToReadableFileSize(steal.StolenBytes);
 
             ui.WriteLog(
-                $"[{timeStamp}] [WORK-STEAL] Worker #{steal.ThiefWorkerId} stole {stolenSize} ({steal.StolenBytes:N0} B) from Worker #{steal.VictimWorkerId} (Chunk #{steal.VictimChunkIndex} -> Chunk #{steal.StolenChunkIndex})",
+                strings.FormatWorkStolen(
+                    timeStamp,
+                    steal.ThiefWorkerId,
+                    steal.VictimWorkerId,
+                    stolenSize,
+                    steal.StolenBytes,
+                    steal.VictimChunkIndex,
+                    steal.StolenChunkIndex),
                 ConsoleColor.Yellow);
             RefreshStatusBar();
         };
@@ -117,7 +133,7 @@ public class Program
             string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
             string speedStr = FileHelper.FormatSpeed(report.BytesPerSecond);
             string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
-            string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : "Unknown";
+            string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : strings.UnknownSize;
 
             // Format Estimated Time of Arrival (ETA) from Core report.
             // 格式化来自 Core 上报的预计剩余时间 (ETA)。
@@ -132,7 +148,16 @@ public class Program
                 : "00:00";
 
             ui.WriteLog(
-                $"[{timeStamp}] [#{step++,03}] [{bar}] {report.ProgressPercentage,6:F2}% | {downloadedStr,10} / {totalStr,-10} | Speed: {speedStr,12} | Elapsed: {elapsedStr} | ETA: {etaStr}");
+                strings.FormatProgressLine(
+                    timeStamp,
+                    step++,
+                    bar,
+                    report.ProgressPercentage,
+                    downloadedStr,
+                    totalStr,
+                    speedStr,
+                    elapsedStr,
+                    etaStr));
             RefreshStatusBar();
         };
 
@@ -176,7 +201,7 @@ public class Program
         }
         catch (OperationCanceledException)
         {
-            ui.WriteLog("[Notice] Download operation was cancelled.", ConsoleColor.DarkYellow);
+            ui.WriteLog(strings.DownloadCancelledNotice, ConsoleColor.DarkYellow);
         }
         finally
         {
@@ -190,7 +215,7 @@ public class Program
         {
             // 3. Compute SHA-256 and print summary report.
             // 3. 计算 SHA-256 校验和并输出汇总报告。
-            Console.WriteLine("\n[Hashing] Computing SHA-256 checksum...");
+            Console.WriteLine(strings.HashingNotice);
             var hashStopwatch = Stopwatch.StartNew();
             string sha256 = await downloadService.ComputeSha256Async(task.DestinationPath, cancellationTokenSource.Token);
             hashStopwatch.Stop();
@@ -202,18 +227,22 @@ public class Program
                 ? (task.ContentLength ?? task.DownloadBytes) / transferSeconds
                 : 0.0;
 
-            Console.WriteLine("\n======================= SuperDownload Report =======================");
-            Console.WriteLine($"FileName(文件名): {task.FileName}");
-            Console.WriteLine($"FileSize(文件大小): {FileHelper.ToReadableFileSize(task.ContentLength)} ({task.ContentLength:N0} bytes)");
+            Console.WriteLine(strings.ReportHeader);
+            Console.WriteLine(strings.ReportFileName(task.FileName));
+            Console.WriteLine(strings.ReportFileSize(FileHelper.ToReadableFileSize(task.ContentLength), task.ContentLength));
             Console.WriteLine(
-                $"ChunkCount(分块数量): {task.Chunks?.Count ?? 0} (ChunkSize: {FileHelper.ToReadableFileSize(task.InitialChunkSize)}, LastChunkSize: {FileHelper.ToReadableFileSize(task.LastChunkSize)}, Stolen: {stealCount})");
-            Console.WriteLine($"TransferDuration(实际下载耗时): {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"AverageSpeed(平均传输速度): {FileHelper.FormatSpeed(avgSpeedBps)}");
-            Console.WriteLine($"PeakSpeed(最大下载速度): {FileHelper.FormatSpeed(maxSpeedBps)}");
-            Console.WriteLine($"HashDuration(哈希计算耗时): {hashStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"End-to-End Total(端到端总耗时): {totalStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
-            Console.WriteLine($"SHA-256 Checksum(SHA-256校验和): {sha256}");
-            Console.WriteLine("====================================================================");
+                strings.ReportChunkCount(
+                    task.Chunks?.Count ?? 0,
+                    FileHelper.ToReadableFileSize(task.InitialChunkSize),
+                    FileHelper.ToReadableFileSize(task.LastChunkSize),
+                    stealCount));
+            Console.WriteLine(strings.ReportTransferDuration(transferStopwatch.Elapsed));
+            Console.WriteLine(strings.ReportAverageSpeed(FileHelper.FormatSpeed(avgSpeedBps)));
+            Console.WriteLine(strings.ReportPeakSpeed(FileHelper.FormatSpeed(maxSpeedBps)));
+            Console.WriteLine(strings.ReportHashDuration(hashStopwatch.Elapsed));
+            Console.WriteLine(strings.ReportEndToEndTotal(totalStopwatch.Elapsed));
+            Console.WriteLine(strings.ReportSha256(sha256));
+            Console.WriteLine(strings.ReportFooter);
 
             Console.ReadKey();
         }

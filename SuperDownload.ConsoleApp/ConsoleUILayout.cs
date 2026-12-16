@@ -13,15 +13,19 @@ namespace SuperDownload.ConsoleApp
         private readonly object _syncLock = new();
         private readonly List<(string Key, string Value)> _statusItems = [];
         private readonly bool _isInteractive;
+        private readonly string _fallbackStatusTitle;
 
         private int _logRow;
         private int _lastStatusRow = -1;
         private bool _isActive;
         private bool _isDisposed;
 
-        public ConsoleUILayout()
+        public ConsoleUILayout(string? fallbackStatusTitle = null)
         {
             _isInteractive = !Console.IsOutputRedirected;
+            _fallbackStatusTitle = string.IsNullOrWhiteSpace(fallbackStatusTitle)
+                ? " SuperDownload Status Bar"
+                : fallbackStatusTitle;
         }
 
         /// <summary>
@@ -205,17 +209,10 @@ namespace SuperDownload.ConsoleApp
             }
 
             string text = _statusItems.Count == 0
-                ? " SuperDownload Status Bar"
+                ? _fallbackStatusTitle
                 : " " + string.Join("  |  ", _statusItems.Select(x => $"{x.Key}: {x.Value}"));
 
-            if (text.Length > width)
-            {
-                text = text[..width];
-            }
-            else if (text.Length < width)
-            {
-                text = text.PadRight(width);
-            }
+            text = FitToDisplayWidth(text, width);
 
             var prevBg = Console.BackgroundColor;
             var prevFg = Console.ForegroundColor;
@@ -234,6 +231,42 @@ namespace SuperDownload.ConsoleApp
         {
             int bottom = Console.WindowTop + Console.WindowHeight - 1;
             return Math.Clamp(bottom, 0, Math.Max(0, Console.BufferHeight - 1));
+        }
+
+        private static string FitToDisplayWidth(string text, int maxColumns)
+        {
+            var sb = new System.Text.StringBuilder(text.Length);
+            int currentWidth = 0;
+
+            foreach (char ch in text)
+            {
+                int charWidth = IsWideCharacter(ch) ? 2 : 1;
+                if (currentWidth + charWidth > maxColumns)
+                {
+                    break;
+                }
+
+                sb.Append(ch);
+                currentWidth += charWidth;
+            }
+
+            if (currentWidth < maxColumns)
+            {
+                sb.Append(' ', maxColumns - currentWidth);
+            }
+
+            return sb.ToString();
+        }
+
+        private static bool IsWideCharacter(char ch)
+        {
+            return (ch >= 0x1100 && ch <= 0x115F) ||
+                   (ch >= 0x2E80 && ch <= 0xA4CF) ||
+                   (ch >= 0xAC00 && ch <= 0xD7A3) ||
+                   (ch >= 0xF900 && ch <= 0xFAFF) ||
+                   (ch >= 0xFE10 && ch <= 0xFE6F) ||
+                   (ch >= 0xFF00 && ch <= 0xFF60) ||
+                   (ch >= 0xFFE0 && ch <= 0xFFE6);
         }
 
         private static void WriteColoredLine(string message, ConsoleColor? foregroundColor)
