@@ -61,6 +61,14 @@ namespace SuperDownload.Core.Services
             CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Loads and verifies a resumable DownloadTask from an existing *.superdownload.downloading.json checkpoint file.
+        /// 从已有的 *.superdownload.downloading.json 断点文件加载并校验可恢复的 DownloadTask（若检测到篡改则抛出 CheckpointTamperedException）。
+        /// </summary>
+        Task<DownloadTask> PrepareResumeTaskAsync(
+            string checkpointFilePath,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Starts or resumes execution of the specified download task.
         /// 启动或恢复指定下载任务的执行。
         /// </summary>
@@ -70,10 +78,24 @@ namespace SuperDownload.Core.Services
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Gracefully pauses the active download task and releases file handles safely.
-        /// 优雅暂停当前下载任务并安全释放底层文件句柄。
+        /// Gracefully pauses the active download task, persists the checkpoint, and releases file handles safely.
+        /// 优雅暂停当前下载任务、落盘断点续传文件并安全释放底层文件句柄。
         /// </summary>
         Task PauseAsync();
+
+        /// <summary>
+        /// Resumes the currently paused download task from its saved progress.
+        /// 从已保存的分块进度继续执行当前已暂停的下载任务。
+        /// </summary>
+        Task ResumeAsync(
+            IProgress<DownloadReport>? progress = null,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Cancels the active or paused download task and optionally deletes its temporary *.superdownload.downloading and checkpoint files.
+        /// 取消当前正在下载或已暂停的任务，并按需清理临时 *.superdownload.downloading 与断点文件。
+        /// </summary>
+        Task CancelAsync(bool deletePartialFiles = true);
 
         /// <summary>
         /// Computes the SHA-256 checksum of a downloaded file asynchronously.

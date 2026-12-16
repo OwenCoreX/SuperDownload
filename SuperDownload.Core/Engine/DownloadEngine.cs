@@ -1,29 +1,43 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
+using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
+using SuperDownload.Core.Persistence;
 
 namespace SuperDownload.Core.Engine;
 
 /// <summary>
-/// Core download engine driven by DownloadTask, orchestrating task lifecycle, lock-free disk IO, and metrics reporting.
-/// 核心下载引擎：以 DownloadTask 为数据模板驱动，编排任务生命周期、无锁落盘与指标上报。
+/// Core download engine driven by DownloadTask, orchestrating task lifecycle, lock-free disk IO, resumable checkpoints, pause/resume/cancel, and metrics reporting.
+/// 核心下载引擎：以 DownloadTask 为数据模板驱动，编排任务生命周期、无锁落盘、断点续传、暂停/继续/取消与指标上报。
 /// </summary>
 public sealed class DownloadEngine : IDisposable
 {
+    private enum StopIntent
+    {
+        None = 0,
+        Pause = 1,
+        Cancel = 2
+    }
+
     private readonly WorkerPoolScheduler _scheduler;
     private readonly ILogger<DownloadEngine> _logger;
+    private readonly DownloadOption _option;
 
     private CancellationTokenSource? _cts;
     private PeriodicTimer? _metricsTimer;
     private SafeFileHandle? _fileHandle;
     private TaskCompletionSource? _runCompletedTcs;
+    private Stopwatch? _sessionTransferStopwatch;
+    private string? _lastMetricsTaskId;
+    private int _stopIntent;
+    private bool _deletePartialFilesOnCancel = true;
     private bool _isDisposed;
 
     /// <summary>
@@ -69,28 +83,20 @@ public sealed class DownloadEngine : IDisposable
         return _scheduler.GetWorkerStatisticsSnapshot(totalBytes);
     }
 
-    public DownloadEngine(WorkerPoolScheduler scheduler, ILogger<DownloadEngine>? logger = null)
+    public DownloadEngine(
+        WorkerPoolScheduler scheduler,
+        ILogger<DownloadEngine>? logger = null,
+        DownloadOption? option = null)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _logger = logger ?? NullLogger<DownloadEngine>.Instance;
+        _option = option ?? new DownloadOption();
     }
-    
+
     /// <summary>
-    /// Starts or resumes the specified DownloadTask.
-    /// 启动或恢复指定的 DownloadTask 任务。
+    /// Starts or resumes the specified DownloadTask using *.superdownload.downloading and *.superdownload.downloading.json checkpoints.
+    /// 启动或恢复指定的 DownloadTask，下载期间写入 *.superdownload.downloading 并维护 *.superdownload.downloading.json 断点文件。
     /// </summary>
-    /// <param name="task">
-    /// The download task entity driving execution.
-    /// 作为驱动模板的下载任务实体。
-    /// </param>
-    /// <param name="progress">
-    /// Optional progress sink (e.g., UI-thread marshaled <see cref="Progress{T}"/> for WinUI 3) notified alongside <see cref="ProgressChanged"/>.
-    /// 可选的进度上报接收器（如 WinUI 3 中自动切换至 UI 线程的 <see cref="Progress{T}"/>），将与 <see cref="ProgressChanged"/> 同步触发。
-    /// </param>
-    /// <param name="externalCt">
-    /// External cancellation token (e.g., for cascading app shutdown).
-    /// 外部取消令牌（例如应用退出时的联动取消）。
-    /// </param>
     public async Task StartAsync(
         DownloadTask task,
         IProgress<DownloadReport>? progress = null,
@@ -107,7 +113,17 @@ public sealed class DownloadEngine : IDisposable
         }
 
         CurrentTask = task;
-        _scheduler.ResetWorkerMetrics();
+        Interlocked.Exchange(ref _stopIntent, (int)StopIntent.None);
+        _deletePartialFilesOnCancel = true;
+
+        // Only reset worker metrics when switching to a brand-new task (preserve metrics when resuming the same task in-session).
+        // 仅在切换到新任务时重置 Worker 统计（同一会话内暂停后恢复时保留已累计指标）。
+        if (!string.Equals(_lastMetricsTaskId, task.Id, StringComparison.Ordinal))
+        {
+            _scheduler.ResetWorkerMetrics();
+            _lastMetricsTaskId = task.Id;
+        }
+
         _cts?.Dispose();
         _cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
         var ct = _cts.Token;
@@ -121,55 +137,87 @@ public sealed class DownloadEngine : IDisposable
         task.SpeedTracker.Start(task.DownloadBytes);
 
         Task? progressLoopTask = null;
+        var sessionStopwatch = new Stopwatch();
+        _sessionTransferStopwatch = sessionStopwatch;
+        long baseElapsedMs = task.AccumulatedElapsedMilliseconds;
+        bool completedSuccessfully = false;
+        bool cancelledByUser = false;
+        bool pausedByUser = false;
 
         try
         {
-            // 1. Ensure destination directory exists.
-            // 1. 确保目标目录存在。
-            var directory = Path.GetDirectoryName(task.DestinationPath);
-            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+            // 1. Preflight check: directory write permission and sufficient disk space.
+            // 1. 前置环境检查：校验目标目录写入权限与磁盘剩余可用空间。
+            string destinationDir = Path.GetDirectoryName(Path.GetFullPath(task.DestinationPath))
+                ?? AppContext.BaseDirectory;
+            FileHelper.VerifyDirectoryWritePermission(destinationDir);
+
+            string tempFilePath = task.TemporaryFilePath;
+            long existingTempLength = File.Exists(tempFilePath) ? new FileInfo(tempFilePath).Length : 0L;
+            if (task.TotalBytes > 0)
             {
-                Directory.CreateDirectory(directory);
+                FileHelper.VerifySufficientDiskSpace(tempFilePath, task.TotalBytes, existingTempLength);
             }
 
-            // 2. Open asynchronous lock-free file handle (Zero-Lock RandomAccess IO).
-            // 2. 打开底层异步无锁写盘句柄 (Zero-Lock RandomAccess IO)。
-            _fileHandle = File.OpenHandle(
-                task.DestinationPath,
-                FileMode.OpenOrCreate,
-                FileAccess.Write,
-                FileShare.ReadWrite,
-                FileOptions.Asynchronous);
+            // 2. Open asynchronous lock-free file handle on *.superdownload.downloading (Zero-Lock RandomAccess IO).
+            // 2. 在 *.superdownload.downloading 临时文件上打开底层异步无锁写盘句柄。
+            try
+            {
+                _fileHandle = File.OpenHandle(
+                    tempFilePath,
+                    FileMode.OpenOrCreate,
+                    FileAccess.Write,
+                    FileShare.ReadWrite,
+                    FileOptions.Asynchronous);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new PermissionDeniedException(
+                    $"Cannot open temporary download file '{tempFilePath}' for writing: {ex.Message}",
+                    ex);
+            }
 
-            // 3. Pre-allocate disk space to avoid fragmentation during concurrent writes.
-            // 3. 磁盘空间预分配 (Pre-allocation)，避免动态增长产生碎片。
-            if (task.TotalBytes > 0)
+            // 3. Pre-allocate disk space when enabled and not already allocated.
+            // 3. 若启用磁盘预分配且当前文件尚未分配到目标大小，则执行预分配，避免产生碎片。
+            if (_option.EnablePreAllocation && task.TotalBytes > 0 && existingTempLength < task.TotalBytes)
             {
                 RandomAccess.SetLength(_fileHandle, task.TotalBytes);
             }
-
-            // 4. Start periodic metrics sampling loop (every 500ms via task.SpeedTracker).
-            // 4. 启动周期性指标采样上报（每 500ms 触发一次，使用 task.SpeedTracker）。
-            progressLoopTask = StartProgressReportingLoopAsync(task, progress, ct);
-
-            TransitionTo(DownloadState.Downloading);
 
             bool canUseChunkedDownload = task.SupportsRange &&
                                          task.ContentLength is > 0 &&
                                          task.Chunks is { Count: > 0 };
 
+            task.UsedMultiThread = canUseChunkedDownload;
+
+            // Reset any previously interrupted chunks to Pending (preserving DownloadedBytes) for clean resume.
+            // 将未完成分块状态重置为 Pending（保留已下载字节），确保断点恢复调度干净一致。
+            if (canUseChunkedDownload && task.Chunks != null)
+            {
+                foreach (var chunk in task.GetChunksSnapshot())
+                {
+                    chunk.ResetToPendingIfIncomplete();
+                }
+
+                TrySaveCheckpoint(task, baseElapsedMs);
+            }
+
+            // 4. Start periodic metrics sampling & checkpoint persistence loop (every 500ms).
+            // 4. 启动周期性指标采样与断点定时落盘循环（每 500ms 触发一次）。
+            sessionStopwatch.Start();
+            progressLoopTask = StartProgressReportingLoopAsync(task, progress, sessionStopwatch, baseElapsedMs, ct);
+
+            TransitionTo(DownloadState.Downloading);
+
             if (canUseChunkedDownload)
             {
                 _logger.LogInformation(
-                    "Starting chunked download for task {TaskId} ({FileName}, {ChunkCount} chunks).",
+                    "Starting chunked download for task {TaskId} ({FileName}, {ChunkCount} chunks, Resumed={IsResumed}).",
                     task.Id,
                     task.FileName,
-                    task.Chunks?.Count ?? 0);
+                    task.Chunks?.Count ?? 0,
+                    task.IsResumedTask);
 
-                // 5. Register job tracker with an isolated linked CTS so a 200 OK fallback can cancel chunk workers
-                //    without cancelling the engine's outer token or progress reporting loop.
-                // 5. 为任务追踪器使用独立的联动 CTS，确保触发 200 OK 单流降级时可立即停止并发分块 Worker，
-                //    同时不中断外层引擎取消令牌与进度上报循环。
                 using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var job = new DownloadJobTracker(task, _fileHandle, jobCts);
                 _scheduler.RegisterJob(job);
@@ -179,16 +227,17 @@ public sealed class DownloadEngine : IDisposable
                 {
                     await EnqueueChunksAsync(task, _fileHandle, job, jobCts.Token).ConfigureAwait(false);
 
-                    // 6. Wait for all initial and dynamically stolen chunks to finish.
-                    // 6. 等待所有初始分块与动态窃取分块全部完成。
+                    // Wait for all initial and dynamically stolen chunks to finish.
+                    // 等待所有初始分块与动态窃取分块全部完成。
                     await job.CompletionTask.ConfigureAwait(false);
                 }
                 catch (RangeNotSupportedException ex)
                 {
                     _logger.LogWarning(
                         ex,
-                        "Chunked download aborted for task {TaskId} because server ignored Range; falling back to single-stream download.",
-                        task.Id);
+                        "Chunked download aborted for task {TaskId} because server ignored Range (HTTP {StatusCode}); falling back to single-stream download.",
+                        task.Id,
+                        ex.StatusCode.HasValue ? (int)ex.StatusCode.Value : 200);
                     fallbackToSingleStream = true;
                 }
                 finally
@@ -198,86 +247,210 @@ public sealed class DownloadEngine : IDisposable
 
                 if (fallbackToSingleStream)
                 {
+                    task.UsedMultiThread = false;
                     task.ClearChunks();
+                    DownloadCheckpointManager.DeleteCheckpointFiles(task, deleteTemporaryDataFile: false);
                     _scheduler.ResetWorkerMetrics();
                     await _scheduler.DownloadSingleStreamAsync(task, _fileHandle, ct).ConfigureAwait(false);
                 }
             }
             else
             {
+                task.UsedMultiThread = false;
                 _logger.LogInformation(
-                    "Starting single-stream fallback download for task {TaskId} ({FileName}).",
+                    "Starting single-stream download for task {TaskId} ({FileName}).",
                     task.Id,
                     task.FileName);
 
-                // Fallback path: use sequential single-stream download when Range is unsupported or size is unknown.
-                // 降级路径：服务端不支持 Range 或文件大小未知时，使用单流顺序下载。
                 await _scheduler.DownloadSingleStreamAsync(task, _fileHandle, ct).ConfigureAwait(false);
             }
 
-            EmitProgressSnapshot(task, progress);
-            TransitionTo(DownloadState.Completed);
+            sessionStopwatch.Stop();
+            task.AccumulatedElapsedMilliseconds = baseElapsedMs + sessionStopwatch.ElapsedMilliseconds;
+
+            if (_option.FlushToDiskWhenCompleted && _fileHandle != null && !_fileHandle.IsClosed)
+            {
+                RandomAccess.FlushToDisk(_fileHandle);
+            }
+
+            completedSuccessfully = true;
         }
         catch (OperationCanceledException)
         {
-            // Capture graceful pause cancellation.
-            // 优雅暂停捕获。
-            TransitionTo(DownloadState.Paused);
+            sessionStopwatch.Stop();
+            task.AccumulatedElapsedMilliseconds = baseElapsedMs + sessionStopwatch.ElapsedMilliseconds;
+
+            StopIntent intent = (StopIntent)Volatile.Read(ref _stopIntent);
+            if (intent == StopIntent.Cancel)
+            {
+                cancelledByUser = true;
+            }
+            else
+            {
+                pausedByUser = true;
+            }
         }
         catch (Exception ex)
         {
+            sessionStopwatch.Stop();
+            task.AccumulatedElapsedMilliseconds = baseElapsedMs + sessionStopwatch.ElapsedMilliseconds;
             task.ErrorMessage = ex.Message;
+
+            // Preserve resumable checkpoint on unexpected transient failure when chunked progress exists.
+            // 发生非预期故障时，若已有分块进度则保存断点以便后续恢复。
+            if (task.UsedMultiThread && task.DownloadBytes > 0)
+            {
+                TrySaveCheckpoint(task, task.AccumulatedElapsedMilliseconds);
+            }
+
             _logger.LogError(ex, "Download task {TaskId} failed.", task.Id);
             TransitionTo(DownloadState.Failed, ex.Message);
             throw;
         }
         finally
         {
+            sessionStopwatch.Stop();
+            _sessionTransferStopwatch = null;
+
             StopProgressReporting();
             if (progressLoopTask != null)
             {
                 await progressLoopTask.ConfigureAwait(false);
             }
 
-            task.SpeedTracker.Reset();
+            if (pausedByUser && _option.FlushToDiskWhenCompleted && _fileHandle != null && !_fileHandle.IsClosed)
+            {
+                try
+                {
+                    RandomAccess.FlushToDisk(_fileHandle);
+                }
+                catch
+                {
+                    // Ignore flush failure on pause shutdown.
+                    // 暂停关闭阶段忽略刷盘非致命异常。
+                }
+            }
+
             _fileHandle?.Dispose();
             _fileHandle = null;
+            task.SpeedTracker.Reset();
+
+            if (completedSuccessfully)
+            {
+                // Atomically promote *.superdownload.downloading -> final file and remove *.superdownload.downloading.json.
+                // 原子将 *.superdownload.downloading 重命名为最终文件，并清理 *.superdownload.downloading.json。
+                if (File.Exists(task.TemporaryFilePath))
+                {
+                    File.Move(task.TemporaryFilePath, task.DestinationPath, overwrite: true);
+                }
+
+                DownloadCheckpointManager.DeleteCheckpointFiles(task, deleteTemporaryDataFile: false);
+                EmitProgressSnapshot(task, progress);
+                TransitionTo(DownloadState.Completed);
+            }
+            else if (cancelledByUser)
+            {
+                DownloadCheckpointManager.DeleteCheckpointFiles(task, deleteTemporaryDataFile: _deletePartialFilesOnCancel);
+                TransitionTo(DownloadState.Cancelled);
+            }
+            else if (pausedByUser)
+            {
+                if (task.UsedMultiThread && task.Chunks is { Count: > 0 })
+                {
+                    TrySaveCheckpoint(task, task.AccumulatedElapsedMilliseconds);
+                }
+
+                TransitionTo(DownloadState.Paused);
+            }
+
             runCompletedTcs.TrySetResult();
             _runCompletedTcs = null;
         }
     }
 
     /// <summary>
-    /// Gracefully pauses the current download task and waits for in-flight workers and file handles to settle.
-    /// 优雅暂停当前下载任务，并等待在途 Worker 停止及句柄安全释放。
+    /// Gracefully pauses the current download task, flushes data, saves the *.superdownload.downloading.json checkpoint, and waits for workers to settle.
+    /// 优雅暂停当前下载任务，刷盘并保存 *.superdownload.downloading.json 断点文件，等待所有在途 Worker 安全停止。
     /// </summary>
     public async Task PauseAsync()
     {
-        if (CurrentTask == null || 
+        if (CurrentTask == null ||
             (CurrentTask.State != DownloadState.Downloading && CurrentTask.State != DownloadState.Preparing))
         {
             return;
         }
 
+        Interlocked.Exchange(ref _stopIntent, (int)StopIntent.Pause);
         TransitionTo(DownloadState.Pausing);
 
-        // Trigger task-level cancellation to stop active workers and skip queued chunks immediately.
-        // 触发任务级取消令牌，通知所有关联 Worker 立即停止并跳过队列中未开始的分块。
         if (_cts != null)
         {
             await _cts.CancelAsync().ConfigureAwait(false);
         }
 
-        // Wait for StartAsync to reclaim in-flight workers, close the file handle, and transition to Paused.
-        // 等待 StartAsync 完成在途 Worker 回收、文件句柄释放及状态流转到 Paused。
         var runCompleted = _runCompletedTcs?.Task;
         if (runCompleted != null)
         {
             await runCompleted.ConfigureAwait(false);
         }
+    }
 
-        // TODO: Persist metadata snapshot here (serialize CurrentTask to .superdownload).
-        // TODO: 在此处触发元数据落盘（将 CurrentTask 序列化保存为 .superdownload）。
+    /// <summary>
+    /// Resumes the currently paused download task from its saved chunk progress.
+    /// 从已暂停的状态与分块进度无缝继续当前下载任务。
+    /// </summary>
+    public Task ResumeAsync(
+        IProgress<DownloadReport>? progress = null,
+        CancellationToken externalCt = default)
+    {
+        ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadEngine));
+
+        if (CurrentTask == null)
+        {
+            throw new InvalidOperationException("No active or paused download task is bound to the engine.");
+        }
+
+        if (CurrentTask.State == DownloadState.Downloading || CurrentTask.State == DownloadState.Preparing)
+        {
+            return Task.CompletedTask;
+        }
+
+        CurrentTask.IsResumedTask = true;
+        return StartAsync(CurrentTask, progress, externalCt);
+    }
+
+    /// <summary>
+    /// Cancels the current download task, stops all workers, and optionally deletes the temporary *.superdownload.downloading and checkpoint files.
+    /// 取消当前下载任务，停止所有 Worker，并按需删除临时 *.superdownload.downloading 与断点 JSON 文件。
+    /// </summary>
+    public async Task CancelAsync(bool deletePartialFiles = true)
+    {
+        if (CurrentTask == null)
+        {
+            return;
+        }
+
+        _deletePartialFilesOnCancel = deletePartialFiles;
+        Interlocked.Exchange(ref _stopIntent, (int)StopIntent.Cancel);
+
+        if (CurrentTask.State == DownloadState.Downloading || CurrentTask.State == DownloadState.Preparing)
+        {
+            if (_cts != null)
+            {
+                await _cts.CancelAsync().ConfigureAwait(false);
+            }
+
+            var runCompleted = _runCompletedTcs?.Task;
+            if (runCompleted != null)
+            {
+                await runCompleted.ConfigureAwait(false);
+            }
+        }
+        else if (CurrentTask.State == DownloadState.Paused || CurrentTask.State == DownloadState.Idle || CurrentTask.State == DownloadState.Failed)
+        {
+            DownloadCheckpointManager.DeleteCheckpointFiles(CurrentTask, deleteTemporaryDataFile: deletePartialFiles);
+            TransitionTo(DownloadState.Cancelled);
+        }
     }
 
     /// <summary>
@@ -288,11 +461,7 @@ public sealed class DownloadEngine : IDisposable
     {
         try
         {
-            if (task.Chunks == null) return;
-
-            // Snapshot initial chunks before iterating so concurrent work stealing appending to task.Chunks cannot throw.
-            // 先拷贝初始分块快照，防止入队期间已有 Worker 窃取并向 task.Chunks 追加新分块导致遍历异常。
-            var initialChunks = task.Chunks.ToList();
+            var initialChunks = task.GetChunksSnapshot();
 
             foreach (var chunk in initialChunks)
             {
@@ -310,8 +479,6 @@ public sealed class DownloadEngine : IDisposable
 
                 job.TrackEnqueuedChunk();
 
-                // Self-contained work item carrying task-level CancellationToken and JobTracker for pause, error propagation, and work stealing.
-                // 自包含原子工单：携带任务级 CancellationToken 与 JobTracker，支持暂停联动、异常回传与工作窃取。
                 var chunkTask = new DownloadChunkTask(
                     Url: task.Url,
                     Chunk: chunk,
@@ -354,20 +521,32 @@ public sealed class DownloadEngine : IDisposable
     }
 
     /// <summary>
-    /// Periodic sampling loop (every 500ms) computing EMA smoothed speed via TaskSpeedTracker.
-    /// 周期性采样循环（500ms 触发一次，使用 TaskSpeedTracker 计算 EMA 平滑网速）。
+    /// Periodic sampling loop (every 500ms) computing EMA smoothed speed and persisting checkpoints periodically.
+    /// 周期性采样循环（500ms 触发一次），计算 EMA 平滑网速并定期保存断点续传快照。
     /// </summary>
     private async Task StartProgressReportingLoopAsync(
         DownloadTask task,
         IProgress<DownloadReport>? progress,
+        Stopwatch sessionStopwatch,
+        long baseElapsedMs,
         CancellationToken ct)
     {
         _metricsTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        int tickCount = 0;
+
         try
         {
             while (await _metricsTimer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 EmitProgressSnapshot(task, progress);
+                tickCount++;
+
+                // Persist resumable checkpoint every ~2 seconds during active chunked downloads.
+                // 在活跃分块下载期间每约 2 秒持久化一次断点续传文件，防止意外断电丢失进度。
+                if (tickCount % 4 == 0 && task.UsedMultiThread && task.Chunks is { Count: > 0 })
+                {
+                    TrySaveCheckpoint(task, baseElapsedMs + sessionStopwatch.ElapsedMilliseconds);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -377,10 +556,20 @@ public sealed class DownloadEngine : IDisposable
         }
     }
 
+    private void TrySaveCheckpoint(DownloadTask task, long accumulatedElapsedMs)
+    {
+        try
+        {
+            DownloadCheckpointManager.Save(task, accumulatedElapsedMs);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to persist checkpoint for task {TaskId}.", task.Id);
+        }
+    }
+
     private void EmitProgressSnapshot(DownloadTask task, IProgress<DownloadReport>? progress)
     {
-        // Sample smoothed speed using the task's built-in TaskSpeedTracker.
-        // 使用自带的 TaskSpeedTracker 进行采样。
         long downloadedBytes = task.DownloadBytes;
         double smoothedSpeed = task.SpeedTracker.SampleSpeed(downloadedBytes);
 

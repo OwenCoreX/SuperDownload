@@ -5,6 +5,7 @@ using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
+using SuperDownload.Core.Persistence;
 using SuperDownload.Core.Requests;
 
 namespace SuperDownload.Core.Services
@@ -89,7 +90,8 @@ namespace SuperDownload.Core.Services
                 effectiveLoggerFactory.CreateLogger<WorkerPoolScheduler>());
             _engine = new DownloadEngine(
                 _scheduler,
-                effectiveLoggerFactory.CreateLogger<DownloadEngine>());
+                effectiveLoggerFactory.CreateLogger<DownloadEngine>(),
+                effectiveOption);
         }
 
         public async Task<DownloadTask> PrepareTaskAsync(
@@ -185,6 +187,27 @@ namespace SuperDownload.Core.Services
             return task;
         }
 
+        public Task<DownloadTask> PrepareResumeTaskAsync(
+            string checkpointFilePath,
+            CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Verify HMAC-SHA256 integrity and structural validity before allowing resume.
+            // 在允许断点续传前执行 HMAC-SHA256 防篡改校验与结构一致性检查。
+            DownloadTask task = DownloadCheckpointManager.LoadAndVerifyTask(checkpointFilePath);
+
+            _logger.LogInformation(
+                "Verified and loaded resumable task {TaskId}: {FileName} ({Downloaded}/{Total}).",
+                task.Id,
+                task.FileName,
+                FileHelper.ToReadableFileSize(task.DownloadBytes),
+                task.FileSize);
+
+            return Task.FromResult(task);
+        }
+
         public Task StartAsync(
             DownloadTask task,
             IProgress<DownloadReport>? progress = null,
@@ -198,6 +221,20 @@ namespace SuperDownload.Core.Services
         {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
             return _engine.PauseAsync();
+        }
+
+        public Task ResumeAsync(
+            IProgress<DownloadReport>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            return _engine.ResumeAsync(progress, cancellationToken);
+        }
+
+        public Task CancelAsync(bool deletePartialFiles = true)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            return _engine.CancelAsync(deletePartialFiles);
         }
 
         public Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default)
