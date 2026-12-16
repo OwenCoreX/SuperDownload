@@ -32,6 +32,30 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "用法: SuperDownload.ConsoleApp <url>"
             : "Usage: SuperDownload.ConsoleApp <url>";
 
+        public string PromptEnterUrl => IsZhCn
+            ? "请输入下载文件的 URL:"
+            : "Please enter the download URL:";
+
+        public string EmptyUrlNotice => IsZhCn
+            ? "提示: 输入的 URL 不能为空！"
+            : "Notice: URL cannot be empty!";
+
+        public string InvalidUrlNotice => IsZhCn
+            ? "提示: 请输入有效的 HTTP/HTTPS URL！"
+            : "Notice: Please enter a valid HTTP/HTTPS URL!";
+
+        public string PromptContinueDownload => IsZhCn
+            ? "是否继续下载？(Y/N)"
+            : "Continue downloading? (Y/N)";
+
+        public string DuplicateFileRenamed(string originalName, string newName) => IsZhCn
+            ? $"[提示] 检测到同名文件 \"{originalName}\"，已自动重命名为 \"{newName}\"。"
+            : $"[Notice] Duplicate file \"{originalName}\" detected; automatically renamed to \"{newName}\".";
+
+        public string DownloadFailedNotice(string errorMessage) => IsZhCn
+            ? $"[错误] 下载失败: {errorMessage}"
+            : $"[Error] Download failed: {errorMessage}";
+
         public string ConfigCreated(string path) => IsZhCn
             ? $"[配置] 已生成默认配置文件: {path}"
             : $"[Config] Generated default configuration file: {path}";
@@ -166,5 +190,13 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ReportSha256(string sha256) => IsZhCn
             ? $"SHA-256 校验和: {sha256}"
             : $"SHA-256 Checksum: {sha256}";
+
+        public string ReportAbsoluteFilePath(string fullFilePath) => IsZhCn
+            ? $"文件绝对路径: {fullFilePath}"
+            : $"File Path: {fullFilePath}";
+
+        public string ReportAbsoluteFolderPath(string fullFolderPath) => IsZhCn
+            ? $"目录绝对路径: {fullFolderPath}"
+            : $"Folder Path: {fullFolderPath}";
     }
 }

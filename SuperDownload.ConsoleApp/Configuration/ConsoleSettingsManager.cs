@@ -127,6 +127,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // 控制台应用程序显示语言。可选值：\"en-us\"、\"zh-cn\"。");
             sb.AppendLine($"  \"language\": {SerializeString(settings.Language)},");
             sb.AppendLine();
+            sb.AppendLine("  // Save directory: \"download\" (app default), \"user/download\" (OS user's Downloads), or an absolute path (e.g. \"D:\\\\Downloads\").");
+            sb.AppendLine("  // 保存目录：\"download\"（程序默认目录）、\"user/download\"（系统用户下载目录），或任意绝对路径（例如 \"D:\\\\Downloads\"）。");
+            sb.AppendLine($"  \"saveDirectory\": {SerializeString(settings.SaveDirectory)},");
+            sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");
             sb.AppendLine("  \"download\": {");

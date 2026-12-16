@@ -12,6 +12,8 @@ namespace SuperDownload.ConsoleApp.Configuration
     {
         public string Language { get; set; } = "en-us";
 
+        public string SaveDirectory { get; set; } = SaveDirectoryResolver.DefaultKeyword;
+
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
