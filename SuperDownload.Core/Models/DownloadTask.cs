@@ -12,6 +12,36 @@ namespace SuperDownload.Core.Models
         public string Url { get; init; }
 
         public string DestinationPath { get; init; }
+
+        /// <summary>
+        /// Temporary partial download file path (*.superdownload.downloading).
+        /// 下载中的临时数据文件路径（*.superdownload.downloading）。
+        /// </summary>
+        public string TemporaryFilePath => $"{DestinationPath}.superdownload.downloading";
+
+        /// <summary>
+        /// Companion resumable checkpoint metadata file path (*.superdownload.downloading.json).
+        /// 断点续传元数据校验文件路径（*.superdownload.downloading.json）。
+        /// </summary>
+        public string CheckpointFilePath => $"{DestinationPath}.superdownload.downloading.json";
+
+        /// <summary>
+        /// Indicates whether this task executed using multi-threaded chunked downloading (false if single-stream fallback was used).
+        /// 指示本次任务是否采用多线程分块下载（若触发单流降级则为 false）。
+        /// </summary>
+        public bool UsedMultiThread { get; set; }
+
+        /// <summary>
+        /// Indicates whether this task was restored from an existing checkpoint.
+        /// 指示该任务是否从已有断点续传文件恢复。
+        /// </summary>
+        public bool IsResumedTask { get; set; }
+
+        /// <summary>
+        /// Accumulated active transfer duration (in milliseconds) from previous paused sessions.
+        /// 此前已暂停会话累计的有效传输耗时（毫秒）。
+        /// </summary>
+        public long AccumulatedElapsedMilliseconds { get; set; }
         
         public string FileName { get; set; }
         public string MimeType { get; init; }
@@ -51,6 +81,18 @@ namespace SuperDownload.Core.Models
             lock (_chunksLock)
             {
                 Chunks?.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Returns a thread-safe shallow snapshot of all chunks belonging to this task.
+        /// 返回当前任务所有分块的线程安全快照。
+        /// </summary>
+        public List<Chunk> GetChunksSnapshot()
+        {
+            lock (_chunksLock)
+            {
+                return Chunks != null ? [.. Chunks] : [];
             }
         }
 

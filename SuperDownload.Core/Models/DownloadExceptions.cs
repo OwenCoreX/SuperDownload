@@ -60,7 +60,25 @@ namespace SuperDownload.Core.Models
         /// Non-retryable client or business error (400, 401, 403, 404, 407, 410, 451, 501, 505, 511).
         /// 不可重试的致命客户端或业务错误（400、401、403、404、407、410、451、501、505、511），立即熔断。
         /// </summary>
-        FatalClientError = 8
+        FatalClientError = 8,
+
+        /// <summary>
+        /// Insufficient free disk space on the target drive.
+        /// 目标磁盘剩余可用空间不足。
+        /// </summary>
+        InsufficientDiskSpace = 9,
+
+        /// <summary>
+        /// Access denied or insufficient filesystem write permission for the target path.
+        /// 目标目录或文件缺少写入权限（访问被拒绝）。
+        /// </summary>
+        PermissionDenied = 10,
+
+        /// <summary>
+        /// Resumable checkpoint metadata failed integrity verification or was tampered with.
+        /// 断点续传校验文件未通过完整性校验或已被人为篡改。
+        /// </summary>
+        CheckpointTampered = 11
     }
 
     /// <summary>
@@ -123,6 +141,50 @@ namespace SuperDownload.Core.Models
         public RateLimitedException(string message, TimeSpan? retryAfter = null)
             : base(DownloadErrorCategory.RateLimited, message, HttpStatusCode.TooManyRequests, isRetryable: true, retryAfter: retryAfter)
         {
+        }
+    }
+
+    /// <summary>
+    /// Raised when the target drive does not have enough free space for the download.
+    /// 当目标磁盘剩余可用空间不足以容纳待下载文件时抛出。
+    /// </summary>
+    public sealed class InsufficientDiskSpaceException : DownloadException
+    {
+        public long RequiredBytes { get; }
+        public long AvailableBytes { get; }
+
+        public InsufficientDiskSpaceException(string message, long requiredBytes, long availableBytes)
+            : base(DownloadErrorCategory.InsufficientDiskSpace, message, statusCode: null, isRetryable: false)
+        {
+            RequiredBytes = requiredBytes;
+            AvailableBytes = availableBytes;
+        }
+    }
+
+    /// <summary>
+    /// Raised when writing to the target directory or file is denied by OS permissions.
+    /// 当操作系统拒绝向目标目录或文件执行写入操作时抛出。
+    /// </summary>
+    public sealed class PermissionDeniedException : DownloadException
+    {
+        public PermissionDeniedException(string message, Exception? innerException = null)
+            : base(DownloadErrorCategory.PermissionDenied, message, statusCode: null, isRetryable: false, innerException: innerException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Raised when a resumable checkpoint JSON file fails HMAC integrity verification or structural checks.
+    /// 当断点续传 JSON 文件未通过 HMAC 完整性验证或结构检查时抛出。
+    /// </summary>
+    public sealed class CheckpointTamperedException : DownloadException
+    {
+        public string CheckpointPath { get; }
+
+        public CheckpointTamperedException(string checkpointPath, string message, Exception? innerException = null)
+            : base(DownloadErrorCategory.CheckpointTampered, message, statusCode: null, isRetryable: false, innerException: innerException)
+        {
+            CheckpointPath = checkpointPath;
         }
     }
 }

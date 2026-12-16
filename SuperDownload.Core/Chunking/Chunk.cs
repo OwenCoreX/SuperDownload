@@ -1,4 +1,4 @@
-﻿namespace SuperDownload.Core.Chunking
+namespace SuperDownload.Core.Chunking
 {
     public enum ChunkState
     {
@@ -130,6 +130,25 @@
             {
                 LastErrorMessage = errorMessage;
                 State = ChunkState.Failed;
+            }
+        }
+
+        /// <summary>
+        /// Resets an incomplete chunk back to Pending state for clean pause/resume scheduling while keeping DownloadedBytes intact.
+        /// 将未完成的分块状态重置为 Pending（保留已下载字节数），以便暂停后干净地恢复调度。
+        /// </summary>
+        public void ResetToPendingIfIncomplete()
+        {
+            lock (_syncRoot)
+            {
+                if (IsCompleted)
+                {
+                    State = ChunkState.Completed;
+                }
+                else
+                {
+                    State = ChunkState.Pending;
+                }
             }
         }
     }

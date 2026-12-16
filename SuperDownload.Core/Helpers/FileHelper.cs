@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using SuperDownload.Core.Models;
 
 namespace SuperDownload.Core.Helpers
 {
@@ -150,6 +151,92 @@ namespace SuperDownload.Core.Helpers
             await using var stream = new FileStream(filePath, fileStreamOptions);
             byte[] hashBytes = await sha256.ComputeHashAsync(stream, cancellationToken).ConfigureAwait(false);
             return Convert.ToHexStringLower(hashBytes);
+        }
+
+        /// <summary>
+        /// Verifies that the destination directory exists and is writable by the current process.
+        /// 检查目标目录是否存在且当前进程具备写入权限。
+        /// </summary>
+        public static void VerifyDirectoryWritePermission(string directoryPath)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
+
+            try
+            {
+                if (!Directory.Exists(directoryPath))
+                {
+                    Directory.CreateDirectory(directoryPath);
+                }
+
+                string probeFile = Path.Combine(directoryPath, $".superdownload.permcheck.{Guid.NewGuid():N}.tmp");
+                using (FileStream fs = new(probeFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+                {
+                    fs.WriteByte(0);
+                }
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new PermissionDeniedException(
+                    $"Write permission denied for directory '{directoryPath}': {ex.Message}",
+                    ex);
+            }
+            catch (IOException ex) when (ex.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070013))
+            {
+                throw new PermissionDeniedException(
+                    $"Cannot write to directory '{directoryPath}' (access denied or read-only media): {ex.Message}",
+                    ex);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that the target drive has enough available free disk space for the download.
+        /// 检查目标磁盘驱动器是否具备足够的可用剩余空间以容纳下载文件。
+        /// </summary>
+        public static void VerifySufficientDiskSpace(string destinationPath, long requiredTotalBytes, long alreadyAllocatedBytes = 0)
+        {
+            if (requiredTotalBytes <= 0)
+            {
+                return;
+            }
+
+            long additionalBytesNeeded = Math.Max(0L, requiredTotalBytes - Math.Max(0L, alreadyAllocatedBytes));
+            if (additionalBytesNeeded == 0)
+            {
+                return;
+            }
+
+            string fullPath = Path.GetFullPath(destinationPath);
+            string? root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                return;
+            }
+
+            try
+            {
+                var drive = new DriveInfo(root);
+                if (!drive.IsReady)
+                {
+                    return;
+                }
+
+                if (drive.AvailableFreeSpace < additionalBytesNeeded)
+                {
+                    throw new InsufficientDiskSpaceException(
+                        $"Insufficient disk space on '{drive.Name}': required {ToReadableFileSize(additionalBytesNeeded)} ({additionalBytesNeeded:N0} B), available {ToReadableFileSize(drive.AvailableFreeSpace)} ({drive.AvailableFreeSpace:N0} B).",
+                        additionalBytesNeeded,
+                        drive.AvailableFreeSpace);
+                }
+            }
+            catch (InsufficientDiskSpaceException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Ignore unsupported UNC / virtual paths where DriveInfo is unavailable.
+                // 忽略不支持 DriveInfo 的网络路径或虚拟挂载路径。
+            }
         }
     }
 }
