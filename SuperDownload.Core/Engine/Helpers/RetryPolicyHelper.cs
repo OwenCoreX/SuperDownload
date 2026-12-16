@@ -6,6 +6,10 @@ namespace SuperDownload.Core.Engine.Helpers
 {
     public static class RetryPolicyHelper
     {
+        // RFC 9113 HTTP/2 error code 0x0b (ENHANCE_YOUR_CALM): server-side flow/rate throttling signal.
+        // RFC 9113 HTTP/2 错误码 0x0b (ENHANCE_YOUR_CALM)：服务端发出的流控/限流信号。
+        private const long Http2EnhanceYourCalmErrorCode = 0x0b;
+
         /// <summary>
         /// Determines whether an exception represents a retryable transient fault.
         /// 判断任意异常是否属于可重试的瞬时故障 (Transient Fault)。
@@ -23,6 +27,7 @@ namespace SuperDownload.Core.Engine.Helpers
             {
                 DownloadException downloadEx => downloadEx.IsRetryable,
                 HttpRequestException httpEx => IsTransientHttpException(httpEx),
+                HttpIOException httpIoEx => IsTransientHttpRequestError(httpIoEx.HttpRequestError, httpIoEx),
                 // Transient underlying network stream or disk IO interruption (including premature EOF).
                 // 底层网络流 / 磁盘 IO 瞬时中断（含流提前结束 Premature EOF）。
                 IOException => true,
@@ -32,6 +37,47 @@ namespace SuperDownload.Core.Engine.Helpers
                 _ => false
             };
         }
+
+        /// <summary>
+        /// Determines whether the next retry attempt should downgrade from HTTP/2 or HTTP/3 to HTTP/1.1.
+        /// 判断下一次重试是否应从 HTTP/2 或 HTTP/3 自动降级至 HTTP/1.1（例如遇到流重置、GOAWAY、421 或版本协商失败）。
+        /// </summary>
+        public static bool ShouldFallbackToHttp11(Exception exception) => exception switch
+        {
+            HttpProtocolException => true,
+            HttpIOException { HttpRequestError: HttpRequestError.HttpProtocolError } => true,
+            HttpRequestException
+            {
+                HttpRequestError: HttpRequestError.HttpProtocolError or HttpRequestError.VersionNegotiationError
+            } => true,
+            DownloadException { StatusCode: HttpStatusCode.MisdirectedRequest } => true,
+            _ => false
+        };
+
+        /// <summary>
+        /// Detects HTTP/2 ENHANCE_YOUR_CALM (0x0b) protocol errors, which should trigger concurrency throttling like HTTP 429.
+        /// 检测 HTTP/2 ENHANCE_YOUR_CALM (0x0b) 协议限流信号，应按 HTTP 429 同等策略触发降并发。
+        /// </summary>
+        public static bool IsHttp2EnhanceYourCalm(Exception exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is HttpProtocolException protoEx && protoEx.ErrorCode == Http2EnhanceYourCalmErrorCode)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Determines whether an ETag string is a strong ETag (non-empty and not prefixed with weak validator W/).
+        /// 判断 ETag 是否为强 ETag（非空且不以弱校验前缀 W/ 开头）。
+        /// </summary>
+        public static bool IsStrongEtag(string? etag) =>
+            !string.IsNullOrWhiteSpace(etag) &&
+            !etag.TrimStart().StartsWith("W/", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// Detects TLS/SSL certificate validation failures in the exception chain.
@@ -141,15 +187,33 @@ namespace SuperDownload.Core.Engine.Helpers
                 return false;
             }
 
-            if (requestException.StatusCode is not HttpStatusCode statusCode)
+            if (requestException.StatusCode is HttpStatusCode statusCode)
             {
-                // Missing HTTP status code usually indicates a lower-level transport error (DNS, TCP reset, premature disconnect).
-                // 没有 HTTP 状态码通常意味着底层传输异常（DNS、TCP 重置、连接意外断开等）。
-                return true;
+                return IsTransientStatusCode(statusCode);
             }
 
-            return IsTransientStatusCode(statusCode);
+            return IsTransientHttpRequestError(requestException.HttpRequestError, requestException);
         }
+
+        /// <summary>
+        /// Classifies .NET 8+ <see cref="HttpRequestError"/> values into transient retryable vs fail-fast fatal faults.
+        /// 基于 .NET 8+ 原生 <see cref="HttpRequestError"/> 枚举区分可重试瞬态故障与不可重试致命故障。
+        /// </summary>
+        public static bool IsTransientHttpRequestError(HttpRequestError error, Exception exception) => error switch
+        {
+            HttpRequestError.NameResolutionError => true,
+            HttpRequestError.ConnectionError => true,
+            HttpRequestError.ProxyTunnelError => true,
+            HttpRequestError.ResponseEnded => true,
+            HttpRequestError.HttpProtocolError => true,
+            HttpRequestError.VersionNegotiationError => true,
+            HttpRequestError.SecureConnectionError => !IsTlsCertificateError(exception),
+            HttpRequestError.UserAuthenticationError => false,
+            HttpRequestError.ConfigurationLimitExceeded => false,
+            HttpRequestError.ExtendedConnectNotSupported => false,
+            HttpRequestError.InvalidResponse => false,
+            _ => !IsTlsCertificateError(exception)
+        };
 
         public static bool IsTransientStatusCode(HttpStatusCode statusCode)
         {
@@ -157,13 +221,16 @@ namespace SuperDownload.Core.Engine.Helpers
             return code switch
             {
                 408 => true, // Request Timeout
+                421 => true, // Misdirected Request (retry on fresh HTTP/1.1 connection)
                 425 => true, // Too Early
                 429 => true, // Too Many Requests
+                499 => true, // Client Closed Request (upstream proxy/CDN transient)
                 500 => true, // Internal Server Error
                 502 => true, // Bad Gateway
                 503 => true, // Service Unavailable
                 504 => true, // Gateway Timeout
                 >= 520 and <= 524 => true, // Cloudflare / CDN origin transient errors
+                530 => true, // Cloudflare Origin DNS Error (bounded retries)
                 _ => false
             };
         }
@@ -202,6 +269,13 @@ namespace SuperDownload.Core.Engine.Helpers
                     isRetryable: true,
                     retryAfter: retryAfter),
 
+                421 => new DownloadException(
+                    DownloadErrorCategory.ServerTransient,
+                    $"{prefix}HTTP 421 Misdirected Request (HTTP/2 connection coalescing mismatch; will retry on HTTP/1.1).",
+                    statusCode,
+                    isRetryable: true,
+                    retryAfter: retryAfter),
+
                 425 => new DownloadException(
                     DownloadErrorCategory.ServerTransient,
                     $"{prefix}HTTP 425 Too Early.",
@@ -212,6 +286,13 @@ namespace SuperDownload.Core.Engine.Helpers
                 429 => new RateLimitedException(
                     $"{prefix}HTTP 429 Too Many Requests (rate limited by server/CDN).",
                     retryAfter),
+
+                499 => new DownloadException(
+                    DownloadErrorCategory.ServerTransient,
+                    $"{prefix}HTTP 499 Client Closed Request reported by upstream proxy/CDN.",
+                    statusCode,
+                    isRetryable: true,
+                    retryAfter: retryAfter),
 
                 // 4xx resource consistency / range conflicts
                 412 => new ResourceChangedException(
@@ -272,14 +353,27 @@ namespace SuperDownload.Core.Engine.Helpers
                     isRetryable: false),
 
                 // 5xx standard & CDN transient errors
-                500 or 502 or 503 or 504 or (>= 520 and <= 524) => new DownloadException(
+                500 or 502 or 503 or 504 or (>= 520 and <= 524) or 530 => new DownloadException(
                     DownloadErrorCategory.ServerTransient,
                     $"{prefix}HTTP {code} {statusCode}: transient upstream/CDN server error.",
                     statusCode,
                     isRetryable: true,
                     retryAfter: retryAfter),
 
-                // 5xx fatal / special errors
+                // 5xx CDN origin SSL fatal errors (Cloudflare 525 / 526)
+                525 => new DownloadException(
+                    DownloadErrorCategory.TlsCertificateError,
+                    $"{prefix}HTTP 525 SSL Handshake Failed between CDN and origin server.",
+                    statusCode,
+                    isRetryable: false),
+
+                526 => new DownloadException(
+                    DownloadErrorCategory.TlsCertificateError,
+                    $"{prefix}HTTP 526 Invalid SSL Certificate on origin server.",
+                    statusCode,
+                    isRetryable: false),
+
+                // 5xx quota / fatal / special errors
                 501 => new DownloadException(
                     DownloadErrorCategory.FatalClientError,
                     $"{prefix}HTTP 501 Not Implemented: server does not support the requested method or feature.",
@@ -289,6 +383,12 @@ namespace SuperDownload.Core.Engine.Helpers
                 505 => new DownloadException(
                     DownloadErrorCategory.FatalClientError,
                     $"{prefix}HTTP 505 HTTP Version Not Supported.",
+                    statusCode,
+                    isRetryable: false),
+
+                509 => new DownloadException(
+                    DownloadErrorCategory.FatalClientError,
+                    $"{prefix}HTTP 509 Bandwidth Limit Exceeded: remote host bandwidth quota exhausted.",
                     statusCode,
                     isRetryable: false),
 
@@ -315,7 +415,9 @@ namespace SuperDownload.Core.Engine.Helpers
             int chunkIndex,
             long requestedStart,
             string? expectedEtag = null,
-            string? expectedMimeType = null)
+            string? expectedMimeType = null,
+            long? expectedTotalLength = null,
+            DateTime? expectedLastModifiedUtc = null)
         {
             string label = $"Chunk #{chunkIndex}";
 
@@ -350,8 +452,30 @@ namespace SuperDownload.Core.Engine.Helpers
                     isRetryable: false);
             }
 
-            // Strictly validate Content-Range presence and starting offset to prevent file corruption.
-            // 严格校验 Content-Range 标头存在性及起始偏移量，杜绝数据错位写坏文件。
+            // Reject compressed 206 chunk responses (gzip/br/deflate) because byte offsets cannot map safely to decompressed payloads.
+            // 拒绝带压缩编码（gzip/br/deflate）的 206 分块响应，防止字节偏移量与解压后数据错位写坏文件，触发单流降级。
+            if (HasNonIdentityContentEncoding(response))
+            {
+                string encodings = string.Join(", ", response.Content.Headers.ContentEncoding);
+                throw new RangeNotSupportedException(
+                    $"[{label}] Server returned compressed 206 chunk (Content-Encoding: {encodings}); falling back to single-stream download.",
+                    response.StatusCode);
+            }
+
+            // Reject multipart/byteranges wrapper so MIME boundary text is never written directly into the binary file.
+            // 拒绝 multipart/byteranges 响应包装，防止将 MIME 分隔符写入目标文件造成损坏。
+            string? mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (string.Equals(mediaType, "multipart/byteranges", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DownloadException(
+                    DownloadErrorCategory.ProtocolViolation,
+                    $"[{label}] Unexpected multipart/byteranges response for single byte-range request.",
+                    response.StatusCode,
+                    isRetryable: false);
+            }
+
+            // Strictly validate Content-Range presence, starting offset, and total length consistency.
+            // 严格校验 Content-Range 标头存在性、起始偏移量及总长度一致性，杜绝数据错位写坏文件。
             var contentRange = response.Content.Headers.ContentRange;
             if (contentRange?.From is not long actualFrom)
             {
@@ -373,8 +497,17 @@ namespace SuperDownload.Core.Engine.Helpers
                     innerException: new InvalidDataException($"Content-Range mismatch for {label}."));
             }
 
+            if (expectedTotalLength is > 0 &&
+                contentRange.Length is long actualTotalLength &&
+                actualTotalLength != expectedTotalLength.Value)
+            {
+                throw new ResourceChangedException(
+                    $"[{label}] Remote file total length drifted ({expectedTotalLength.Value} -> {actualTotalLength}); remote file was modified and must be restarted.",
+                    response.StatusCode);
+            }
+
             ValidateContentTypeNotHijacked(response, expectedMimeType, label);
-            ValidateEtagConsistency(response, expectedEtag, label);
+            ValidateResourceConsistency(response, expectedEtag, expectedLastModifiedUtc, label);
         }
 
         /// <summary>
@@ -402,6 +535,20 @@ namespace SuperDownload.Core.Engine.Helpers
             ValidateContentTypeNotHijacked(response, expectedMimeType, "SingleStream");
         }
 
+        private static bool HasNonIdentityContentEncoding(HttpResponseMessage response)
+        {
+            foreach (string encoding in response.Content.Headers.ContentEncoding)
+            {
+                if (!string.IsNullOrWhiteSpace(encoding) &&
+                    !string.Equals(encoding, "identity", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static void ValidateContentTypeNotHijacked(
             HttpResponseMessage response,
             string? expectedMimeType,
@@ -427,23 +574,41 @@ namespace SuperDownload.Core.Engine.Helpers
             }
         }
 
-        private static void ValidateEtagConsistency(
+        private static void ValidateResourceConsistency(
             HttpResponseMessage response,
             string? expectedEtag,
+            DateTime? expectedLastModifiedUtc,
             string label)
         {
-            if (string.IsNullOrWhiteSpace(expectedEtag))
+            // Enforce strict ETag comparison only when both expected and response ETags are strong validators (non-weak).
+            // 仅当预期与响应 ETag 均为强校验器（非 W/ 弱 ETag）时执行严格 ETag 一致性校验。
+            var responseEtagHeader = response.Headers.ETag;
+            if (IsStrongEtag(expectedEtag) &&
+                responseEtagHeader is { IsWeak: false } &&
+                !string.IsNullOrWhiteSpace(responseEtagHeader.Tag))
             {
+                if (!string.Equals(expectedEtag, responseEtagHeader.Tag, StringComparison.Ordinal))
+                {
+                    throw new ResourceChangedException(
+                        $"[{label}] Remote ETag changed ({expectedEtag} -> {responseEtagHeader.Tag}); remote file was modified and must be restarted.",
+                        response.StatusCode);
+                }
+
                 return;
             }
 
-            string? responseEtag = response.Headers.ETag?.Tag;
-            if (!string.IsNullOrWhiteSpace(responseEtag) &&
-                !string.Equals(expectedEtag, responseEtag, StringComparison.Ordinal))
+            // Fallback to Last-Modified check when ETag is absent or weak.
+            // 当 ETag 缺失或为弱 ETag 时，回退使用 Last-Modified 辅助校验远端文件是否变更。
+            if (expectedLastModifiedUtc is DateTime expectedLm &&
+                expectedLm != default &&
+                response.Content.Headers.LastModified is DateTimeOffset responseLm)
             {
-                throw new ResourceChangedException(
-                    $"[{label}] Remote ETag changed ({expectedEtag} -> {responseEtag}); remote file was modified and must be restarted.",
-                    response.StatusCode);
+                if (Math.Abs((responseLm.UtcDateTime - expectedLm).TotalSeconds) > 1.0)
+                {
+                    throw new ResourceChangedException(
+                        $"[{label}] Remote Last-Modified changed ({expectedLm:O} -> {responseLm.UtcDateTime:O}); remote file was modified and must be restarted.",
+                        response.StatusCode);
+                }
             }
         }
     }

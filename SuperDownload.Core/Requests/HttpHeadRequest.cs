@@ -41,6 +41,7 @@ namespace SuperDownload.Core.Requests
         public async Task<HttpHeadRequestItem> GetHeadAsync(string url, CancellationToken cancellationToken = default)
         {
             using var request = new HttpRequestMessage(HttpMethod.Head, url);
+            request.Headers.AcceptEncoding.ParseAdd("identity");
 
             try
             {
@@ -88,6 +89,7 @@ namespace SuperDownload.Core.Requests
         private async Task<HttpHeadRequestItem> ProbeWithRangeGetAsync(string url, CancellationToken cancellationToken)
         {
             using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
+            getRequest.Headers.AcceptEncoding.ParseAdd("identity");
             getRequest.Headers.Range = new RangeHeaderValue(0, 0);
 
             using var response = await _httpClient.SendAsync(
@@ -217,6 +219,7 @@ namespace SuperDownload.Core.Requests
             // Fallback check 4: Send actual GET Range: bytes=0-0 request to test response status code.
             // 兜底检测 4：发送实际 GET Range: bytes=0-0 请求以测试服务端分片支持。
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.AcceptEncoding.ParseAdd("identity");
             request.Headers.Range = new RangeHeaderValue(0, 0);
 
             try
@@ -428,9 +431,11 @@ namespace SuperDownload.Core.Requests
             if (response == null || response.Headers?.ETag == null)
                 return null;
 
-            // 1. Standard HTTP ETag.
-            // 1. 标准 HTTP ETag。
-            string? etag = response.Headers.ETag?.Tag ?? response.Headers.ETag?.ToString();
+            // 1. Standard HTTP ETag (preserve W/ prefix for weak validators so callers do not treat weak ETags as strong).
+            // 1. 标准 HTTP ETag（弱 ETag 保留 W/ 前缀，避免上层将其误判为强 ETag 用于 If-Match）。
+            string? etag = response.Headers.ETag.IsWeak
+                ? response.Headers.ETag.ToString()
+                : (response.Headers.ETag.Tag ?? response.Headers.ETag.ToString());
 
             // 2. Fallback: attempt to read custom object storage (COS/OSS) MD5 headers when standard ETag is missing.
             // 2. 兜底方案：如果标准 ETag 拿不到，尝试获取对象存储 (COS/OSS) 自定义的 MD5 标头。

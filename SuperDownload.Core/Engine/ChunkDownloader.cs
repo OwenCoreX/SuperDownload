@@ -28,13 +28,15 @@ namespace SuperDownload.Core.Engine
             // 每次调用从共享池租用独立缓冲区（并发 Worker 互不干扰），并在 finally 中归还以防异常泄漏。
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
 
+            bool forceHttp11 = false;
+
             try
             {
                 for (int retryCount = 1; ; retryCount++)
                 {
                     try
                     {
-                        await DownloadSingleAttemptAsync(context, chunk, buffer, progressReport, cancelToken).ConfigureAwait(false);
+                        await DownloadSingleAttemptAsync(context, chunk, buffer, progressReport, forceHttp11, cancelToken).ConfigureAwait(false);
                         // Succeeded; exit without retrying.
                         // 成功则直接退出，无需重试。
                         return;
@@ -45,6 +47,16 @@ namespace SuperDownload.Core.Engine
                     {
                         chunk.RetryCount = retryCount;
                         chunk.LastErrorMessage = ex.Message;
+
+                        if (!forceHttp11 && RetryPolicyHelper.ShouldFallbackToHttp11(ex))
+                        {
+                            forceHttp11 = true;
+                            _logger.LogWarning(
+                                ex,
+                                "Chunk #{ChunkIndex} encountered HTTP/2+ protocol error or HTTP 421; downgrading retries to HTTP/1.1.",
+                                chunk.Index);
+                        }
+
                         TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
                         TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _options, retryAfter);
 
@@ -76,17 +88,29 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private async Task DownloadSingleAttemptAsync(DownloadContext context, Chunk chunk, byte[] buffer, IProgress<DownloadReport>? progressReport, CancellationToken cancelToken)
+        private async Task DownloadSingleAttemptAsync(
+            DownloadContext context,
+            Chunk chunk,
+            byte[] buffer,
+            IProgress<DownloadReport>? progressReport,
+            bool forceHttp11,
+            CancellationToken cancelToken)
         {
             // File handle is supplied by the caller via context.FileHandle (lock-free RandomAccess writes), resuming from chunk.CurrentOffset.
             // 文件句柄由调用方通过 context.FileHandle 提供（RandomAccess 无锁写盘），断点续传时从 chunk.CurrentOffset 处继续写入。
 
             using var request = new HttpRequestMessage(HttpMethod.Get, context.Url);
+            request.Headers.AcceptEncoding.ParseAdd("identity");
 
             // Range header is an inclusive [start, end] interval and must be sent unconditionally for both initial download and resume.
             // Range 头语义为 [起始字节, 结束字节]（闭区间），无论首次下载还是断点续传都必须无条件携带。
             long requestedStart = chunk.CurrentOffset;
             request.Headers.Range = new RangeHeaderValue(requestedStart, chunk.EndByte);
+            if (forceHttp11)
+            {
+                request.Version = HttpVersion.Version11;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            }
 
             // Use ResponseHeadersRead with HeaderTimeout to start streaming immediately without buffering the response body.
             // 使用 ResponseHeadersRead 配合 HeaderTimeout 仅等待响应头返回即开始流式读取，避免大文件预缓冲或响应头假死。
@@ -111,7 +135,8 @@ namespace SuperDownload.Core.Engine
                     response,
                     chunk.Index,
                     requestedStart,
-                    context.ExpectedEtag);
+                    expectedEtag: context.ExpectedEtag,
+                    expectedTotalLength: context.ContentLength > 0 ? context.ContentLength : null);
 
                 if (requestedStart == chunk.StartByte && !string.IsNullOrEmpty(response.Headers.ETag?.Tag))
                 {

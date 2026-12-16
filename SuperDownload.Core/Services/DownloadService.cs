@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SuperDownload.Core.Chunking;
@@ -67,6 +68,9 @@ namespace SuperDownload.Core.Services
                 {
                     AllowAutoRedirect = true,
                     MaxAutomaticRedirections = 10,
+                    // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
+                    // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
+                    AutomaticDecompression = DecompressionMethods.None,
                     Proxy = effectiveOption.Proxy,
                     UseProxy = effectiveOption.Proxy != null
                 };

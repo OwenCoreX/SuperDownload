@@ -276,6 +276,7 @@ namespace SuperDownload.Core.Engine
 
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_downloadOption.BufferSize);
             Interlocked.Increment(ref _activeWorkers);
+            bool forceHttp11 = false;
             try
             {
                 for (int retryCount = 1; ; retryCount++)
@@ -288,6 +289,13 @@ namespace SuperDownload.Core.Engine
                         RandomAccess.SetLength(fileHandle, 0);
 
                         using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
+                        request.Headers.AcceptEncoding.ParseAdd("identity");
+                        if (forceHttp11)
+                        {
+                            request.Version = HttpVersion.Version11;
+                            request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                        }
+
                         using var response = await SendWithHeaderTimeoutAsync(request, ct).ConfigureAwait(false);
                         RetryPolicyHelper.ValidateSingleStreamResponse(response, task.MimeType);
 
@@ -329,9 +337,18 @@ namespace SuperDownload.Core.Engine
                                                RetryPolicyHelper.ShouldRetryOnTransient(ex))
                     {
                         TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
-                        if (ex is RateLimitedException)
+                        if (ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex))
                         {
                             NotifyRateLimited(retryAfter);
+                        }
+
+                        if (!forceHttp11 && RetryPolicyHelper.ShouldFallbackToHttp11(ex))
+                        {
+                            forceHttp11 = true;
+                            _logger.LogWarning(
+                                ex,
+                                "Single-stream download for task {TaskId} encountered HTTP/2+ protocol error; downgrading retries to HTTP/1.1.",
+                                task.Id);
                         }
 
                         TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
@@ -486,6 +503,8 @@ namespace SuperDownload.Core.Engine
 
         private async Task ExecuteDownloadAsync(DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
         {
+            bool forceHttp11 = false;
+
             for (int retryCount = 1; ; retryCount++)
             {
                 await WaitForRateLimitCooldownAsync(cancellationToken).ConfigureAwait(false);
@@ -494,7 +513,7 @@ namespace SuperDownload.Core.Engine
 
                 try
                 {
-                    await ExecuteSingleAttemptAsync(task, buffer, cancellationToken).ConfigureAwait(false);
+                    await ExecuteSingleAttemptAsync(task, buffer, forceHttp11, cancellationToken).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
@@ -505,9 +524,18 @@ namespace SuperDownload.Core.Engine
                     task.Chunk.LastErrorMessage = ex.Message;
 
                     TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
-                    if (ex is RateLimitedException)
+                    if (ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex))
                     {
                         NotifyRateLimited(retryAfter);
+                    }
+
+                    if (!forceHttp11 && RetryPolicyHelper.ShouldFallbackToHttp11(ex))
+                    {
+                        forceHttp11 = true;
+                        _logger.LogWarning(
+                            ex,
+                            "Chunk #{ChunkIndex} encountered HTTP/2+ protocol error or HTTP 421; downgrading retries to HTTP/1.1.",
+                            task.Chunk.Index);
                     }
 
                     TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
@@ -536,7 +564,11 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private async Task ExecuteSingleAttemptAsync(DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
+        private async Task ExecuteSingleAttemptAsync(
+            DownloadChunkTask task,
+            byte[] buffer,
+            bool forceHttp11,
+            CancellationToken cancellationToken)
         {
             if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
             {
@@ -547,18 +579,25 @@ namespace SuperDownload.Core.Engine
             long requestedEnd = task.Chunk.EndByte;
 
             using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
+            request.Headers.AcceptEncoding.ParseAdd("identity");
             request.Headers.Range = new RangeHeaderValue(requestedStart, requestedEnd);
+            if (forceHttp11)
+            {
+                request.Version = HttpVersion.Version11;
+                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            }
 
             using var response = await SendWithHeaderTimeoutAsync(request, cancellationToken).ConfigureAwait(false);
 
-            string? expectedEtag = task.JobTracker?.Task.Etag;
-            string? expectedMimeType = task.JobTracker?.Task.MimeType;
+            var parentTask = task.JobTracker?.Task;
             RetryPolicyHelper.ValidateChunkResponse(
                 response,
                 task.Chunk.Index,
                 requestedStart,
-                expectedEtag,
-                expectedMimeType);
+                expectedEtag: parentTask?.Etag,
+                expectedMimeType: parentTask?.MimeType,
+                expectedTotalLength: parentTask?.ContentLength,
+                expectedLastModifiedUtc: parentTask is { LastModified: var lm } && lm != default ? lm : null);
 
             await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
