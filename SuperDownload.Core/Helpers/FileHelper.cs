@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 
 namespace SuperDownload.Core.Helpers
 {
@@ -80,6 +80,53 @@ namespace SuperDownload.Core.Helpers
             return unitIndex == 0
                 ? $"{bytesPerSecond:F0} {units[unitIndex]}"
                 : $"{bytesPerSecond:F2} {units[unitIndex]}";
+        }
+
+        /// <summary>
+        /// Formats transfer speed into a human-readable network bandwidth string using bps, Kbps, Mbps, Gbps, Tbps (1000-based, 1 Byte = 8 bits).
+        /// 将传输速度换算并格式化为人类可读的网络带宽字符串，自动在 bps、Kbps、Mbps、Gbps、Tbps（1000 进制，1 字节 = 8 比特）间切换。
+        /// </summary>
+        /// <param name="bytesPerSecond">
+        /// Transfer speed in bytes per second.
+        /// 当前传输速度（字节/秒）。
+        /// </param>
+        /// <returns>
+        /// Formatted bandwidth string (e.g., "0 bps", "512.00 Kbps", "100.00 Mbps", "1.00 Gbps").
+        /// 格式化后的带宽字符串（例如 "0 bps"、"512.00 Kbps"、"100.00 Mbps"、"1.00 Gbps"）。
+        /// </returns>
+        public static string FormatBandwidth(double bytesPerSecond)
+        {
+            if (double.IsNaN(bytesPerSecond) || double.IsInfinity(bytesPerSecond) || bytesPerSecond <= 0)
+            {
+                return "0 bps";
+            }
+
+            double bitsPerSecond = bytesPerSecond * 8.0;
+            ReadOnlySpan<string> units = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
+
+            int unitIndex = 0;
+            while (bitsPerSecond >= 1000.0 && unitIndex < units.Length - 1)
+            {
+                bitsPerSecond /= 1000.0;
+                unitIndex++;
+            }
+
+            return unitIndex == 0
+                ? $"{bitsPerSecond:F0} {units[unitIndex]}"
+                : $"{bitsPerSecond:F2} {units[unitIndex]}";
+        }
+
+        /// <summary>
+        /// Formats transfer speed together with its equivalent network bandwidth in parentheses (e.g., "125.00 MB/s (1.05 Gbps)").
+        /// 将传输速度与括号内换算后的网络带宽组合格式化（例如 "125.00 MB/s (1.05 Gbps)"）。
+        /// </summary>
+        /// <param name="bytesPerSecond">
+        /// Transfer speed in bytes per second.
+        /// 当前传输速度（字节/秒）。
+        /// </param>
+        public static string FormatSpeedWithBandwidth(double bytesPerSecond)
+        {
+            return $"{FormatSpeed(bytesPerSecond)} ({FormatBandwidth(bytesPerSecond)})";
         }
 
         /// <summary>

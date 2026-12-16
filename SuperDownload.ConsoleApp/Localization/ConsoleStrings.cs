@@ -97,19 +97,16 @@ namespace SuperDownload.ConsoleApp.Localization
             };
         }
 
-        public string FormatStateChanged(string timeStamp, DownloadState previousState, DownloadState newState, string? errorMessage)
+        public string FormatStateChangedBody(DownloadState previousState, DownloadState newState, string? errorMessage)
         {
             string suffix = string.IsNullOrWhiteSpace(errorMessage) ? string.Empty : $" ({errorMessage})";
             string prevText = FormatDownloadState(previousState);
             string nextText = FormatDownloadState(newState);
 
-            return IsZhCn
-                ? $"[{timeStamp}] [状态] {prevText} -> {nextText}{suffix}"
-                : $"[{timeStamp}] [STATE] {prevText} -> {nextText}{suffix}";
+            return $"{prevText} -> {nextText}{suffix}";
         }
 
-        public string FormatWorkStolen(
-            string timeStamp,
+        public string FormatWorkStolenBody(
             int thiefWorkerId,
             int victimWorkerId,
             string stolenSize,
@@ -118,31 +115,18 @@ namespace SuperDownload.ConsoleApp.Localization
             int stolenChunkIndex)
         {
             return IsZhCn
-                ? $"[{timeStamp}] [工作窃取] 线程 #{thiefWorkerId} 从线程 #{victimWorkerId} 窃取了 {stolenSize} ({stolenBytes:N0} B)（分块 #{victimChunkIndex} -> 分块 #{stolenChunkIndex}）"
-                : $"[{timeStamp}] [WORK-STEAL] Worker #{thiefWorkerId} stole {stolenSize} ({stolenBytes:N0} B) from Worker #{victimWorkerId} (Chunk #{victimChunkIndex} -> Chunk #{stolenChunkIndex})";
+                ? $"线程 #{thiefWorkerId} 从线程 #{victimWorkerId} 窃取了 {stolenSize} ({stolenBytes:N0} B)（分块 #{victimChunkIndex} -> 分块 #{stolenChunkIndex}）"
+                : $"Worker #{thiefWorkerId} stole {stolenSize} ({stolenBytes:N0} B) from Worker #{victimWorkerId} (Chunk #{victimChunkIndex} -> Chunk #{stolenChunkIndex})";
         }
 
         public string UnknownSize => IsZhCn ? "未知" : "Unknown";
-
-        public string FormatProgressLine(
-            string timeStamp,
-            int step,
-            string bar,
-            double progressPercentage,
-            string downloadedStr,
-            string totalStr,
-            string speedStr,
-            string elapsedStr,
-            string etaStr)
-        {
-            return IsZhCn
-                ? $"[{timeStamp}] [#{step,03}] [{bar}] {progressPercentage,6:F2}% | {downloadedStr,10} / {totalStr,-10} | 速度: {speedStr,12} | 已用: {elapsedStr} | 剩余: {etaStr}"
-                : $"[{timeStamp}] [#{step,03}] [{bar}] {progressPercentage,6:F2}% | {downloadedStr,10} / {totalStr,-10} | Speed: {speedStr,12} | Elapsed: {elapsedStr} | ETA: {etaStr}";
-        }
+        public string ProgressSpeedLabel => IsZhCn ? "速度" : "Speed";
+        public string ProgressElapsedLabel => IsZhCn ? "已用" : "Elapsed";
+        public string ProgressEtaLabel => IsZhCn ? "剩余" : "ETA";
 
         public string DownloadCancelledNotice => IsZhCn
-            ? "[提示] 下载操作已取消。"
-            : "[Notice] Download operation was cancelled.";
+            ? "下载操作已取消。"
+            : "Download operation was cancelled.";
 
         public string HashingNotice => IsZhCn
             ? "\n[校验] 正在计算 SHA-256 校验和..."

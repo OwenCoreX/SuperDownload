@@ -108,11 +108,20 @@ namespace SuperDownload.ConsoleApp
         /// </summary>
         public void WriteLog(string message, ConsoleColor? foregroundColor = null)
         {
+            WriteColoredSegments((message, foregroundColor));
+        }
+
+        /// <summary>
+        /// Writes a single log line composed of multiple colored text segments above the bottom taskbar.
+        /// 向底部任务栏上方的滚动区域写入由多个彩色片段组成的单行日志。
+        /// </summary>
+        public void WriteColoredSegments(params (string Text, ConsoleColor? Color)[] segments)
+        {
             lock (_syncLock)
             {
                 if (!_isInteractive || !_isActive)
                 {
-                    WriteColoredLine(message, foregroundColor);
+                    WriteColoredSegmentsLine(segments);
                     return;
                 }
 
@@ -130,7 +139,7 @@ namespace SuperDownload.ConsoleApp
                 }
 
                 Console.SetCursorPosition(0, _logRow);
-                WriteColoredLine(message, foregroundColor);
+                WriteColoredSegmentsLine(segments);
                 _logRow = Console.CursorTop;
 
                 EnsureSpaceForStatusBarLocked();
@@ -269,19 +278,28 @@ namespace SuperDownload.ConsoleApp
                    (ch >= 0xFFE0 && ch <= 0xFFE6);
         }
 
-        private static void WriteColoredLine(string message, ConsoleColor? foregroundColor)
+        private static void WriteColoredSegmentsLine((string Text, ConsoleColor? Color)[] segments)
         {
-            if (foregroundColor.HasValue)
+            var originalFg = Console.ForegroundColor;
+            try
             {
-                var prevFg = Console.ForegroundColor;
-                Console.ForegroundColor = foregroundColor.Value;
-                Console.WriteLine(message);
-                Console.ForegroundColor = prevFg;
+                foreach (var (text, color) in segments)
+                {
+                    if (string.IsNullOrEmpty(text))
+                    {
+                        continue;
+                    }
+
+                    Console.ForegroundColor = color ?? originalFg;
+                    Console.Write(text);
+                }
             }
-            else
+            finally
             {
-                Console.WriteLine(message);
+                Console.ForegroundColor = originalFg;
             }
+
+            Console.WriteLine();
         }
     }
 }

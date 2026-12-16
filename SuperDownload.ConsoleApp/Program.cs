@@ -98,7 +98,10 @@ public class Program
         DownloadOption option = settings.ToDownloadOption();
 
         using var ui = new ConsoleUILayout(strings.StatusBarFallbackTitle);
-        using var loggerFactory = new ConsoleUiLoggerFactory(ui, LogLevel.Warning);
+        using var loggerFactory = new ConsoleUiLoggerFactory(ui, coreMinLevel: LogLevel.Warning, appMinLevel: LogLevel.Information);
+        ILogger appLogger = loggerFactory.CreateLogger("Download");
+        ILogger stateLogger = loggerFactory.CreateLogger("State");
+        ILogger stealLogger = loggerFactory.CreateLogger("WorkSteal");
         await using IDownloadService downloadService = new DownloadService(option, loggerFactory: loggerFactory);
 
         using var cancellationTokenSource = new CancellationTokenSource();
@@ -168,37 +171,41 @@ public class Program
 
             downloadService.StateChanged += (sender, stateEvent) =>
             {
-                string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
-                ConsoleColor color = stateEvent.NewState switch
-                {
-                    DownloadState.Completed => ConsoleColor.Green,
-                    DownloadState.Failed => ConsoleColor.Red,
-                    DownloadState.Paused or DownloadState.Pausing => ConsoleColor.DarkYellow,
-                    _ => ConsoleColor.Cyan
-                };
+                string message = strings.FormatStateChangedBody(
+                    stateEvent.PreviousState,
+                    stateEvent.NewState,
+                    stateEvent.ErrorMessage);
 
-                ui.WriteLog(
-                    strings.FormatStateChanged(timeStamp, stateEvent.PreviousState, stateEvent.NewState, stateEvent.ErrorMessage),
-                    color);
+                switch (stateEvent.NewState)
+                {
+                    case DownloadState.Failed:
+                        stateLogger.LogError("{Message}", message);
+                        break;
+                    case DownloadState.Paused:
+                    case DownloadState.Pausing:
+                        stateLogger.LogWarning("{Message}", message);
+                        break;
+                    default:
+                        stateLogger.LogInformation("{Message}", message);
+                        break;
+                }
+
                 RefreshStatusBar();
             };
 
             downloadService.WorkStolen += (sender, steal) =>
             {
                 Interlocked.Increment(ref stealCount);
-                string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
                 string stolenSize = FileHelper.ToReadableFileSize(steal.StolenBytes);
+                string message = strings.FormatWorkStolenBody(
+                    steal.ThiefWorkerId,
+                    steal.VictimWorkerId,
+                    stolenSize,
+                    steal.StolenBytes,
+                    steal.VictimChunkIndex,
+                    steal.StolenChunkIndex);
 
-                ui.WriteLog(
-                    strings.FormatWorkStolen(
-                        timeStamp,
-                        steal.ThiefWorkerId,
-                        steal.VictimWorkerId,
-                        stolenSize,
-                        steal.StolenBytes,
-                        steal.VictimChunkIndex,
-                        steal.StolenChunkIndex),
-                    ConsoleColor.Yellow);
+                stealLogger.LogWarning("{Message}", message);
                 RefreshStatusBar();
             };
 
@@ -213,10 +220,11 @@ public class Program
 
                 const int barWidth = 16;
                 int filled = (int)Math.Clamp((report.ProgressPercentage / 100.0) * barWidth, 0, barWidth);
-                string bar = new string('=', filled) + new string('-', Math.Max(0, barWidth - filled));
+                string filledBar = new string('=', filled);
+                string emptyBar = new string('-', Math.Max(0, barWidth - filled));
 
                 string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
-                string speedStr = FileHelper.FormatSpeed(report.BytesPerSecond);
+                string speedStr = FileHelper.FormatSpeedWithBandwidth(report.BytesPerSecond);
                 string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
                 string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : strings.UnknownSize;
 
@@ -232,17 +240,25 @@ public class Program
                     ? transferStopwatch.Elapsed.ToString(@"mm\:ss")
                     : "00:00";
 
-                ui.WriteLog(
-                    strings.FormatProgressLine(
-                        timeStamp,
-                        step++,
-                        bar,
-                        report.ProgressPercentage,
-                        downloadedStr,
-                        totalStr,
-                        speedStr,
-                        elapsedStr,
-                        etaStr));
+                ui.WriteColoredSegments(
+                    ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+                    ("[INF] ", ConsoleColor.Green),
+                    ("[Progress] ", ConsoleColor.DarkCyan),
+                    ($"[#{step++,03}] ", ConsoleColor.DarkGray),
+                    ("[", ConsoleColor.DarkGray),
+                    (filledBar, ConsoleColor.Green),
+                    (emptyBar, ConsoleColor.DarkGray),
+                    ("] ", ConsoleColor.DarkGray),
+                    ($"{report.ProgressPercentage,6:F2}%", ConsoleColor.Cyan),
+                    (" | ", ConsoleColor.DarkGray),
+                    ($"{downloadedStr,10} / {totalStr,-10}", ConsoleColor.White),
+                    ($" | {strings.ProgressSpeedLabel}: ", ConsoleColor.DarkGray),
+                    ($"{speedStr,24}", ConsoleColor.Yellow),
+                    ($" | {strings.ProgressElapsedLabel}: ", ConsoleColor.DarkGray),
+                    (elapsedStr, ConsoleColor.DarkCyan),
+                    ($" | {strings.ProgressEtaLabel}: ", ConsoleColor.DarkGray),
+                    (etaStr, ConsoleColor.DarkCyan));
+
                 RefreshStatusBar();
             };
 
@@ -278,7 +294,7 @@ public class Program
             }
             catch (OperationCanceledException)
             {
-                ui.WriteLog(strings.DownloadCancelledNotice, ConsoleColor.DarkYellow);
+                appLogger.LogWarning("{Message}", strings.DownloadCancelledNotice);
             }
             finally
             {
@@ -317,8 +333,8 @@ public class Program
                         FileHelper.ToReadableFileSize(task.LastChunkSize),
                         stealCount));
                 Console.WriteLine(strings.ReportTransferDuration(transferStopwatch.Elapsed));
-                Console.WriteLine(strings.ReportAverageSpeed(FileHelper.FormatSpeed(avgSpeedBps)));
-                Console.WriteLine(strings.ReportPeakSpeed(FileHelper.FormatSpeed(maxSpeedBps)));
+                Console.WriteLine(strings.ReportAverageSpeed(FileHelper.FormatSpeedWithBandwidth(avgSpeedBps)));
+                Console.WriteLine(strings.ReportPeakSpeed(FileHelper.FormatSpeedWithBandwidth(maxSpeedBps)));
                 Console.WriteLine(strings.ReportHashDuration(hashStopwatch.Elapsed));
                 Console.WriteLine(strings.ReportEndToEndTotal(totalStopwatch.Elapsed));
                 Console.WriteLine(strings.ReportSha256(sha256));

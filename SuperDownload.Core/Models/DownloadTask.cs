@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32.SafeHandles;
+using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
@@ -106,6 +106,18 @@ namespace SuperDownload.Core.Models
         /// 人类可读的速度格式化输出（如：12.50 MB/s）。
         /// </summary>
         public string FormattedSpeed => FileHelper.FormatSpeed(SpeedBytesPerSecond);
+
+        /// <summary>
+        /// Human-readable formatted network bandwidth (e.g., 100.00 Mbps, 1.00 Gbps).
+        /// 人类可读的带宽格式化输出（如：100.00 Mbps、1.00 Gbps）。
+        /// </summary>
+        public string FormattedBandwidth => FileHelper.FormatBandwidth(SpeedBytesPerSecond);
+
+        /// <summary>
+        /// Human-readable formatted download speed with equivalent bandwidth in parentheses (e.g., 125.00 MB/s (1.05 Gbps)).
+        /// 人类可读的速度与括号内换算带宽组合输出（如：125.00 MB/s (1.05 Gbps)）。
+        /// </summary>
+        public string FormattedSpeedWithBandwidth => FileHelper.FormatSpeedWithBandwidth(SpeedBytesPerSecond);
 
         /// <summary>
         /// Estimated Time of Arrival (ETA) for the remaining bytes.
