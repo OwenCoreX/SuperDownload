@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 using SuperDownload.Core.Models;
 
 namespace SuperDownload.ConsoleApp.Localization
@@ -32,29 +33,57 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "用法: SuperDownload.ConsoleApp <url>"
             : "Usage: SuperDownload.ConsoleApp <url>";
 
-        public string PromptEnterUrl => IsZhCn
-            ? "请输入下载文件的 URL:"
-            : "Please enter the download URL:";
+        public string DownloadCenterTitle => IsZhCn
+            ? "SuperDownload 下载中心"
+            : "SuperDownload Download Center";
 
-        public string EmptyUrlNotice => IsZhCn
-            ? "提示: 输入的 URL 不能为空！"
-            : "Notice: URL cannot be empty!";
+        public string DownloadCenterSaveDirLabel => IsZhCn
+            ? "保存目录"
+            : "Save Directory";
 
-        public string InvalidUrlNotice => IsZhCn
-            ? "提示: 请输入有效的 HTTP/HTTPS URL！"
-            : "Notice: Please enter a valid HTTP/HTTPS URL!";
+        public string DownloadCenterIncompleteHeader => IsZhCn
+            ? "未完成任务列表（断点续传）:"
+            : "Incomplete Tasks (Resumable):";
 
-        public string PromptContinueDownload => IsZhCn
-            ? "是否继续下载？(Y/N)"
-            : "Continue downloading? (Y/N)";
+        public string DownloadCenterNoIncompleteTasks => IsZhCn
+            ? "当前下载目录没有未完成的任务。"
+            : "No incomplete tasks found in the save directory.";
 
-        public string DuplicateFileRenamed(string originalName, string newName) => IsZhCn
-            ? $"[提示] 检测到同名文件 \"{originalName}\"，已自动重命名为 \"{newName}\"。"
-            : $"[Notice] Duplicate file \"{originalName}\" detected; automatically renamed to \"{newName}\".";
+        public string DownloadCenterTamperedTag => IsZhCn
+            ? "[校验失败/已篡改]"
+            : "[TAMPERED/INVALID]";
 
-        public string DownloadFailedNotice(string errorMessage) => IsZhCn
-            ? $"[错误] 下载失败: {errorMessage}"
-            : $"[Error] Download failed: {errorMessage}";
+        public string DownloadCenterPrompt => IsZhCn
+            ? "请输入任务 (http/https 链接、编号如 1 或 1,2、all 全部续传、exit 退出):"
+            : "Enter task (http/https URL, index e.g. 1 or 1,2, 'all' to resume all, 'exit' to quit):";
+
+        public string EmptyTaskNotice => IsZhCn
+            ? "提示: 输入的任务不能为空！"
+            : "Notice: Task input cannot be empty!";
+
+        public string InvalidTaskInputNotice => IsZhCn
+            ? "提示: 无法识别的输入。请输入有效 HTTP/HTTPS 链接、未完成任务编号（如 1 或 1,2）、all 或 exit。"
+            : "Notice: Unrecognized input. Enter a valid HTTP/HTTPS URL, task index (e.g. 1 or 1,2), 'all', or 'exit'.";
+
+        public string InvalidTaskIndexNotice(int index) => IsZhCn
+            ? $"提示: 编号 {index} 超出范围，已跳过。"
+            : $"Notice: Task index {index} is out of range and was skipped.";
+
+        public string TamperedTaskSkippedNotice(string fileName, string reason) => IsZhCn
+            ? $"[安全拦截] 无法续传 \"{fileName}\"：断点校验文件已被篡改或损坏 ({reason})。"
+            : $"[Integrity Block] Cannot resume \"{fileName}\": checkpoint file was tampered with or corrupted ({reason}).";
+
+        public string NoValidResumableTasksNotice => IsZhCn
+            ? "提示: 没有可恢复的有效未完成任务。"
+            : "Notice: No valid resumable tasks available.";
+
+        public string PressEnterToContinue => IsZhCn
+            ? "按 Enter 键继续并清屏..."
+            : "Press Enter to continue and clear screen...";
+
+        public string PromptShowWorkerSummary => IsZhCn
+            ? "是否显示工人工作总结？(Y/N)"
+            : "Show Worker Summary? (Y/N)";
 
         public string ConfigCreated(string path) => IsZhCn
             ? $"[配置] 已生成默认配置文件: {path}"
@@ -63,6 +92,53 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfigLoadWarning(string path, string reason) => IsZhCn
             ? $"[配置] 读取配置文件失败 ({path}): {reason}，已回退至默认设置。"
             : $"[Config] Failed to load configuration ({path}): {reason}. Falling back to defaults.";
+
+        public string DuplicateFileRenamed(string originalName, string newName) => IsZhCn
+            ? $"检测到同名文件 \"{originalName}\"，已自动重命名为 \"{newName}\"。"
+            : $"Duplicate file \"{originalName}\" detected; automatically renamed to \"{newName}\".";
+
+        public string ResumingTaskNotice(string fileName, string downloaded, string total, double progress) => IsZhCn
+            ? $"断点校验通过，正在续传 \"{fileName}\"（已完成 {downloaded} / {total}, {progress:F2}%）。"
+            : $"Checkpoint verified; resuming \"{fileName}\" ({downloaded} / {total}, {progress:F2}%).";
+
+        public string PausedKeptNotice(string checkpointPath) => IsZhCn
+            ? $"任务已暂停，断点已保存至: {checkpointPath}"
+            : $"Task paused; checkpoint saved to: {checkpointPath}";
+
+        public string DownloadCancelledNotice => IsZhCn
+            ? "下载任务已取消，临时文件已清理。"
+            : "Download task cancelled and temporary files cleaned up.";
+
+        public string LogSavedNotice(string logFilePath) => IsZhCn
+            ? $"下载日志已保存: {logFilePath}"
+            : $"Download log saved: {logFilePath}";
+
+        public string FormatDetailedError(Exception ex)
+        {
+            if (ex is DownloadException dex)
+            {
+                string httpPart = dex.StatusCode.HasValue
+                    ? $"HTTP {(int)dex.StatusCode.Value} ({dex.StatusCode.Value}) | "
+                    : string.Empty;
+                return IsZhCn
+                    ? $"下载失败 [{dex.Category}] {httpPart}{dex.Message}"
+                    : $"Download failed [{dex.Category}] {httpPart}{dex.Message}";
+            }
+
+            if (ex is System.Net.Http.HttpRequestException hre)
+            {
+                string httpPart = hre.StatusCode.HasValue
+                    ? $"HTTP {(int)hre.StatusCode.Value} ({hre.StatusCode.Value}) | "
+                    : string.Empty;
+                return IsZhCn
+                    ? $"网络请求失败 {httpPart}{hre.Message}"
+                    : $"HTTP request failed {httpPart}{hre.Message}";
+            }
+
+            return IsZhCn
+                ? $"下载失败 [{ex.GetType().Name}] {ex.Message}"
+                : $"Download failed [{ex.GetType().Name}] {ex.Message}";
+        }
 
         public string LabelUrl => IsZhCn ? "下载地址" : "Url";
         public string LabelFileName => IsZhCn ? "文件名" : "FileName";
@@ -76,6 +152,17 @@ namespace SuperDownload.ConsoleApp.Localization
         public string StatusActiveWorkers => IsZhCn ? "活跃线程" : "Active Workers";
         public string StatusIdleWorkers => IsZhCn ? "空闲线程" : "Idle Workers";
         public string StatusWorkSteals => IsZhCn ? "工作窃取" : "Work Steals";
+
+        public string ActionPauseButton => IsZhCn ? " [P] 暂停 " : " [P] Pause ";
+        public string ActionResumeButton => IsZhCn ? " [P] 继续 " : " [P] Resume ";
+        public string ActionBackKeepButton => IsZhCn ? " [B] 挂起返回 " : " [B] Back (Keep) ";
+        public string ActionCancelButton => IsZhCn ? " [C] 取消 " : " [C] Cancel ";
+        public string ActionBarHintDownloading => IsZhCn
+            ? " 点击按钮或按 P(暂停) / C(取消) "
+            : " Click buttons or press P(Pause) / C(Cancel) ";
+        public string ActionBarHintPaused => IsZhCn
+            ? " 已暂停: 点击或按 P(继续) / B(保留断点返回) / C(取消) "
+            : " Paused: Click or press P(Resume) / B(Keep & Back) / C(Cancel) ";
 
         public string FormatDownloadState(DownloadState state)
         {
@@ -93,6 +180,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 DownloadState.Paused => "已暂停",
                 DownloadState.Completed => "已完成",
                 DownloadState.Failed => "已失败",
+                DownloadState.Cancelled => "已取消",
                 _ => state.ToString()
             };
         }
@@ -124,10 +212,6 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ProgressElapsedLabel => IsZhCn ? "已用" : "Elapsed";
         public string ProgressEtaLabel => IsZhCn ? "剩余" : "ETA";
 
-        public string DownloadCancelledNotice => IsZhCn
-            ? "下载操作已取消。"
-            : "Download operation was cancelled.";
-
         public string HashingNotice => IsZhCn
             ? "\n[校验] 正在计算 SHA-256 校验和..."
             : "\n[Hashing] Computing SHA-256 checksum...";
@@ -146,6 +230,10 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ReportFileSize(string readableSize, long? bytes) => IsZhCn
             ? $"文件大小: {readableSize} ({bytes:N0} 字节)"
             : $"FileSize: {readableSize} ({bytes:N0} bytes)";
+
+        public string ReportMultiThread(bool usedMultiThread) => IsZhCn
+            ? $"多线程下载: {(usedMultiThread ? "是" : "否（已回退单线程下载）")}"
+            : $"Multi-threaded Download: {(usedMultiThread ? "Yes" : "No (Single-stream fallback)")}";
 
         public string ReportChunkCount(int count, string initialChunkSize, string lastChunkSize, int stealCount) => IsZhCn
             ? $"分块数量: {count}（初始分块: {initialChunkSize}，尾块: {lastChunkSize}，工作窃取: {stealCount}）"
@@ -184,8 +272,8 @@ namespace SuperDownload.ConsoleApp.Localization
             : $"Folder Path: {fullFolderPath}";
 
         public string WorkerSummaryTitle => IsZhCn
-            ? "工人工作总结"
-            : "Worker Summary";
+            ? "#工人工作总结"
+            : "#Worker Summary";
 
         public string WorkerSummaryFileLine(string fileName, string readableSize) => IsZhCn
             ? $"文件: {fileName} | 大小: {readableSize}"

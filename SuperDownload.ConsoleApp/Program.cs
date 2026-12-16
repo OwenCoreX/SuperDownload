@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,8 +10,10 @@ using Microsoft.Extensions.Logging;
 using SuperDownload.ConsoleApp;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.ConsoleApp.Logging;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
+using SuperDownload.Core.Persistence;
 using SuperDownload.Core.Services;
 
 public class Program
@@ -19,8 +23,8 @@ public class Program
         Console.OutputEncoding = Encoding.UTF8;
         Console.InputEncoding = Encoding.UTF8;
 
-        // Load or generate ./config/settings.superdownload.jsonc on startup.
-        // 启动时读取或生成 ./config/settings.superdownload.jsonc 配置文件。
+        // Load or generate ./Configurations/settings.superdownload.jsonc on startup.
+        // 启动时读取或生成 ./Configurations/settings.superdownload.jsonc 配置文件。
         SettingsLoadResult configResult = ConsoleSettingsManager.LoadOrCreate();
         ConsoleStrings strings = ConsoleStrings.FromLanguage(configResult.Settings.Language);
 
@@ -34,39 +38,208 @@ public class Program
         }
 
         // Direct CLI mode when a URL argument is provided.
-        // 当命令行传入 URL 参数时，直接执行单次下载。
+        // 当命令行直接传入 URL 参数时，执行单次下载任务。
         if (args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]))
         {
-            await RunDownloadTaskAsync(args[0].Trim(), configResult.Settings, strings);
+            await RunNewDownloadAsync(args[0].Trim(), configResult.Settings, strings);
             return;
         }
 
-        // Interactive loop mode when started without arguments.
-        // 无参数启动时进入交互式循环下载模式。
-        do
+        // Interactive Download Center loop.
+        // 无参数启动时进入交互式“下载中心”主循环。
+        while (true)
         {
-            // Reload configuration before each task so user edits take effect without restarting.
-            // 每次任务前重新读取配置，使用户修改配置后无需重启即可生效。
             configResult = ConsoleSettingsManager.LoadOrCreate();
             strings = ConsoleStrings.FromLanguage(configResult.Settings.Language);
+            string saveDirectory = SaveDirectoryResolver.Resolve(configResult.Settings.SaveDirectory);
 
-            Console.WriteLine(strings.PromptEnterUrl);
-            string? inputUrl = Console.ReadLine()?.Trim();
+            IReadOnlyList<IncompleteDownloadInfo> incompleteTasks =
+                DownloadCheckpointManager.ScanIncompleteTasks(saveDirectory);
 
-            if (string.IsNullOrWhiteSpace(inputUrl))
+            RenderDownloadCenter(saveDirectory, incompleteTasks, strings);
+
+            Console.WriteLine(strings.DownloadCenterPrompt);
+            string? rawInput = Console.ReadLine();
+            if (rawInput == null)
             {
-                Console.WriteLine(strings.EmptyUrlNotice);
+                // EOF on redirected stdin.
+                // 标准输入流结束时正常退出。
+                break;
             }
-            else if (!IsValidHttpUrl(inputUrl))
+
+            string input = rawInput.Trim();
+            if (string.IsNullOrEmpty(input))
             {
-                Console.WriteLine(strings.InvalidUrlNotice);
+                Console.WriteLine(strings.EmptyTaskNotice);
+                WaitEnterAndClear(strings);
+                continue;
             }
-            else
+
+            if (input.Equals("exit", StringComparison.OrdinalIgnoreCase) ||
+                input.Equals("quit", StringComparison.OrdinalIgnoreCase) ||
+                input.Equals("q", StringComparison.OrdinalIgnoreCase))
             {
-                await RunDownloadTaskAsync(inputUrl, configResult.Settings, strings);
+                break;
+            }
+
+            if (IsValidHttpUrl(input))
+            {
+                await RunNewDownloadAsync(input, configResult.Settings, strings);
+                WaitEnterAndClear(strings);
+                continue;
+            }
+
+            if (input.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                await RunBatchResumeAsync(incompleteTasks, configResult.Settings, strings);
+                WaitEnterAndClear(strings);
+                continue;
+            }
+
+            if (TryParseTaskIndices(input, out List<int> indices))
+            {
+                var selected = new List<IncompleteDownloadInfo>();
+                foreach (int idx in indices)
+                {
+                    if (idx < 1 || idx > incompleteTasks.Count)
+                    {
+                        Console.WriteLine(strings.InvalidTaskIndexNotice(idx));
+                        continue;
+                    }
+
+                    selected.Add(incompleteTasks[idx - 1]);
+                }
+
+                if (selected.Count > 0)
+                {
+                    await RunBatchResumeAsync(selected, configResult.Settings, strings);
+                }
+                else
+                {
+                    Console.WriteLine(strings.NoValidResumableTasksNotice);
+                }
+
+                WaitEnterAndClear(strings);
+                continue;
+            }
+
+            Console.WriteLine(strings.InvalidTaskInputNotice);
+            WaitEnterAndClear(strings);
+        }
+    }
+
+    private static void RenderDownloadCenter(
+        string saveDirectory,
+        IReadOnlyList<IncompleteDownloadInfo> incompleteTasks,
+        ConsoleStrings strings)
+    {
+        var origFg = Console.ForegroundColor;
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.WriteLine($"==================== {strings.DownloadCenterTitle} ====================");
+        Console.ForegroundColor = ConsoleColor.DarkGray;
+        Console.WriteLine($"{strings.DownloadCenterSaveDirLabel}: {saveDirectory}");
+        Console.WriteLine();
+
+        Console.ForegroundColor = ConsoleColor.White;
+        Console.WriteLine(strings.DownloadCenterIncompleteHeader);
+
+        if (incompleteTasks.Count == 0)
+        {
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.WriteLine($"  {strings.DownloadCenterNoIncompleteTasks}");
+        }
+        else
+        {
+            for (int i = 0; i < incompleteTasks.Count; i++)
+            {
+                IncompleteDownloadInfo item = incompleteTasks[i];
+                string downloaded = FileHelper.ToReadableFileSize(item.DownloadedBytes);
+                string total = item.TotalBytes > 0 ? FileHelper.ToReadableFileSize(item.TotalBytes) : strings.UnknownSize;
+                string updatedLocal = item.UpdatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
+
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.Write($"  [{i + 1}] ");
+
+                Console.ForegroundColor = item.IsIntegrityValid ? ConsoleColor.White : ConsoleColor.Red;
+                Console.Write(item.FileName);
+
+                Console.ForegroundColor = ConsoleColor.DarkGray;
+                Console.Write(" | ");
+
+                if (item.IsIntegrityValid)
+                {
+                    Console.ForegroundColor = ConsoleColor.Cyan;
+                    Console.Write($"{item.ProgressPercentage,6:F2}%");
+                    Console.ForegroundColor = ConsoleColor.Gray;
+                    Console.Write($" ({downloaded} / {total})");
+                    Console.ForegroundColor = ConsoleColor.DarkGray;
+                    Console.WriteLine($" | {updatedLocal}");
+                }
+                else
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine($"{strings.DownloadCenterTamperedTag} {item.ValidationError}");
+                }
             }
         }
-        while (IsContinueDownload(strings));
+
+        Console.ForegroundColor = ConsoleColor.Cyan;
+        Console.WriteLine("====================================================================");
+        Console.ForegroundColor = origFg;
+    }
+
+    private static async Task RunBatchResumeAsync(
+        IReadOnlyList<IncompleteDownloadInfo> tasksToResume,
+        ConsoleAppSettings settings,
+        ConsoleStrings strings)
+    {
+        int executed = 0;
+        foreach (IncompleteDownloadInfo info in tasksToResume)
+        {
+            if (!info.IsIntegrityValid)
+            {
+                var prevFg = Console.ForegroundColor;
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine(strings.TamperedTaskSkippedNotice(info.FileName, info.ValidationError ?? "Invalid signature"));
+                Console.ForegroundColor = prevFg;
+                continue;
+            }
+
+            executed++;
+            await RunResumedDownloadAsync(info, settings, strings);
+        }
+
+        if (executed == 0)
+        {
+            Console.WriteLine(strings.NoValidResumableTasksNotice);
+        }
+    }
+
+    private static bool TryParseTaskIndices(string input, out List<int> indices)
+    {
+        indices = [];
+        string[] parts = input.Split([',', '，', ' '], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            return false;
+        }
+
+        var seen = new HashSet<int>();
+        foreach (string part in parts)
+        {
+            if (!int.TryParse(part.Trim(), out int number))
+            {
+                indices.Clear();
+                return false;
+            }
+
+            if (seen.Add(number))
+            {
+                indices.Add(number);
+            }
+        }
+
+        return indices.Count > 0;
     }
 
     private static bool IsValidHttpUrl(string url)
@@ -75,293 +248,565 @@ public class Program
                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
     }
 
-    private static bool IsContinueDownload(ConsoleStrings strings)
+    private static void WaitEnterAndClear(ConsoleStrings strings)
     {
         Console.WriteLine();
-        Console.WriteLine(strings.PromptContinueDownload);
-        string? userInput = Console.ReadLine()?.Trim();
-        return string.Equals(userInput, "Y", StringComparison.OrdinalIgnoreCase);
+        var prevFg = Console.ForegroundColor;
+        Console.ForegroundColor = ConsoleColor.DarkGray;
+        Console.WriteLine(strings.PressEnterToContinue);
+        Console.ForegroundColor = prevFg;
+
+        if (!Console.IsInputRedirected)
+        {
+            Console.ReadLine();
+            try
+            {
+                Console.ResetColor();
+                Console.Clear();
+            }
+            catch
+            {
+                // Ignore clear failures on non-interactive terminals.
+                // 忽略非交互式终端的清屏异常。
+            }
+        }
     }
 
-    private static async Task RunDownloadTaskAsync(
+    private static async Task RunNewDownloadAsync(
         string url,
         ConsoleAppSettings settings,
         ConsoleStrings strings)
     {
-        // 1. Total timer: begins before issuing the HEAD metadata request.
-        // 1. 总计时器：在发起 HEAD 元数据探测请求之前启动。
-        var totalStopwatch = Stopwatch.StartNew();
-
         string saveDirectory = SaveDirectoryResolver.Resolve(settings.SaveDirectory);
-        Directory.CreateDirectory(saveDirectory);
+        await RunDownloadSessionAsync(
+            prepareTaskAsync: async (service, ct) =>
+            {
+                DownloadTask prepared = await service.PrepareTaskAsync(url, saveDirectory, cancellationToken: ct);
+                string originalFileName = prepared.FileName;
+                var (uniqueFileName, uniqueFullPath, wasRenamed) =
+                    SaveDirectoryResolver.ResolveUniqueFilePath(saveDirectory, originalFileName);
 
-        DownloadOption option = settings.ToDownloadOption();
+                if (wasRenamed)
+                {
+                    prepared = CloneTaskWithDestination(prepared, uniqueFileName, uniqueFullPath);
+                }
 
+                return (prepared, wasRenamed ? originalFileName : null);
+            },
+            initialLogName: DeriveUrlLabel(url),
+            saveDirectory: saveDirectory,
+            settings: settings,
+            strings: strings);
+    }
+
+    private static async Task RunResumedDownloadAsync(
+        IncompleteDownloadInfo info,
+        ConsoleAppSettings settings,
+        ConsoleStrings strings)
+    {
+        string saveDirectory = Path.GetDirectoryName(info.DestinationPath)
+            ?? SaveDirectoryResolver.Resolve(settings.SaveDirectory);
+
+        await RunDownloadSessionAsync(
+            prepareTaskAsync: async (service, ct) =>
+            {
+                DownloadTask restored = await service.PrepareResumeTaskAsync(info.CheckpointFilePath, ct);
+                return (restored, null);
+            },
+            initialLogName: info.FileName,
+            saveDirectory: saveDirectory,
+            settings: settings,
+            strings: strings);
+    }
+
+    private static async Task RunDownloadSessionAsync(
+        Func<IDownloadService, CancellationToken, Task<(DownloadTask Task, string? RenamedFrom)>> prepareTaskAsync,
+        string initialLogName,
+        string saveDirectory,
+        ConsoleAppSettings settings,
+        ConsoleStrings strings)
+    {
+        var totalStopwatch = Stopwatch.StartNew();
+        bool saveLogEnabled = !string.Equals(settings.SaveDownloadLog?.Trim(), "never", StringComparison.OrdinalIgnoreCase);
+
+        using var fileLogger = DownloadFileLogger.Create(initialLogName, saveLogEnabled);
         using var ui = new ConsoleUILayout(strings.StatusBarFallbackTitle);
-        using var loggerFactory = new ConsoleUiLoggerFactory(ui, coreMinLevel: LogLevel.Warning, appMinLevel: LogLevel.Information);
+        using var loggerFactory = new ConsoleUiLoggerFactory(
+            ui,
+            coreMinLevel: LogLevel.Warning,
+            appMinLevel: LogLevel.Information,
+            fileLogger: fileLogger);
+
         ILogger appLogger = loggerFactory.CreateLogger("Download");
         ILogger stateLogger = loggerFactory.CreateLogger("State");
         ILogger stealLogger = loggerFactory.CreateLogger("WorkSteal");
+
+        DownloadOption option = settings.ToDownloadOption();
         await using IDownloadService downloadService = new DownloadService(option, loggerFactory: loggerFactory);
 
-        using var cancellationTokenSource = new CancellationTokenSource();
-        ConsoleCancelEventHandler cancelHandler = async (s, e) =>
-        {
-            e.Cancel = true;
-            try
-            {
-                await downloadService.PauseAsync();
-            }
-            catch
-            {
-                // Ignore pause errors during cancellation.
-                // 取消期间忽略暂停异常。
-            }
-
-            cancellationTokenSource.Cancel();
-        };
-
-        Console.CancelKeyPress += cancelHandler;
+        using var prepareCts = new CancellationTokenSource();
+        DownloadTask? task = null;
+        string? renamedFrom = null;
 
         try
         {
-            DownloadTask task = await downloadService.PrepareTaskAsync(
-                url,
-                saveDirectory,
-                cancellationToken: cancellationTokenSource.Token);
-
-            // Auto-rename duplicate files by appending (1), (2), ... without modifying Core.
-            // 在不修改 Core 的前提下，检测到同名文件时自动追加 (1)、(2)... 重命名。
-            string originalFileName = task.FileName;
-            var (uniqueFileName, uniqueFullPath, wasRenamed) =
-                SaveDirectoryResolver.ResolveUniqueFilePath(saveDirectory, originalFileName);
-
-            if (wasRenamed)
-            {
-                task = CloneTaskWithDestination(task, uniqueFileName, uniqueFullPath);
-                Console.WriteLine(strings.DuplicateFileRenamed(originalFileName, uniqueFileName));
-            }
-
-            Console.WriteLine($"{strings.LabelUrl}: {task.Url}");
-            Console.WriteLine($"{strings.LabelFileName}: {task.FileName}");
-            Console.WriteLine($"{strings.LabelInitialChunkCount}: {task.Chunks?.Count ?? 0}");
-            Console.WriteLine($"{strings.LabelFileSize}: {task.FileSize}");
-            Console.WriteLine($"{strings.LabelDestinationPath}: {Path.GetFullPath(task.DestinationPath)}");
-
-            int step = 1;
-            int stealCount = 0;
-            double maxSpeedBps = 0.0;
-
-            // 2. Transfer timer: starts immediately when the first byte of payload data arrives.
-            // 2. 传输计时器：在收到首批有效载荷字节时立即启动。
-            var transferStopwatch = new Stopwatch();
-
-            void RefreshStatusBar()
-            {
-                int totalWorkers = downloadService.TotalWorkers;
-                int activeWorkers = downloadService.ActiveWorkers;
-                ui.UpdateStatusItems(
-                    (strings.StatusState, strings.FormatDownloadState(downloadService.State)),
-                    (strings.StatusWorkers, totalWorkers.ToString()),
-                    (strings.StatusActiveWorkers, $"{activeWorkers}/{totalWorkers}"),
-                    (strings.StatusIdleWorkers, Math.Max(0, totalWorkers - activeWorkers).ToString()),
-                    (strings.StatusWorkSteals, Volatile.Read(ref stealCount).ToString())
-                );
-            }
-
-            downloadService.StateChanged += (sender, stateEvent) =>
-            {
-                string message = strings.FormatStateChangedBody(
-                    stateEvent.PreviousState,
-                    stateEvent.NewState,
-                    stateEvent.ErrorMessage);
-
-                switch (stateEvent.NewState)
-                {
-                    case DownloadState.Failed:
-                        stateLogger.LogError("{Message}", message);
-                        break;
-                    case DownloadState.Paused:
-                    case DownloadState.Pausing:
-                        stateLogger.LogWarning("{Message}", message);
-                        break;
-                    default:
-                        stateLogger.LogInformation("{Message}", message);
-                        break;
-                }
-
-                RefreshStatusBar();
-            };
-
-            downloadService.WorkStolen += (sender, steal) =>
-            {
-                Interlocked.Increment(ref stealCount);
-                string stolenSize = FileHelper.ToReadableFileSize(steal.StolenBytes);
-                string message = strings.FormatWorkStolenBody(
-                    steal.ThiefWorkerId,
-                    steal.VictimWorkerId,
-                    stolenSize,
-                    steal.StolenBytes,
-                    steal.VictimChunkIndex,
-                    steal.StolenChunkIndex);
-
-                stealLogger.LogWarning("{Message}", message);
-                RefreshStatusBar();
-            };
-
-            downloadService.ProgressChanged += (sender, report) =>
-            {
-                if (report.DownloadedBytes > 0 && !transferStopwatch.IsRunning)
-                {
-                    transferStopwatch.Start();
-                }
-
-                maxSpeedBps = Math.Max(maxSpeedBps, report.BytesPerSecond);
-
-                const int barWidth = 16;
-                int filled = (int)Math.Clamp((report.ProgressPercentage / 100.0) * barWidth, 0, barWidth);
-                string filledBar = new string('=', filled);
-                string emptyBar = new string('-', Math.Max(0, barWidth - filled));
-
-                string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
-                string speedStr = FileHelper.FormatSpeedWithBandwidth(report.BytesPerSecond);
-                string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
-                string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : strings.UnknownSize;
-
-                // Format Estimated Time of Arrival (ETA) from Core report.
-                // 格式化来自 Core 上报的预计剩余时间 (ETA)。
-                string etaStr = report.EstimatedRemainingTime.HasValue
-                    ? report.EstimatedRemainingTime.Value.ToString(@"mm\:ss")
-                    : "--:--";
-
-                // Current elapsed transfer time.
-                // 当前已耗费的传输时间。
-                string elapsedStr = transferStopwatch.IsRunning
-                    ? transferStopwatch.Elapsed.ToString(@"mm\:ss")
-                    : "00:00";
-
-                ui.WriteColoredSegments(
-                    ($"[{timeStamp}] ", ConsoleColor.DarkGray),
-                    ("[INF] ", ConsoleColor.Green),
-                    ("[Progress] ", ConsoleColor.DarkCyan),
-                    ($"[#{step++,03}] ", ConsoleColor.DarkGray),
-                    ("[", ConsoleColor.DarkGray),
-                    (filledBar, ConsoleColor.Green),
-                    (emptyBar, ConsoleColor.DarkGray),
-                    ("] ", ConsoleColor.DarkGray),
-                    ($"{report.ProgressPercentage,6:F2}%", ConsoleColor.Cyan),
-                    (" | ", ConsoleColor.DarkGray),
-                    ($"{downloadedStr,10} / {totalStr,-10}", ConsoleColor.White),
-                    ($" | {strings.ProgressSpeedLabel}: ", ConsoleColor.DarkGray),
-                    ($"{speedStr,24}", ConsoleColor.Yellow),
-                    ($" | {strings.ProgressElapsedLabel}: ", ConsoleColor.DarkGray),
-                    (elapsedStr, ConsoleColor.DarkCyan),
-                    ($" | {strings.ProgressEtaLabel}: ", ConsoleColor.DarkGray),
-                    (etaStr, ConsoleColor.DarkCyan));
-
-                RefreshStatusBar();
-            };
-
-            bool downloadSuccess = false;
-            using var statusTimerCts = new CancellationTokenSource();
-
-            ui.Start();
-            RefreshStatusBar();
-
-            // Keep the bottom green taskbar responsive even between progress ticks.
-            // 即使在进度采样间隔之间，也持续刷新底部绿色任务栏。
-            var statusBarLoop = Task.Run(async () =>
-            {
-                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
-                try
-                {
-                    while (await timer.WaitForNextTickAsync(statusTimerCts.Token))
-                    {
-                        RefreshStatusBar();
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    // Normal shutdown.
-                    // 正常退出。
-                }
-            });
-
-            try
-            {
-                await downloadService.StartAsync(task, cancellationToken: cancellationTokenSource.Token);
-                downloadSuccess = task.State == DownloadState.Completed;
-            }
-            catch (OperationCanceledException)
-            {
-                appLogger.LogWarning("{Message}", strings.DownloadCancelledNotice);
-            }
-            finally
-            {
-                transferStopwatch.Stop();
-                await statusTimerCts.CancelAsync();
-                await statusBarLoop;
-                ui.Stop();
-            }
-
-            if (downloadSuccess && File.Exists(task.DestinationPath))
-            {
-                // 3. Compute SHA-256 and print summary report with absolute file & folder paths.
-                // 3. 计算 SHA-256 校验和并输出包含文件与目录绝对路径的汇总报告。
-                Console.WriteLine(strings.HashingNotice);
-                var hashStopwatch = Stopwatch.StartNew();
-                string sha256 = await downloadService.ComputeSha256Async(task.DestinationPath, cancellationTokenSource.Token);
-                hashStopwatch.Stop();
-
-                totalStopwatch.Stop();
-
-                double transferSeconds = transferStopwatch.Elapsed.TotalSeconds;
-                double avgSpeedBps = transferSeconds > 0
-                    ? (task.ContentLength ?? task.DownloadBytes) / transferSeconds
-                    : 0.0;
-
-                string fullFilePath = Path.GetFullPath(task.DestinationPath);
-                string fullFolderPath = Path.GetDirectoryName(fullFilePath) ?? saveDirectory;
-
-                Console.WriteLine(strings.ReportHeader);
-                Console.WriteLine(strings.ReportFileName(task.FileName));
-                Console.WriteLine(strings.ReportFileSize(FileHelper.ToReadableFileSize(task.ContentLength), task.ContentLength));
-                Console.WriteLine(
-                    strings.ReportChunkCount(
-                        task.Chunks?.Count ?? 0,
-                        FileHelper.ToReadableFileSize(task.InitialChunkSize),
-                        FileHelper.ToReadableFileSize(task.LastChunkSize),
-                        stealCount));
-                Console.WriteLine(strings.ReportTransferDuration(transferStopwatch.Elapsed));
-                Console.WriteLine(strings.ReportAverageSpeed(FileHelper.FormatSpeedWithBandwidth(avgSpeedBps)));
-                Console.WriteLine(strings.ReportPeakSpeed(FileHelper.FormatSpeedWithBandwidth(maxSpeedBps)));
-                Console.WriteLine(strings.ReportHashDuration(hashStopwatch.Elapsed));
-                Console.WriteLine(strings.ReportEndToEndTotal(totalStopwatch.Elapsed));
-                Console.WriteLine(strings.ReportSha256(sha256));
-                Console.WriteLine(strings.ReportAbsoluteFilePath(fullFilePath));
-                Console.WriteLine(strings.ReportAbsoluteFolderPath(fullFolderPath));
-                Console.WriteLine(strings.ReportFooter);
-
-                PrintWorkerSummary(ui, downloadService.GetWorkerStatistics(), task, strings);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            Console.WriteLine(strings.DownloadCancelledNotice);
+            (task, renamedFrom) = await prepareTaskAsync(downloadService, prepareCts.Token);
         }
         catch (Exception ex)
         {
-            Console.WriteLine(strings.DownloadFailedNotice(ex.Message));
+            string detailedError = strings.FormatDetailedError(ex);
+            appLogger.LogError(ex, "{Error}", detailedError);
+            if (fileLogger.IsEnabled && !string.IsNullOrWhiteSpace(fileLogger.LogFilePath))
+            {
+                Console.WriteLine(strings.LogSavedNotice(fileLogger.LogFilePath));
+            }
+            return;
+        }
+
+        if (renamedFrom != null)
+        {
+            appLogger.LogWarning("{Notice}", strings.DuplicateFileRenamed(renamedFrom, task.FileName));
+        }
+
+        if (task.IsResumedTask)
+        {
+            string dl = FileHelper.ToReadableFileSize(task.DownloadBytes);
+            string tot = task.TotalBytes > 0 ? FileHelper.ToReadableFileSize(task.TotalBytes) : strings.UnknownSize;
+            appLogger.LogInformation("{Notice}", strings.ResumingTaskNotice(task.FileName, dl, tot, task.ProgressPercentage));
+        }
+
+        LogMetadataLine(ui, fileLogger, strings.LabelUrl, task.Url);
+        LogMetadataLine(ui, fileLogger, strings.LabelFileName, task.FileName);
+        LogMetadataLine(ui, fileLogger, strings.LabelInitialChunkCount, (task.Chunks?.Count ?? 0).ToString());
+        LogMetadataLine(ui, fileLogger, strings.LabelFileSize, task.FileSize);
+        LogMetadataLine(ui, fileLogger, strings.LabelDestinationPath, Path.GetFullPath(task.DestinationPath));
+
+        int step = 1;
+        int stealCount = 0;
+        double maxSpeedBps = 0.0;
+
+        var transferStopwatch = new Stopwatch();
+        long priorElapsedMs = task.AccumulatedElapsedMilliseconds;
+
+        void RefreshStatusBar()
+        {
+            int totalWorkers = downloadService.TotalWorkers;
+            int activeWorkers = downloadService.ActiveWorkers;
+            ui.UpdateStatusItems(
+                (strings.StatusState, strings.FormatDownloadState(downloadService.State)),
+                (strings.StatusWorkers, totalWorkers.ToString()),
+                (strings.StatusActiveWorkers, $"{activeWorkers}/{totalWorkers}"),
+                (strings.StatusIdleWorkers, Math.Max(0, totalWorkers - activeWorkers).ToString()),
+                (strings.StatusWorkSteals, Volatile.Read(ref stealCount).ToString())
+            );
+        }
+
+        void SetDownloadingActionBar()
+        {
+            ui.SetActionBar(
+                strings.ActionBarHintDownloading,
+                new ConsoleActionButton(ConsoleUiAction.PauseResume, strings.ActionPauseButton, UseSkyBlue: false),
+                new ConsoleActionButton(ConsoleUiAction.Cancel, strings.ActionCancelButton, UseSkyBlue: true));
+        }
+
+        void SetPausedActionBar()
+        {
+            ui.SetActionBar(
+                strings.ActionBarHintPaused,
+                new ConsoleActionButton(ConsoleUiAction.PauseResume, strings.ActionResumeButton, UseSkyBlue: true),
+                new ConsoleActionButton(ConsoleUiAction.BackKeepCheckpoint, strings.ActionBackKeepButton, UseSkyBlue: false),
+                new ConsoleActionButton(ConsoleUiAction.Cancel, strings.ActionCancelButton, UseSkyBlue: true));
+        }
+
+        downloadService.StateChanged += (sender, stateEvent) =>
+        {
+            string message = strings.FormatStateChangedBody(
+                stateEvent.PreviousState,
+                stateEvent.NewState,
+                stateEvent.ErrorMessage);
+
+            switch (stateEvent.NewState)
+            {
+                case DownloadState.Failed:
+                    stateLogger.LogError("{Message}", message);
+                    break;
+                case DownloadState.Paused:
+                case DownloadState.Pausing:
+                case DownloadState.Cancelled:
+                    stateLogger.LogWarning("{Message}", message);
+                    break;
+                default:
+                    stateLogger.LogInformation("{Message}", message);
+                    break;
+            }
+
+            if (stateEvent.NewState == DownloadState.Paused)
+            {
+                transferStopwatch.Stop();
+            }
+
+            RefreshStatusBar();
+        };
+
+        downloadService.WorkStolen += (sender, steal) =>
+        {
+            Interlocked.Increment(ref stealCount);
+            string stolenSize = FileHelper.ToReadableFileSize(steal.StolenBytes);
+            string message = strings.FormatWorkStolenBody(
+                steal.ThiefWorkerId,
+                steal.VictimWorkerId,
+                stolenSize,
+                steal.StolenBytes,
+                steal.VictimChunkIndex,
+                steal.StolenChunkIndex);
+
+            stealLogger.LogWarning("{Message}", message);
+            RefreshStatusBar();
+        };
+
+        downloadService.ProgressChanged += (sender, report) =>
+        {
+            if (report.DownloadedBytes > 0 && !transferStopwatch.IsRunning && downloadService.State == DownloadState.Downloading)
+            {
+                transferStopwatch.Start();
+            }
+
+            maxSpeedBps = Math.Max(maxSpeedBps, report.BytesPerSecond);
+
+            const int barWidth = 16;
+            int filled = (int)Math.Clamp((report.ProgressPercentage / 100.0) * barWidth, 0, barWidth);
+            string filledBar = new string('=', filled);
+            string emptyBar = new string('-', Math.Max(0, barWidth - filled));
+
+            string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
+            string speedStr = FileHelper.FormatSpeedWithBandwidth(report.BytesPerSecond);
+            string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
+            string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : strings.UnknownSize;
+
+            string etaStr = report.EstimatedRemainingTime.HasValue
+                ? report.EstimatedRemainingTime.Value.ToString(@"mm\:ss")
+                : "--:--";
+
+            TimeSpan totalTransferElapsed = TimeSpan.FromMilliseconds(priorElapsedMs) + transferStopwatch.Elapsed;
+            string elapsedStr = totalTransferElapsed.TotalHours >= 1
+                ? totalTransferElapsed.ToString(@"hh\:mm\:ss")
+                : totalTransferElapsed.ToString(@"mm\:ss");
+
+            int currentStep = step++;
+
+            // Fixed-width columns (11 for sizes, 28 for speed+bandwidth) prevent horizontal layout jitter.
+            // 固定列宽（大小 11 字符、速度+带宽 28 字符）彻底杜绝速度变化引起的后续文字错位。
+            string plainProgress =
+                $"[#{currentStep,03}] [{filledBar}{emptyBar}] {report.ProgressPercentage,6:F2}% | {downloadedStr,11} / {totalStr,-11} | {strings.ProgressSpeedLabel}: {speedStr,28} | {strings.ProgressElapsedLabel}: {elapsedStr} | {strings.ProgressEtaLabel}: {etaStr}";
+            fileLogger.Write(LogLevel.Information, "Progress", plainProgress);
+
+            ui.WriteColoredSegments(
+                ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+                ("[INF] ", ConsoleColor.Green),
+                ("[Progress] ", ConsoleColor.DarkCyan),
+                ($"[#{currentStep,03}] ", ConsoleColor.DarkGray),
+                ("[", ConsoleColor.DarkGray),
+                (filledBar, ConsoleColor.Green),
+                (emptyBar, ConsoleColor.DarkGray),
+                ("] ", ConsoleColor.DarkGray),
+                ($"{report.ProgressPercentage,6:F2}%", ConsoleColor.Cyan),
+                (" | ", ConsoleColor.DarkGray),
+                ($"{downloadedStr,11} / {totalStr,-11}", ConsoleColor.White),
+                ($" | {strings.ProgressSpeedLabel}: ", ConsoleColor.DarkGray),
+                ($"{speedStr,28}", ConsoleColor.Yellow),
+                ($" | {strings.ProgressElapsedLabel}: ", ConsoleColor.DarkGray),
+                (elapsedStr, ConsoleColor.DarkCyan),
+                ($" | {strings.ProgressEtaLabel}: ", ConsoleColor.DarkGray),
+                (etaStr, ConsoleColor.DarkCyan));
+
+            RefreshStatusBar();
+        };
+
+        TaskCompletionSource<ConsoleUiAction>? pausedWaiter = null;
+        int actionBusyFlag = 0;
+        bool exitAfterPause = false;
+
+        void HandleUiAction(ConsoleUiAction action)
+        {
+            DownloadState curState = downloadService.State;
+
+            if (curState == DownloadState.Paused)
+            {
+                Volatile.Read(ref pausedWaiter)?.TrySetResult(action);
+                return;
+            }
+
+            if (curState != DownloadState.Downloading && curState != DownloadState.Preparing)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref actionBusyFlag, 1, 0) != 0)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (action == ConsoleUiAction.PauseResume)
+                    {
+                        await downloadService.PauseAsync();
+                    }
+                    else if (action == ConsoleUiAction.Cancel)
+                    {
+                        await downloadService.CancelAsync(deletePartialFiles: true);
+                    }
+                }
+                catch
+                {
+                    // Errors are surfaced via state events and exception handlers.
+                    // 异常通过状态事件与主异常处理器统一输出。
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref actionBusyFlag, 0);
+                }
+            });
+        }
+
+        ConsoleCancelEventHandler cancelKeyHandler = (s, e) =>
+        {
+            e.Cancel = true;
+            exitAfterPause = true;
+
+            if (downloadService.State == DownloadState.Paused)
+            {
+                Volatile.Read(ref pausedWaiter)?.TrySetResult(ConsoleUiAction.BackKeepCheckpoint);
+            }
+            else
+            {
+                HandleUiAction(ConsoleUiAction.PauseResume);
+            }
+        };
+
+        Console.CancelKeyPress += cancelKeyHandler;
+
+        bool downloadSuccess = false;
+        using var statusTimerCts = new CancellationTokenSource();
+
+        ui.Start();
+        SetDownloadingActionBar();
+        RefreshStatusBar();
+
+        // Keep the bottom two-row footer responsive and handle terminal resize cleanly.
+        // 持续刷新底部双行栏并实时响应窗口尺寸变化。
+        var statusBarLoop = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(statusTimerCts.Token))
+                {
+                    RefreshStatusBar();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Normal shutdown.
+                // 正常退出。
+            }
+        });
+
+        try
+        {
+            using var inputMonitor = new ConsoleInputMonitor(ui, HandleUiAction);
+            bool isFirstAttempt = true;
+
+            while (true)
+            {
+                SetDownloadingActionBar();
+                RefreshStatusBar();
+
+                if (isFirstAttempt)
+                {
+                    isFirstAttempt = false;
+                    await downloadService.StartAsync(task);
+                }
+                else
+                {
+                    await downloadService.ResumeAsync();
+                }
+
+                if (task.State == DownloadState.Completed)
+                {
+                    downloadSuccess = true;
+                    break;
+                }
+
+                if (task.State == DownloadState.Cancelled || task.State == DownloadState.Failed)
+                {
+                    break;
+                }
+
+                if (task.State == DownloadState.Paused)
+                {
+                    if (exitAfterPause)
+                    {
+                        break;
+                    }
+
+                    SetPausedActionBar();
+                    RefreshStatusBar();
+
+                    var waiter = new TaskCompletionSource<ConsoleUiAction>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    Volatile.Write(ref pausedWaiter, waiter);
+                    ConsoleUiAction decision = await waiter.Task;
+                    Volatile.Write(ref pausedWaiter, null);
+
+                    if (decision == ConsoleUiAction.PauseResume)
+                    {
+                        continue;
+                    }
+
+                    if (decision == ConsoleUiAction.Cancel)
+                    {
+                        await downloadService.CancelAsync(deletePartialFiles: true);
+                        break;
+                    }
+
+                    // BackKeepCheckpoint: return to Download Center while preserving *.superdownload.downloading and .json.
+                    // 挂起返回：保留 *.superdownload.downloading 与断点 JSON 文件并返回下载中心。
+                    break;
+                }
+
+                break;
+            }
+        }
+        catch (Exception ex)
+        {
+            string detailedError = strings.FormatDetailedError(ex);
+            appLogger.LogError(ex, "{Error}", detailedError);
         }
         finally
         {
-            Console.CancelKeyPress -= cancelHandler;
+            transferStopwatch.Stop();
+            Console.CancelKeyPress -= cancelKeyHandler;
+            await statusTimerCts.CancelAsync();
+            await statusBarLoop;
+            ui.Stop();
         }
+
+        if (task.State == DownloadState.Paused)
+        {
+            string msg = strings.PausedKeptNotice(Path.GetFullPath(task.CheckpointFilePath));
+            fileLogger.Write(LogLevel.Warning, "Download", msg);
+            Console.WriteLine($"\n{msg}");
+        }
+        else if (task.State == DownloadState.Cancelled)
+        {
+            fileLogger.Write(LogLevel.Warning, "Download", strings.DownloadCancelledNotice);
+            Console.WriteLine($"\n{strings.DownloadCancelledNotice}");
+        }
+        else if (downloadSuccess && File.Exists(task.DestinationPath))
+        {
+            Console.WriteLine(strings.HashingNotice);
+            var hashStopwatch = Stopwatch.StartNew();
+            string sha256 = await downloadService.ComputeSha256Async(task.DestinationPath);
+            hashStopwatch.Stop();
+
+            totalStopwatch.Stop();
+
+            TimeSpan totalTransferDuration = TimeSpan.FromMilliseconds(task.AccumulatedElapsedMilliseconds);
+            if (totalTransferDuration <= TimeSpan.Zero)
+            {
+                totalTransferDuration = transferStopwatch.Elapsed;
+            }
+
+            double transferSeconds = totalTransferDuration.TotalSeconds;
+            double avgSpeedBps = transferSeconds > 0
+                ? (task.ContentLength ?? task.DownloadBytes) / transferSeconds
+                : 0.0;
+
+            string fullFilePath = Path.GetFullPath(task.DestinationPath);
+            string fullFolderPath = Path.GetDirectoryName(fullFilePath) ?? saveDirectory;
+
+            var reportLines = new[]
+            {
+                strings.ReportHeader,
+                strings.ReportFileName(task.FileName),
+                strings.ReportFileSize(FileHelper.ToReadableFileSize(task.ContentLength), task.ContentLength),
+                strings.ReportMultiThread(task.UsedMultiThread),
+                strings.ReportChunkCount(
+                    task.Chunks?.Count ?? 0,
+                    FileHelper.ToReadableFileSize(task.InitialChunkSize),
+                    FileHelper.ToReadableFileSize(task.LastChunkSize),
+                    stealCount),
+                strings.ReportTransferDuration(totalTransferDuration),
+                strings.ReportAverageSpeed(FileHelper.FormatSpeedWithBandwidth(avgSpeedBps)),
+                strings.ReportPeakSpeed(FileHelper.FormatSpeedWithBandwidth(maxSpeedBps)),
+                strings.ReportHashDuration(hashStopwatch.Elapsed),
+                strings.ReportEndToEndTotal(totalStopwatch.Elapsed),
+                strings.ReportSha256(sha256),
+                strings.ReportAbsoluteFilePath(fullFilePath),
+                strings.ReportAbsoluteFolderPath(fullFolderPath),
+                strings.ReportFooter
+            };
+
+            foreach (string line in reportLines)
+            {
+                Console.WriteLine(line);
+                fileLogger.Write(LogLevel.Information, "Report", line.TrimStart('\r', '\n'));
+            }
+
+            if (ShouldDisplayWorkerSummary(settings.WorkerSummaryMode, strings))
+            {
+                PrintWorkerSummary(ui, fileLogger, downloadService.GetWorkerStatistics(), task, strings);
+            }
+        }
+
+        if (fileLogger.IsEnabled && !string.IsNullOrWhiteSpace(fileLogger.LogFilePath))
+        {
+            Console.WriteLine(strings.LogSavedNotice(fileLogger.LogFilePath));
+        }
+    }
+
+    private static bool ShouldDisplayWorkerSummary(string? mode, ConsoleStrings strings)
+    {
+        string normalized = mode?.Trim().ToLowerInvariant() ?? "ask";
+        if (normalized == "always")
+        {
+            return true;
+        }
+
+        if (normalized == "never")
+        {
+            return false;
+        }
+
+        if (Console.IsInputRedirected)
+        {
+            return false;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine(strings.PromptShowWorkerSummary);
+        string? answer = Console.ReadLine()?.Trim();
+        return string.Equals(answer, "Y", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void LogMetadataLine(ConsoleUILayout ui, DownloadFileLogger fileLogger, string label, string value)
+    {
+        string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
+        fileLogger.Write(LogLevel.Information, "Metadata", $"{label}: {value}");
+        ui.WriteColoredSegments(
+            ($"[{timeStamp}] ", ConsoleColor.DarkGray),
+            ("[INF] ", ConsoleColor.Green),
+            ("[Metadata] ", ConsoleColor.DarkCyan),
+            ($"{label}: ", ConsoleColor.Gray),
+            (value, ConsoleColor.White));
     }
 
     private static void PrintWorkerSummary(
         ConsoleUILayout ui,
-        System.Collections.Generic.IReadOnlyList<WorkerStatistics> workers,
+        DownloadFileLogger fileLogger,
+        IReadOnlyList<WorkerStatistics> workers,
         DownloadTask task,
         ConsoleStrings strings)
     {
@@ -369,17 +814,20 @@ public class Program
         string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
         string readableFileSize = FileHelper.ToReadableFileSize(task.ContentLength ?? task.DownloadBytes);
 
+        fileLogger.Write(LogLevel.Information, "WorkerSummary", strings.WorkerSummaryTitle);
         ui.WriteColoredSegments(
             ($"[{timeStamp}] ", ConsoleColor.DarkGray),
             ("[INF] ", ConsoleColor.Green),
             ("[WorkerSummary] ", ConsoleColor.Cyan),
-            ($"=== {strings.WorkerSummaryTitle} ===", ConsoleColor.Cyan));
+            (strings.WorkerSummaryTitle, ConsoleColor.Cyan));
 
+        string fileLine = strings.WorkerSummaryFileLine(task.FileName, readableFileSize);
+        fileLogger.Write(LogLevel.Information, "WorkerSummary", fileLine);
         ui.WriteColoredSegments(
             ($"[{timeStamp}] ", ConsoleColor.DarkGray),
             ("[INF] ", ConsoleColor.Green),
             ("[WorkerSummary] ", ConsoleColor.Cyan),
-            (strings.WorkerSummaryFileLine(task.FileName, readableFileSize), ConsoleColor.White));
+            (fileLine, ConsoleColor.White));
 
         const int barWidth = 16;
         foreach (WorkerStatistics worker in workers)
@@ -388,6 +836,7 @@ public class Program
 
             if (!worker.DidWork)
             {
+                fileLogger.Write(LogLevel.Information, "Worker", $"{workerTag,-10} | {strings.WorkerIdleText}");
                 ui.WriteColoredSegments(
                     ($"[{timeStamp}] ", ConsoleColor.DarkGray),
                     ("[INF] ", ConsoleColor.DarkGray),
@@ -407,6 +856,10 @@ public class Program
             string stealsValue = strings.FormatWorkerStealsValue(worker.StolenTaskCount, worker.FormattedStolenSize);
             ConsoleColor stealColor = worker.StolenTaskCount > 0 ? ConsoleColor.Yellow : ConsoleColor.DarkGray;
 
+            string plainWorkerLine =
+                $"{workerTag,-10} [{filledBar}{emptyBar}] {worker.SharePercentage,6:F2}% | {worker.FormattedDownloadedSize,11} | {strings.WorkerStealsLabel}: {stealsValue} | {strings.WorkerChunksLabel}: {worker.CompletedChunks,3} | {strings.WorkerDurationLabel}: {durationStr}";
+            fileLogger.Write(LogLevel.Information, "Worker", plainWorkerLine);
+
             ui.WriteColoredSegments(
                 ($"[{timeStamp}] ", ConsoleColor.DarkGray),
                 ("[INF] ", ConsoleColor.Green),
@@ -418,7 +871,7 @@ public class Program
                 ("] ", ConsoleColor.DarkGray),
                 ($"{worker.SharePercentage,6:F2}%", ConsoleColor.Cyan),
                 (" | ", ConsoleColor.DarkGray),
-                ($"{worker.FormattedDownloadedSize,10}", ConsoleColor.White),
+                ($"{worker.FormattedDownloadedSize,11}", ConsoleColor.White),
                 ($" | {strings.WorkerStealsLabel}: ", ConsoleColor.DarkGray),
                 (stealsValue, stealColor),
                 ($" | {strings.WorkerChunksLabel}: ", ConsoleColor.DarkGray),
@@ -426,6 +879,25 @@ public class Program
                 ($" | {strings.WorkerDurationLabel}: ", ConsoleColor.DarkGray),
                 (durationStr, ConsoleColor.DarkCyan));
         }
+    }
+
+    private static string DeriveUrlLabel(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            string segment = Path.GetFileName(uri.AbsolutePath);
+            if (!string.IsNullOrWhiteSpace(segment))
+            {
+                return segment;
+            }
+
+            if (!string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return uri.Host;
+            }
+        }
+
+        return "download";
     }
 
     private static DownloadTask CloneTaskWithDestination(
@@ -449,7 +921,10 @@ public class Program
             ErrorMessage = source.ErrorMessage,
             Chunks = source.Chunks,
             InitialChunkSize = source.InitialChunkSize,
-            LastChunkSize = source.LastChunkSize
+            LastChunkSize = source.LastChunkSize,
+            UsedMultiThread = source.UsedMultiThread,
+            IsResumedTask = source.IsResumedTask,
+            AccumulatedElapsedMilliseconds = source.AccumulatedElapsedMilliseconds
         };
     }
 }
