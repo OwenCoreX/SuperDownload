@@ -5,6 +5,11 @@ namespace SuperDownload.Core.Models;
 public class HttpHeadRequestItem
 {
     public string? Url { get; init; }
+    /// <summary>
+    /// Final resolved URL after following 3xx redirects, reused by chunk requests to avoid repeated redirect overhead.
+    /// 跟随 3xx 重定向后的最终落地 URL，供后续分块请求直接复用以避免重复跳转损耗。
+    /// </summary>
+    public string? FinalUrl { get; init; }
     public bool IsDownloadable { get; init; }
 
     public string? MimeType { get; init; }
@@ -19,6 +24,7 @@ public class HttpHeadRequestItem
     public bool IsSuccess { get; init; }
     public HttpStatusCode HttpStatusCode { get; init; }
     public int HttpStatusCodeInt => (int)HttpStatusCode;
+    public DownloadErrorCategory? ErrorCategory { get; init; }
     public string? ErrorMessage { get; init; }
 
     public string? HttpHeadersString { get; init; }

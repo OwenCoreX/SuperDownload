@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
+using SuperDownload.Core.Engine.Helpers;
 using SuperDownload.Core.Strings;
 using Microsoft.AspNetCore.StaticFiles;
 using SuperDownload.Core.Models;
@@ -43,40 +44,111 @@ namespace SuperDownload.Core.Requests
 
             try
             {
-                // Send HTTP HEAD request with response headers read option
-                // 发送 HTTP HEAD 请求，使用响应头读取选项
+                // Send HTTP HEAD request with response headers read option.
+                // 发送 HTTP HEAD 请求，使用响应头读取选项。
                 using var response = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken);
+                    cancellationToken).ConfigureAwait(false);
 
-                return await ParseResponse(url, response);
+                // Fallback: when server disables HEAD (405 Method Not Allowed or 501 Not Implemented),
+                // probe with GET Range: bytes=0-0 instead.
+                // 降级：当服务端禁用 HEAD（405 或 501）时，自动改用 GET 配合 Range: bytes=0-0 探测元数据与分片能力。
+                if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+                {
+                    return await ProbeWithRangeGetAsync(url, cancellationToken).ConfigureAwait(false);
+                }
+
+                return await ParseResponse(url, response, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception exception)
             {
+                DownloadErrorCategory category = RetryPolicyHelper.IsTlsCertificateError(exception)
+                    ? DownloadErrorCategory.TlsCertificateError
+                    : DownloadErrorCategory.NetworkTransient;
+
                 return new HttpHeadRequestItem()
                 {
                     Url = url,
                     IsSuccess = false,
+                    ErrorCategory = category,
                     ErrorMessage = exception.Message
                 };
             }
         }
 
-        private async Task<HttpHeadRequestItem> ParseResponse(string url, HttpResponseMessage response)
+        /// <summary>
+        /// Fallback metadata probe using GET with Range: bytes=0-0 when HTTP HEAD is rejected (405 / 501).
+        /// 当 HTTP HEAD 被拒绝（405 / 501）时，改用 GET + Range: bytes=0-0 进行元数据与分片能力探测。
+        /// </summary>
+        private async Task<HttpHeadRequestItem> ProbeWithRangeGetAsync(string url, CancellationToken cancellationToken)
         {
-            // Build HttpHeadRequestItem from response data
-            // 从响应数据构建 HttpHeadRequestItem
+            using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
+            getRequest.Headers.Range = new RangeHeaderValue(0, 0);
+
+            using var response = await _httpClient.SendAsync(
+                getRequest,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken).ConfigureAwait(false);
+
+            return await ParseResponse(url, response, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async Task<HttpHeadRequestItem> ParseResponse(
+            string url,
+            HttpResponseMessage response,
+            CancellationToken cancellationToken)
+        {
+            string finalUrl = response.RequestMessage?.RequestUri?.AbsoluteUri ?? url;
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var statusEx = RetryPolicyHelper.CreateHttpStatusException(response, "Probe");
+                return new HttpHeadRequestItem()
+                {
+                    Url = url,
+                    FinalUrl = finalUrl,
+                    HttpStatusCode = response.StatusCode,
+                    IsSuccess = false,
+                    IsDownloadable = false,
+                    ErrorCategory = statusEx.Category,
+                    ErrorMessage = statusEx.Message,
+                    HttpHeadersString = GetHttpHeaderString(response)
+                };
+            }
+
+            if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.ResetContent)
+            {
+                return new HttpHeadRequestItem()
+                {
+                    Url = url,
+                    FinalUrl = finalUrl,
+                    HttpStatusCode = response.StatusCode,
+                    IsSuccess = false,
+                    IsDownloadable = false,
+                    ErrorCategory = DownloadErrorCategory.ProtocolViolation,
+                    ErrorMessage = $"HTTP {(int)response.StatusCode} {response.StatusCode} returned empty body; no downloadable content.",
+                    HttpHeadersString = GetHttpHeaderString(response)
+                };
+            }
+
+            // Build HttpHeadRequestItem from response data.
+            // 从响应数据构建 HttpHeadRequestItem。
             return new HttpHeadRequestItem()
             {
                 Url = url,
+                FinalUrl = finalUrl,
                 FileName = GetFileName(response),
                 ContentLength = GetContentLength(response),
-                SupportsRange = await SupportsRangeAsync(response, url),
+                SupportsRange = await SupportsRangeAsync(response, finalUrl, cancellationToken).ConfigureAwait(false),
                 ETag = GetETag(response),
                 LastModified = GetLastModified(response),
                 HttpStatusCode = response.StatusCode,
-                MimeType = GetMimeType(response, url),
+                MimeType = GetMimeType(response, finalUrl),
                 IsSuccess = true,
                 IsDownloadable = IsDownloadableBinaryFile(response),
                 HttpHeadersString = GetHttpHeaderString(response),
@@ -142,9 +214,9 @@ namespace SuperDownload.Core.Requests
             if (response.Content?.Headers?.ContentRange != null)
                 return true;
 
-            // Fallback check 4: Send actual request to test response status code
-            // 兜底检测 4：发送实际请求以测试响应状态码
-            using var request = new HttpRequestMessage(HttpMethod.Head, url);
+            // Fallback check 4: Send actual GET Range: bytes=0-0 request to test response status code.
+            // 兜底检测 4：发送实际 GET Range: bytes=0-0 请求以测试服务端分片支持。
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Range = new RangeHeaderValue(0, 0);
 
             try
@@ -185,15 +257,23 @@ namespace SuperDownload.Core.Requests
             if (response == null)
                 return null;
 
-            // 1. Priority read Content.Headers
-            // 1. 优先读取 Content.Headers
+            // 1. For 206 Partial Content (e.g., GET Range: bytes=0-0 probe), read total length from Content-Range.
+            // 1. 对于 206 Partial Content（如 GET Range: bytes=0-0 探测），优先从 Content-Range 读取总长度。
+            if (response.StatusCode == HttpStatusCode.PartialContent &&
+                response.Content?.Headers?.ContentRange?.Length is long totalFromRange)
+            {
+                return totalFromRange;
+            }
+
+            // 2. Priority read Content.Headers.ContentLength.
+            // 2. 优先读取 Content.Headers.ContentLength。
             if (response.Content?.Headers?.ContentLength is long length)
             {
                 return length;
             }
 
-            // 2. Fallback: If Content-Length is present in the response headers
-            // 2. 兜底方案：如果 Content-Length 标头在响应头中
+            // 3. Fallback: If Content-Length is present in the response headers.
+            // 3. 兜底方案：如果 Content-Length 标头在响应头中。
             if (response.Headers.TryGetValues("Content-Length", out var values))
             {
                 var rawValue = values.FirstOrDefault();

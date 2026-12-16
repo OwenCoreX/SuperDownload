@@ -153,22 +153,40 @@ public sealed class DownloadEngine : IDisposable
                     task.FileName,
                     task.Chunks?.Count ?? 0);
 
-                // 5. Register job tracker (enabling idle workers to dynamically steal slow chunks) and enqueue initial chunks.
-                // 5. 注册任务追踪器（支持空闲 Worker 动态窃取慢速分块）并分发初始工单。
-                var job = new DownloadJobTracker(task, _fileHandle, _cts);
+                // 5. Register job tracker with an isolated linked CTS so a 200 OK fallback can cancel chunk workers
+                //    without cancelling the engine's outer token or progress reporting loop.
+                // 5. 为任务追踪器使用独立的联动 CTS，确保触发 200 OK 单流降级时可立即停止并发分块 Worker，
+                //    同时不中断外层引擎取消令牌与进度上报循环。
+                using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var job = new DownloadJobTracker(task, _fileHandle, jobCts);
                 _scheduler.RegisterJob(job);
 
+                bool fallbackToSingleStream = false;
                 try
                 {
-                    await EnqueueChunksAsync(task, _fileHandle, job, ct).ConfigureAwait(false);
+                    await EnqueueChunksAsync(task, _fileHandle, job, jobCts.Token).ConfigureAwait(false);
 
                     // 6. Wait for all initial and dynamically stolen chunks to finish.
                     // 6. 等待所有初始分块与动态窃取分块全部完成。
                     await job.CompletionTask.ConfigureAwait(false);
                 }
+                catch (RangeNotSupportedException ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Chunked download aborted for task {TaskId} because server ignored Range; falling back to single-stream download.",
+                        task.Id);
+                    fallbackToSingleStream = true;
+                }
                 finally
                 {
                     _scheduler.UnregisterJob(job);
+                }
+
+                if (fallbackToSingleStream)
+                {
+                    task.ClearChunks();
+                    await _scheduler.DownloadSingleStreamAsync(task, _fileHandle, ct).ConfigureAwait(false);
                 }
             }
             else

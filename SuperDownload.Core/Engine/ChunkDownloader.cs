@@ -45,7 +45,8 @@ namespace SuperDownload.Core.Engine
                     {
                         chunk.RetryCount = retryCount;
                         chunk.LastErrorMessage = ex.Message;
-                        TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _options);
+                        TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
+                        TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _options, retryAfter);
 
                         _logger.LogWarning(
                             ex,
@@ -87,88 +88,98 @@ namespace SuperDownload.Core.Engine
             long requestedStart = chunk.CurrentOffset;
             request.Headers.Range = new RangeHeaderValue(requestedStart, chunk.EndByte);
 
-            // Use ResponseHeadersRead to start streaming immediately without buffering the entire response body.
-            // 使用 ResponseHeadersRead 仅等待响应头返回即开始流式读取，避免大文件预缓冲整个响应体。
-            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancelToken).ConfigureAwait(false);
+            // Use ResponseHeadersRead with HeaderTimeout to start streaming immediately without buffering the response body.
+            // 使用 ResponseHeadersRead 配合 HeaderTimeout 仅等待响应头返回即开始流式读取，避免大文件预缓冲或响应头假死。
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);
+            headerCts.CancelAfter(_options.HeaderTimeout);
 
-            // Ensure a 2xx response; transient HTTP status codes are caught and retried with exponential backoff by the outer loop.
-            // 确保响应成功（非 4xx / 5xx），若属于瞬时故障则由外层重试循环捕获并执行指数退避重试。
-            response.EnsureSuccessStatusCode();
-
-            // Strictly verify 206 Partial Content so a server returning 200 full-file cannot overwrite and corrupt the destination file.
-            // 严格校验 206 Partial Content，防止服务端忽略 Range 返回 200 整文件导致覆盖写坏。
-            if (response.StatusCode != HttpStatusCode.PartialContent)
+            HttpResponseMessage response;
+            try
             {
-                throw new InvalidOperationException(
-                    $"服务端未返回 206 Partial Content（实际状态码: {(int)response.StatusCode} {response.StatusCode}），无法执行分块下载 Chunk #{chunk.Index}");
+                response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancelToken.IsCancellationRequested && headerCts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"HTTP response header timed out after {_options.HeaderTimeout.TotalSeconds:F1}s for Chunk #{chunk.Index}.");
             }
 
-            if (response.Content.Headers.ContentRange is { From: long actualFrom } && actualFrom != requestedStart)
+            using (response)
             {
-                throw new InvalidOperationException(
-                    $"服务端返回的 Content-Range 起始偏移不匹配（预期 {requestedStart}，实际 {actualFrom}），Chunk #{chunk.Index}");
-            }
+                // Run full 5-dimension pre-flight validation (status codes, 200 fallback, 204/205, 206 Content-Range, HTML hijacking, ETag).
+                // 执行完整五维前置响应校验（状态码分类、200 单流降级、204/205、206 Content-Range、HTML 劫持、ETag 一致性）。
+                RetryPolicyHelper.ValidateChunkResponse(
+                    response,
+                    chunk.Index,
+                    requestedStart,
+                    context.ExpectedEtag);
 
-            // ETag consistency check on the initial request (skipped when ExpectedEtag is empty for servers without ETag support).
-            // 首次请求时执行 ETag 一致性校验（ExpectedEtag 为空时跳过，以兼容不支持 ETag 的服务端）。
-            if (requestedStart == chunk.StartByte && !string.IsNullOrEmpty(context.ExpectedEtag))
-            {
-                var responseETag = response.Headers.ETag?.Tag;
+                if (requestedStart == chunk.StartByte && !string.IsNullOrEmpty(response.Headers.ETag?.Tag))
+                {
+                    // Record the latest ETag on the chunk for subsequent resume verification.
+                    // 首次成功后将最新 ETag 记录到 Chunk，供后续断点续传一致性校验使用。
+                    chunk.ETag = response.Headers.ETag.Tag;
+                }
 
-                if (!string.IsNullOrEmpty(responseETag) && context.ExpectedEtag != responseETag)
-                    throw new InvalidOperationException($"服务端 ETag 已变更（{context.ExpectedEtag} → {responseETag}），文件已被修改，需从头下载");
+                // Open response body stream; await using guarantees underlying connection cleanup on both normal and error paths.
+                // 打开响应体流式读取通道；await using 确保正常或异常退出都能释放底层连接资源。
+                await using var networkStream = await response.Content.ReadAsStreamAsync(cancelToken).ConfigureAwait(false);
+                using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);
 
-                // Record the latest ETag on the chunk for subsequent resume verification.
-                // 首次成功后将最新 ETag 记录到 Chunk，供后续断点续传一致性校验使用。
-                chunk.ETag = responseETag;
-            }
-
-            // Open response body stream; await using guarantees underlying connection cleanup on both normal and error paths.
-            // 打开响应体流式读取通道；await using 确保正常或异常退出都能释放底层连接资源。
-            await using var networkStream = await response.Content.ReadAsStreamAsync(cancelToken).ConfigureAwait(false);
-
-            // Loop while RemainingBytes > 0 (equivalent to CurrentOffset <= EndByte) and cap read size to prevent out-of-bounds writes.
-            // 使用 RemainingBytes > 0（等价于 CurrentOffset <= EndByte）避免闭区间少读最后 1 字节，并限制读取长度不越界。
-            while (chunk.RemainingBytes > 0 && !cancelToken.IsCancellationRequested)
-            {
-                int toRead = (int)Math.Min(_bufferSize, chunk.RemainingBytes);
-                int bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, toRead), cancelToken).ConfigureAwait(false);
-                // Stream ended prematurely (e.g., server disconnect); exit loop to trigger retry.
-                // 流意外提前结束（如服务端中断），退出循环并交由重试逻辑处理。
-                if (bytesRead == 0) break;
-
-                // Write downloaded bytes to the exact absolute file offset (CurrentOffset).
-                // 将已下载的字节写入本地文件的对应绝对偏移位置 (CurrentOffset)。
-                await RandomAccess.WriteAsync(context.FileHandle, buffer.AsMemory(0, bytesRead), chunk.CurrentOffset, cancelToken).ConfigureAwait(false);
-
-                // Advance chunk progress and thread-safely accumulate total downloaded bytes.
-                // 更新 Chunk 内部进度并线程安全地累加全局已下载字节数。
-                chunk.AdvanceProgress(bytesRead);
-                long totalDownloaded = context.AddDownloadedBytes(bytesRead);
-
-                // Report aggregate progress if a reporter is provided (skipped when null, e.g., unit tests or headless mode).
-                // 上报整体下载进度；ProgressReport 为 null 时跳过（如单元测试或无 UI 场景）。
-                if (progressReport != null)
-                    progressReport.Report(new DownloadReport
+                // Loop while RemainingBytes > 0 (equivalent to CurrentOffset <= EndByte) and cap read size to prevent out-of-bounds writes.
+                // 使用 RemainingBytes > 0（等价于 CurrentOffset <= EndByte）避免闭区间少读最后 1 字节，并限制读取长度不越界。
+                while (chunk.RemainingBytes > 0 && !cancelToken.IsCancellationRequested)
+                {
+                    int toRead = (int)Math.Min(_bufferSize, chunk.RemainingBytes);
+                    readTimeoutCts.CancelAfter(_options.ReadIdleTimeout);
+                    int bytesRead;
+                    try
                     {
-                        DownloadedBytes = totalDownloaded,
-                        TotalBytes = context.ContentLength,
-                        // Aggregated by upper layer; speed is not computed per chunk here.
-                        // 由上层聚合计算，此处不单独统计速度。
-                        BytesPerSecond = 0,
-                        ProgressPercentage = context.ContentLength > 0 ? (double)totalDownloaded / context.ContentLength * 100 : 0
-                    });
+                        bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, toRead), readTimeoutCts.Token).ConfigureAwait(false);
+                        readTimeoutCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                    }
+                    catch (OperationCanceledException) when (!cancelToken.IsCancellationRequested && readTimeoutCts.IsCancellationRequested)
+                    {
+                        throw new TimeoutException(
+                            $"Network stream read idle timeout ({_options.ReadIdleTimeout.TotalSeconds:F1}s without data) on Chunk #{chunk.Index}.");
+                    }
+
+                    // Stream ended prematurely (e.g., server disconnect); exit loop to trigger retry.
+                    // 流意外提前结束（如服务端中断），退出循环并交由重试逻辑处理。
+                    if (bytesRead == 0) break;
+
+                    // Write downloaded bytes to the exact absolute file offset (CurrentOffset).
+                    // 将已下载的字节写入本地文件的对应绝对偏移位置 (CurrentOffset)。
+                    await RandomAccess.WriteAsync(context.FileHandle, buffer.AsMemory(0, bytesRead), chunk.CurrentOffset, cancelToken).ConfigureAwait(false);
+
+                    // Advance chunk progress and thread-safely accumulate total downloaded bytes.
+                    // 更新 Chunk 内部进度并线程安全地累加全局已下载字节数。
+                    chunk.AdvanceProgress(bytesRead);
+                    long totalDownloaded = context.AddDownloadedBytes(bytesRead);
+
+                    // Report aggregate progress if a reporter is provided (skipped when null, e.g., unit tests or headless mode).
+                    // 上报整体下载进度；ProgressReport 为 null 时跳过（如单元测试或无 UI 场景）。
+                    if (progressReport != null)
+                        progressReport.Report(new DownloadReport
+                        {
+                            DownloadedBytes = totalDownloaded,
+                            TotalBytes = context.ContentLength,
+                            // Aggregated by upper layer; speed is not computed per chunk here.
+                            // 由上层聚合计算，此处不单独统计速度。
+                            BytesPerSecond = 0,
+                            ProgressPercentage = context.ContentLength > 0 ? (double)totalDownloaded / context.ContentLength * 100 : 0
+                        });
+                }
+
+                // Mark chunk completed once CurrentOffset reaches EndByte + 1.
+                // 当 CurrentOffset 达到 EndByte + 1 时标记 Chunk 已完成。
+                if (chunk.IsCompleted)
+                    chunk.MarkCompleted();
+
+                // Server closed the stream before the chunk finished: throw transient EndOfStreamException for outer retry loop.
+                // 服务端提前关闭流但 Chunk 未下完：抛出瞬时 EndOfStreamException 交由外层重试循环续传。
+                if (!chunk.IsCompleted && !cancelToken.IsCancellationRequested)
+                    throw new EndOfStreamException($"Connection closed prematurely; Chunk #{chunk.Index} downloaded {chunk.DownloadedBytes}/{chunk.TotalBytes} bytes.");
             }
-
-            // Mark chunk completed once CurrentOffset reaches EndByte + 1.
-            // 当 CurrentOffset 达到 EndByte + 1 时标记 Chunk 已完成。
-            if (chunk.IsCompleted)
-                chunk.MarkCompleted();
-
-            // Server closed the stream before the chunk finished: throw transient IOException for outer retry loop.
-            // 服务端提前关闭流但 Chunk 未下完：抛出瞬时 IOException 交由外层重试循环续传。
-            if (!chunk.IsCompleted && !cancelToken.IsCancellationRequested)
-                throw new IOException($"连接被服务端中断，Chunk #{chunk.Index} 仅下载至 {chunk.DownloadedBytes}/{chunk.TotalBytes} 字节");
         }
 
         /// <summary>

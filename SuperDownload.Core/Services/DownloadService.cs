@@ -105,6 +105,20 @@ namespace SuperDownload.Core.Services
 
             if (!headItem.IsSuccess)
             {
+                // Fail-fast on non-retryable fatal probe errors (400/401/403/404/407/410/451/511, TLS cert error, redirect error, protocol violation).
+                // 针对不可重试的致命探测错误（400/401/403/404/407/410/451/511、TLS 证书异常、重定向异常、协议违规）立即熔断。
+                if (headItem.ErrorCategory is DownloadErrorCategory.FatalClientError
+                    or DownloadErrorCategory.TlsCertificateError
+                    or DownloadErrorCategory.RedirectError
+                    or DownloadErrorCategory.ProtocolViolation)
+                {
+                    throw new DownloadException(
+                        headItem.ErrorCategory.Value,
+                        headItem.ErrorMessage ?? $"HTTP metadata probe failed with status {(int)headItem.HttpStatusCode}.",
+                        headItem.HttpStatusCode != 0 ? headItem.HttpStatusCode : null,
+                        isRetryable: false);
+                }
+
                 _logger.LogWarning(
                     "HTTP HEAD probe failed for {Url}: {ErrorMessage}. Proceeding with fallback metadata.",
                     url,
@@ -116,12 +130,15 @@ namespace SuperDownload.Core.Services
                 Directory.CreateDirectory(destinationDirectory);
             }
 
+            // Persist the final redirected URL on DownloadTask so chunk workers avoid repeated 3xx hops.
+            // 将重定向后的最终落地 URL 写入 DownloadTask，避免后续分块请求反复经历 3xx 跳转损耗。
+            string resolvedUrl = !string.IsNullOrWhiteSpace(headItem.FinalUrl) ? headItem.FinalUrl : url;
             string fileName = !string.IsNullOrWhiteSpace(customFileName)
                 ? customFileName
                 : (headItem.FileName ?? "download.bin");
             string destinationPath = Path.Combine(destinationDirectory, fileName);
 
-            List<Chunk> chunks = headItem.ContentLength > 0
+            List<Chunk> chunks = headItem.ContentLength > 0 && headItem.SupportsRange
                 ? _chunkingStrategy.CreateChunksList(headItem.ContentLength)
                 : [];
 
@@ -140,7 +157,7 @@ namespace SuperDownload.Core.Services
 
             var task = new DownloadTask
             {
-                Url = url,
+                Url = resolvedUrl,
                 DestinationPath = destinationPath,
                 FileName = fileName,
                 MimeType = headItem.MimeType ?? "application/octet-stream",

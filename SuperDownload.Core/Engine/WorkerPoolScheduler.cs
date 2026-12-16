@@ -26,6 +26,11 @@ namespace SuperDownload.Core.Engine
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
         private readonly object _signalLock = new();
         private TaskCompletionSource _workSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _throttleLock = new();
+        private TaskCompletionSource _slotSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _effectiveMaxWorkers;
+        private int _activeTransfers;
+        private long _rateLimitCooldownUntilTicks;
         private int _activeWorkers;
 
         /// <summary>
@@ -33,6 +38,12 @@ namespace SuperDownload.Core.Engine
         /// 调度器线程池中的总 Worker 数量。
         /// </summary>
         public int TotalWorkers => _maxWorkers;
+
+        /// <summary>
+        /// Current effective concurrency ceiling (may be dynamically lowered upon HTTP 429 rate limiting).
+        /// 当前生效的并发上限（遇到 HTTP 429 频控限流时会自动动态下调）。
+        /// </summary>
+        public int EffectiveMaxWorkers => Volatile.Read(ref _effectiveMaxWorkers);
 
         /// <summary>
         /// Number of workers currently downloading a chunk or stream.
@@ -56,6 +67,7 @@ namespace SuperDownload.Core.Engine
             _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
 
             _maxWorkers = _downloadOption.MaxDegreeOfParallelism;
+            _effectiveMaxWorkers = _maxWorkers;
             // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
             // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠。
             _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _downloadOption.BufferSize);
@@ -129,6 +141,130 @@ namespace SuperDownload.Core.Engine
             return false;
         }
 
+        private void NotifyRateLimited(TimeSpan? retryAfter)
+        {
+            int previousLimit;
+            int newLimit;
+            int floor = Math.Min(4, _maxWorkers);
+
+            lock (_throttleLock)
+            {
+                previousLimit = _effectiveMaxWorkers;
+                newLimit = Math.Max(floor, previousLimit / 2);
+                _effectiveMaxWorkers = newLimit;
+
+                if (retryAfter is TimeSpan delay && delay > TimeSpan.Zero)
+                {
+                    long targetTicks = (DateTimeOffset.UtcNow + delay).Ticks;
+                    if (targetTicks > _rateLimitCooldownUntilTicks)
+                    {
+                        _rateLimitCooldownUntilTicks = targetTicks;
+                    }
+                }
+            }
+
+            if (newLimit < previousLimit)
+            {
+                _logger.LogWarning(
+                    "HTTP 429 rate limit triggered: throttling effective concurrency from {PreviousLimit} to {NewLimit}.",
+                    previousLimit,
+                    newLimit);
+            }
+        }
+
+        private async Task WaitForRateLimitCooldownAsync(CancellationToken cancellationToken)
+        {
+            long untilTicks = Interlocked.Read(ref _rateLimitCooldownUntilTicks);
+            if (untilTicks <= 0)
+            {
+                return;
+            }
+
+            TimeSpan remaining = new DateTimeOffset(untilTicks, TimeSpan.Zero) - DateTimeOffset.UtcNow;
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private async Task AcquireTransferSlotAsync(CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                Task waitTask;
+                lock (_throttleLock)
+                {
+                    if (_activeTransfers < _effectiveMaxWorkers)
+                    {
+                        _activeTransfers++;
+                        return;
+                    }
+
+                    waitTask = _slotSignal.Task;
+                }
+
+                await waitTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private void ReleaseTransferSlot()
+        {
+            TaskCompletionSource toRelease;
+            lock (_throttleLock)
+            {
+                if (_activeTransfers > 0)
+                {
+                    _activeTransfers--;
+                }
+
+                toRelease = _slotSignal;
+                _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            toRelease.TrySetResult();
+        }
+
+        private async Task<HttpResponseMessage> SendWithHeaderTimeoutAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headerCts.CancelAfter(_downloadOption.HeaderTimeout);
+
+            try
+            {
+                return await _httpClient.SendAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    headerCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && headerCts.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"HTTP response header timed out after {_downloadOption.HeaderTimeout.TotalSeconds:F1}s.");
+            }
+        }
+
+        private async Task<int> ReadWithIdleTimeoutAsync(
+            Stream networkStream,
+            Memory<byte> buffer,
+            CancellationTokenSource readTimeoutCts,
+            CancellationToken cancellationToken)
+        {
+            readTimeoutCts.CancelAfter(_downloadOption.ReadIdleTimeout);
+            try
+            {
+                int bytesRead = await networkStream.ReadAsync(buffer, readTimeoutCts.Token).ConfigureAwait(false);
+                readTimeoutCts.CancelAfter(Timeout.InfiniteTimeSpan);
+                return bytesRead;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && readTimeoutCts.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"Network stream read idle timeout ({_downloadOption.ReadIdleTimeout.TotalSeconds:F1}s without data; zombie connection aborted).");
+            }
+        }
+
         /// <summary>
         /// Single-stream fallback download for servers that do not support Range requests or omit Content-Length.
         /// 单流降级下载：用于服务端不支持 Range 或无法确定 Content-Length 的场景。
@@ -146,12 +282,14 @@ namespace SuperDownload.Core.Engine
                 {
                     try
                     {
+                        await WaitForRateLimitCooldownAsync(ct).ConfigureAwait(false);
+
                         task.ResetSingleStreamProgress();
                         RandomAccess.SetLength(fileHandle, 0);
 
                         using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
-                        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                        response.EnsureSuccessStatusCode();
+                        using var response = await SendWithHeaderTimeoutAsync(request, ct).ConfigureAwait(false);
+                        RetryPolicyHelper.ValidateSingleStreamResponse(response, task.MimeType);
 
                         if (task.ContentLength is not > 0 && response.Content.Headers.ContentLength is long contentLength and > 0)
                         {
@@ -159,10 +297,15 @@ namespace SuperDownload.Core.Engine
                         }
 
                         await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                        using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
                         long offset = 0;
                         int bytesRead;
-                        while ((bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, _downloadOption.BufferSize), ct).ConfigureAwait(false)) > 0)
+                        while ((bytesRead = await ReadWithIdleTimeoutAsync(
+                                   networkStream,
+                                   buffer.AsMemory(0, _downloadOption.BufferSize),
+                                   readTimeoutCts,
+                                   ct).ConfigureAwait(false)) > 0)
                         {
                             await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, bytesRead), offset, ct).ConfigureAwait(false);
                             offset += bytesRead;
@@ -171,7 +314,7 @@ namespace SuperDownload.Core.Engine
 
                         if (task.ContentLength is long expectedLength and > 0 && offset < expectedLength)
                         {
-                            throw new IOException($"单流下载提前中断，仅收到 {offset}/{expectedLength} 字节");
+                            throw new IOException($"Single-stream download ended prematurely: received {offset}/{expectedLength} bytes.");
                         }
 
                         if (task.ContentLength is not > 0)
@@ -185,7 +328,13 @@ namespace SuperDownload.Core.Engine
                                                retryCount <= _downloadOption.MaxConsecutiveRetries &&
                                                RetryPolicyHelper.ShouldRetryOnTransient(ex))
                     {
-                        TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption);
+                        TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
+                        if (ex is RateLimitedException)
+                        {
+                            NotifyRateLimited(retryAfter);
+                        }
+
+                        TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
                         _logger.LogWarning(
                             ex,
                             "Single-stream download failed for task {TaskId}, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
@@ -339,6 +488,10 @@ namespace SuperDownload.Core.Engine
         {
             for (int retryCount = 1; ; retryCount++)
             {
+                await WaitForRateLimitCooldownAsync(cancellationToken).ConfigureAwait(false);
+                await AcquireTransferSlotAsync(cancellationToken).ConfigureAwait(false);
+                bool slotHeld = true;
+
                 try
                 {
                     await ExecuteSingleAttemptAsync(task, buffer, cancellationToken).ConfigureAwait(false);
@@ -350,7 +503,14 @@ namespace SuperDownload.Core.Engine
                 {
                     task.Chunk.RetryCount = retryCount;
                     task.Chunk.LastErrorMessage = ex.Message;
-                    TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption);
+
+                    TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
+                    if (ex is RateLimitedException)
+                    {
+                        NotifyRateLimited(retryAfter);
+                    }
+
+                    TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
                     _logger.LogWarning(
                         ex,
                         "Chunk #{ChunkIndex} transient failure, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
@@ -358,7 +518,20 @@ namespace SuperDownload.Core.Engine
                         delay.TotalSeconds,
                         retryCount,
                         _downloadOption.MaxConsecutiveRetries);
+
+                    // Release concurrency slot before waiting so other workers are not blocked during backoff.
+                    // 在退避等待前释放并发槽位，避免等待期间占用有效并发名额。
+                    ReleaseTransferSlot();
+                    slotHeld = false;
+
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (slotHeld)
+                    {
+                        ReleaseTransferSlot();
+                    }
                 }
             }
         }
@@ -376,22 +549,19 @@ namespace SuperDownload.Core.Engine
             using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
             request.Headers.Range = new RangeHeaderValue(requestedStart, requestedEnd);
 
-            using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            using var response = await SendWithHeaderTimeoutAsync(request, cancellationToken).ConfigureAwait(false);
 
-            if (response.StatusCode != HttpStatusCode.PartialContent)
-            {
-                throw new InvalidOperationException(
-                    $"Expected HTTP 206 Partial Content for chunk #{task.Chunk.Index}, but received {(int)response.StatusCode} {response.StatusCode}.");
-            }
-
-            if (response.Content.Headers.ContentRange is { From: long actualFrom } && actualFrom != requestedStart)
-            {
-                throw new InvalidOperationException(
-                    $"Mismatched Content-Range start for chunk #{task.Chunk.Index}: expected {requestedStart}, got {actualFrom}.");
-            }
+            string? expectedEtag = task.JobTracker?.Task.Etag;
+            string? expectedMimeType = task.JobTracker?.Task.MimeType;
+            RetryPolicyHelper.ValidateChunkResponse(
+                response,
+                task.Chunk.Index,
+                requestedStart,
+                expectedEtag,
+                expectedMimeType);
 
             await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
             while (true)
             {
@@ -406,7 +576,11 @@ namespace SuperDownload.Core.Engine
                 }
 
                 int toRead = (int)Math.Min(buffer.Length, remaining);
-                int bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+                int bytesRead = await ReadWithIdleTimeoutAsync(
+                    networkStream,
+                    buffer.AsMemory(0, toRead),
+                    readTimeoutCts,
+                    cancellationToken).ConfigureAwait(false);
 
                 if (bytesRead == 0)
                 {
@@ -415,7 +589,7 @@ namespace SuperDownload.Core.Engine
                         break;
                     }
 
-                    throw new IOException(
+                    throw new EndOfStreamException(
                         $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
                 }
 

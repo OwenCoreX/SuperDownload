@@ -46,6 +46,14 @@ namespace SuperDownload.Core.Models
             }
         }
 
+        public void ClearChunks()
+        {
+            lock (_chunksLock)
+            {
+                Chunks?.Clear();
+            }
+        }
+
         public void ReportSingleStreamProgress(long bytesRead)
         {
             if (bytesRead > 0)
