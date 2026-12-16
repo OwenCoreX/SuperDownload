@@ -1,16 +1,13 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using SuperDownload.ConsoleApp;
-using SuperDownload.Core.Chunking;
-using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
-using SuperDownload.Core.Requests;
+using SuperDownload.Core.Services;
 
 public class Program
 {
@@ -24,63 +21,31 @@ public class Program
             return;
         }
 
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = true,
-            MaxAutomaticRedirections = 10
-        };
-
-        using var client = new HttpClient(handler);
         using var cts = new CancellationTokenSource();
 
         // 1. Total timer: begins before issuing the HEAD metadata request.
         // 1. 总计时器：在发起 HEAD 元数据探测请求之前启动。
         var totalStopwatch = Stopwatch.StartNew();
 
-        var headRequest = new HttpHeadRequest(client);
         string testUrl = args[0];
         string downloadsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
-
-        HttpHeadRequestItem headRequestItem = await headRequest.GetHeadAsync(testUrl, cts.Token);
-
-        if (!Directory.Exists(downloadsDir))
-        {
-            Directory.CreateDirectory(downloadsDir);
-        }
-
-        string fileName = headRequestItem.FileName ?? "download.bin";
-        string destinationPath = Path.Combine(downloadsDir, fileName);
-
-        var chunkingStrategy = new AdaptiveMicroChunkingStrategy(512 * 1024, 1024 * 1024 * 32);
-        var chunks = headRequestItem.ContentLength > 0
-            ? chunkingStrategy.CreateChunksList(headRequestItem.ContentLength)
-            : [];
-
-        var task = new DownloadTask
-        {
-            Url = testUrl,
-            DestinationPath = destinationPath,
-            FileName = fileName,
-            MimeType = headRequestItem.MimeType ?? "application/octet-stream",
-            ContentLength = headRequestItem.ContentLength,
-            SupportsRange = headRequestItem.SupportsRange,
-            Chunks = chunks
-        };
-
-        Console.WriteLine($"Url: {task.Url}");
-        Console.WriteLine($"FileName: {task.FileName}");
-        Console.WriteLine($"Initial Chunk Count: {task.Chunks?.Count ?? 0}");
-        Console.WriteLine($"FileSize: {task.FileSize}");
-        Console.WriteLine($"Destination Path: {task.DestinationPath}");
 
         var option = new DownloadOption
         {
             MaxDegreeOfParallelism = 64
         };
 
-        var scheduler = new WorkerPoolScheduler(client, option);
-        using var engine = new DownloadEngine(scheduler);
         using var ui = new ConsoleUILayout();
+        using var loggerFactory = new ConsoleUiLoggerFactory(ui, LogLevel.Warning);
+        await using IDownloadService downloadService = new DownloadService(option, loggerFactory: loggerFactory);
+
+        DownloadTask task = await downloadService.PrepareTaskAsync(testUrl, downloadsDir, cancellationToken: cts.Token);
+
+        Console.WriteLine($"Url: {task.Url}");
+        Console.WriteLine($"FileName: {task.FileName}");
+        Console.WriteLine($"Initial Chunk Count: {task.Chunks?.Count ?? 0}");
+        Console.WriteLine($"FileSize: {task.FileSize}");
+        Console.WriteLine($"Destination Path: {task.DestinationPath}");
 
         int step = 1;
         int stealCount = 0;
@@ -92,9 +57,10 @@ public class Program
 
         void RefreshStatusBar()
         {
-            int totalWorkers = engine.TotalWorkers;
-            int activeWorkers = engine.ActiveWorkers;
+            int totalWorkers = downloadService.TotalWorkers;
+            int activeWorkers = downloadService.ActiveWorkers;
             ui.UpdateStatusItems(
+                ("State", downloadService.State.ToString()),
                 ("Workers", totalWorkers.ToString()),
                 ("Active Workers", $"{activeWorkers}/{totalWorkers}"),
                 ("Idle Workers", Math.Max(0, totalWorkers - activeWorkers).ToString()),
@@ -102,7 +68,28 @@ public class Program
             );
         }
 
-        engine.WorkStolen += (sender, steal) =>
+        downloadService.StateChanged += (sender, stateEvent) =>
+        {
+            string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
+            ConsoleColor color = stateEvent.NewState switch
+            {
+                DownloadState.Completed => ConsoleColor.Green,
+                DownloadState.Failed => ConsoleColor.Red,
+                DownloadState.Paused or DownloadState.Pausing => ConsoleColor.DarkYellow,
+                _ => ConsoleColor.Cyan
+            };
+
+            string suffix = string.IsNullOrWhiteSpace(stateEvent.ErrorMessage)
+                ? string.Empty
+                : $" ({stateEvent.ErrorMessage})";
+
+            ui.WriteLog(
+                $"[{timeStamp}] [STATE] {stateEvent.PreviousState} -> {stateEvent.NewState}{suffix}",
+                color);
+            RefreshStatusBar();
+        };
+
+        downloadService.WorkStolen += (sender, steal) =>
         {
             Interlocked.Increment(ref stealCount);
             string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
@@ -114,7 +101,7 @@ public class Program
             RefreshStatusBar();
         };
 
-        engine.ProgressChanged += (sender, report) =>
+        downloadService.ProgressChanged += (sender, report) =>
         {
             if (report.DownloadedBytes > 0 && !transferStopwatch.IsRunning)
             {
@@ -132,15 +119,11 @@ public class Program
             string downloadedStr = FileHelper.ToReadableFileSize(report.DownloadedBytes);
             string totalStr = report.TotalBytes > 0 ? FileHelper.ToReadableFileSize(report.TotalBytes) : "Unknown";
 
-            // Calculate Estimated Time of Arrival (ETA).
-            // 计算预计剩余时间 (ETA)。
-            string etaStr = "--:--";
-            if (report.BytesPerSecond > 1024 && report.TotalBytes > report.DownloadedBytes)
-            {
-                double remainingSeconds = (double)(report.TotalBytes - report.DownloadedBytes) / report.BytesPerSecond;
-                TimeSpan eta = TimeSpan.FromSeconds(Math.Max(0, remainingSeconds));
-                etaStr = eta.ToString(@"mm\:ss");
-            }
+            // Format Estimated Time of Arrival (ETA) from Core report.
+            // 格式化来自 Core 上报的预计剩余时间 (ETA)。
+            string etaStr = report.EstimatedRemainingTime.HasValue
+                ? report.EstimatedRemainingTime.Value.ToString(@"mm\:ss")
+                : "--:--";
 
             // Current elapsed transfer time.
             // 当前已耗费的传输时间。
@@ -157,7 +140,7 @@ public class Program
         Console.CancelKeyPress += async (s, e) =>
         {
             e.Cancel = true;
-            await engine.PauseAsync();
+            await downloadService.PauseAsync();
             cancellationTokenSource.Cancel();
         };
 
@@ -188,7 +171,7 @@ public class Program
 
         try
         {
-            await engine.StartAsync(task, cancellationTokenSource.Token);
+            await downloadService.StartAsync(task, cancellationToken: cancellationTokenSource.Token);
             downloadSuccess = task.State == DownloadState.Completed;
         }
         catch (OperationCanceledException)
@@ -201,16 +184,15 @@ public class Program
             await statusTimerCts.CancelAsync();
             await statusBarLoop;
             ui.Stop();
-            await scheduler.DisposeAsync();
         }
 
-        if (downloadSuccess && File.Exists(destinationPath))
+        if (downloadSuccess && File.Exists(task.DestinationPath))
         {
             // 3. Compute SHA-256 and print summary report.
             // 3. 计算 SHA-256 校验和并输出汇总报告。
             Console.WriteLine("\n[Hashing] Computing SHA-256 checksum...");
             var hashStopwatch = Stopwatch.StartNew();
-            string sha256 = await ComputeSha256Async(destinationPath, cancellationTokenSource.Token);
+            string sha256 = await downloadService.ComputeSha256Async(task.DestinationPath, cancellationTokenSource.Token);
             hashStopwatch.Stop();
 
             totalStopwatch.Stop();
@@ -224,7 +206,7 @@ public class Program
             Console.WriteLine($"FileName(文件名): {task.FileName}");
             Console.WriteLine($"FileSize(文件大小): {FileHelper.ToReadableFileSize(task.ContentLength)} ({task.ContentLength:N0} bytes)");
             Console.WriteLine(
-                $"ChunkCount(分块数量): {task.Chunks?.Count ?? 0} (ChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.ChunkSize)}, LastChunkSize: {FileHelper.ToReadableFileSize(chunkingStrategy.LastChunkSize)}, Stolen: {stealCount})");
+                $"ChunkCount(分块数量): {task.Chunks?.Count ?? 0} (ChunkSize: {FileHelper.ToReadableFileSize(task.InitialChunkSize)}, LastChunkSize: {FileHelper.ToReadableFileSize(task.LastChunkSize)}, Stolen: {stealCount})");
             Console.WriteLine($"TransferDuration(实际下载耗时): {transferStopwatch.Elapsed:hh\\:mm\\:ss\\.fff}");
             Console.WriteLine($"AverageSpeed(平均传输速度): {FileHelper.FormatSpeed(avgSpeedBps)}");
             Console.WriteLine($"PeakSpeed(最大下载速度): {FileHelper.FormatSpeed(maxSpeedBps)}");
@@ -235,26 +217,5 @@ public class Program
 
             Console.ReadKey();
         }
-    }
-
-    /// <summary>
-    /// Computes the SHA-256 hash asynchronously using a 1 MB buffer to minimize memory overhead.
-    /// 使用 1 MB 缓冲区异步计算文件的 SHA-256 哈希值，以降低内存开销。
-    /// </summary>
-    private static async Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken)
-    {
-        using var sha256 = SHA256.Create();
-        var fileStreamOptions = new FileStreamOptions
-        {
-            Mode = FileMode.Open,
-            Access = FileAccess.Read,
-            Share = FileShare.Read,
-            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
-            BufferSize = 1024 * 1024
-        };
-
-        using var stream = new FileStream(filePath, fileStreamOptions);
-        byte[] hashBytes = await sha256.ComputeHashAsync(stream, cancellationToken);
-        return Convert.ToHexStringLower(hashBytes);
     }
 }

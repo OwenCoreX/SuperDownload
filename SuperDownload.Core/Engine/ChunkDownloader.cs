@@ -2,6 +2,8 @@ using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine.Helpers;
@@ -9,10 +11,11 @@ using SuperDownload.Core.Models;
 
 namespace SuperDownload.Core.Engine
 {
-    public class ChunkDownloader(HttpClient httpClient, DownloadOption options)
+    public class ChunkDownloader(HttpClient httpClient, DownloadOption options, ILogger<ChunkDownloader>? logger = null)
     {
         private readonly HttpClient _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         private readonly DownloadOption _options = options ?? throw new ArgumentNullException(nameof(options));
+        private readonly ILogger<ChunkDownloader> _logger = logger ?? NullLogger<ChunkDownloader>.Instance;
         // Rent reusable buffers from ArrayPool instead of allocating large arrays on the LOH (>85 KB) to reduce GC pressure.
         // 从共享池租用可复用缓冲区，避免每次 new 大数组进入 LOH（>85KB）增加 GC 压力。
         private readonly int _bufferSize = options.BufferSize;
@@ -44,7 +47,13 @@ namespace SuperDownload.Core.Engine
                         chunk.LastErrorMessage = ex.Message;
                         TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _options);
 
-                        Console.WriteLine($"[ChunkDownloader] Chunk #{chunk.Index} failed: {ex.Message}, retrying in {delay.TotalSeconds:F1}s (attempt {retryCount}/{_options.MaxConsecutiveRetries})");
+                        _logger.LogWarning(
+                            ex,
+                            "Chunk #{ChunkIndex} failed, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
+                            chunk.Index,
+                            delay.TotalSeconds,
+                            retryCount,
+                            _options.MaxConsecutiveRetries);
                         await Task.Delay(delay, cancelToken).ConfigureAwait(false);
                     }
                 }

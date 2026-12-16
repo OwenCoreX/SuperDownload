@@ -3,6 +3,8 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine.Helpers;
@@ -18,6 +20,7 @@ namespace SuperDownload.Core.Engine
         private readonly Channel<DownloadChunkTask> _channel;
         private readonly CancellationTokenSource _cancellationTokenSource = new();
         private readonly DownloadOption _downloadOption;
+        private readonly ILogger<WorkerPoolScheduler> _logger;
         private readonly long _effectiveMinStealChunkSize;
 
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
@@ -43,10 +46,14 @@ namespace SuperDownload.Core.Engine
         /// </summary>
         public event EventHandler<WorkStealEventArgs>? WorkStolen;
 
-        public WorkerPoolScheduler(HttpClient? httpClient = null, DownloadOption? downloadOption = null)
+        public WorkerPoolScheduler(
+            HttpClient? httpClient = null,
+            DownloadOption? downloadOption = null,
+            ILogger<WorkerPoolScheduler>? logger = null)
         {
             _httpClient = httpClient ?? new HttpClient();
             _downloadOption = downloadOption ?? new DownloadOption();
+            _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
 
             _maxWorkers = _downloadOption.MaxDegreeOfParallelism;
             // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
@@ -179,6 +186,13 @@ namespace SuperDownload.Core.Engine
                                                RetryPolicyHelper.ShouldRetryOnTransient(ex))
                     {
                         TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption);
+                        _logger.LogWarning(
+                            ex,
+                            "Single-stream download failed for task {TaskId}, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
+                            task.Id,
+                            delay.TotalSeconds,
+                            retryCount,
+                            _downloadOption.MaxConsecutiveRetries);
                         await Task.Delay(delay, ct).ConfigureAwait(false);
                     }
                 }
@@ -218,6 +232,13 @@ namespace SuperDownload.Core.Engine
                     {
                         if (stealEvent != null)
                         {
+                            _logger.LogDebug(
+                                "Worker #{ThiefWorkerId} stole {StolenBytes} bytes from Worker #{VictimWorkerId} (Chunk #{VictimChunkIndex} -> Chunk #{StolenChunkIndex}).",
+                                stealEvent.ThiefWorkerId,
+                                stealEvent.StolenBytes,
+                                stealEvent.VictimWorkerId,
+                                stealEvent.VictimChunkIndex,
+                                stealEvent.StolenChunkIndex);
                             WorkStolen?.Invoke(this, stealEvent);
                         }
 
@@ -296,6 +317,7 @@ namespace SuperDownload.Core.Engine
             }
             catch (Exception ex)
             {
+                _logger.LogError(ex, "Worker #{WorkerId} failed on Chunk #{ChunkIndex}.", workerId, task.Chunk.Index);
                 if (task.JobTracker != null)
                 {
                     task.JobTracker.FailChunk(task.Chunk, ex);
@@ -329,6 +351,13 @@ namespace SuperDownload.Core.Engine
                     task.Chunk.RetryCount = retryCount;
                     task.Chunk.LastErrorMessage = ex.Message;
                     TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption);
+                    _logger.LogWarning(
+                        ex,
+                        "Chunk #{ChunkIndex} transient failure, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
+                        task.Chunk.Index,
+                        delay.TotalSeconds,
+                        retryCount,
+                        _downloadOption.MaxConsecutiveRetries);
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }
             }

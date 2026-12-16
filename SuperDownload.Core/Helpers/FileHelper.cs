@@ -1,4 +1,6 @@
-﻿namespace SuperDownload.Core.Helpers
+﻿using System.Security.Cryptography;
+
+namespace SuperDownload.Core.Helpers
 {
     public static class FileHelper
     {
@@ -78,6 +80,29 @@
             return unitIndex == 0
                 ? $"{bytesPerSecond:F0} {units[unitIndex]}"
                 : $"{bytesPerSecond:F2} {units[unitIndex]}";
+        }
+
+        /// <summary>
+        /// Computes the SHA-256 hash of a file asynchronously using a 1 MB buffer to minimize memory overhead.
+        /// 使用 1 MB 缓冲区异步计算文件的 SHA-256 哈希值，以降低内存开销。
+        /// </summary>
+        public static async Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+            using var sha256 = SHA256.Create();
+            var fileStreamOptions = new FileStreamOptions
+            {
+                Mode = FileMode.Open,
+                Access = FileAccess.Read,
+                Share = FileShare.Read,
+                Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+                BufferSize = 1024 * 1024
+            };
+
+            await using var stream = new FileStream(filePath, fileStreamOptions);
+            byte[] hashBytes = await sha256.ComputeHashAsync(stream, cancellationToken).ConfigureAwait(false);
+            return Convert.ToHexStringLower(hashBytes);
         }
     }
 }

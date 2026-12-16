@@ -4,6 +4,8 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Models;
 
@@ -16,6 +18,7 @@ namespace SuperDownload.Core.Engine;
 public sealed class DownloadEngine : IDisposable
 {
     private readonly WorkerPoolScheduler _scheduler;
+    private readonly ILogger<DownloadEngine> _logger;
 
     private CancellationTokenSource? _cts;
     private PeriodicTimer? _metricsTimer;
@@ -33,7 +36,7 @@ public sealed class DownloadEngine : IDisposable
     /// State machine transition event for ViewModel / UI / CLI subscribers.
     /// 状态机变更事件（供 ViewModel / UI / CLI 监听）。
     /// </summary>
-    public event EventHandler<DownloadState>? StateChanged;
+    public event EventHandler<DownloadStateChangedEventArgs>? StateChanged;
 
     /// <summary>
     /// Periodic progress and speed update event aggregated by the backend to avoid UI flooding.
@@ -54,9 +57,10 @@ public sealed class DownloadEngine : IDisposable
     public int TotalWorkers => _scheduler.TotalWorkers;
     public int ActiveWorkers => _scheduler.ActiveWorkers;
 
-    public DownloadEngine(WorkerPoolScheduler scheduler)
+    public DownloadEngine(WorkerPoolScheduler scheduler, ILogger<DownloadEngine>? logger = null)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
+        _logger = logger ?? NullLogger<DownloadEngine>.Instance;
     }
     
     /// <summary>
@@ -67,11 +71,18 @@ public sealed class DownloadEngine : IDisposable
     /// The download task entity driving execution.
     /// 作为驱动模板的下载任务实体。
     /// </param>
+    /// <param name="progress">
+    /// Optional progress sink (e.g., UI-thread marshaled <see cref="Progress{T}"/> for WinUI 3) notified alongside <see cref="ProgressChanged"/>.
+    /// 可选的进度上报接收器（如 WinUI 3 中自动切换至 UI 线程的 <see cref="Progress{T}"/>），将与 <see cref="ProgressChanged"/> 同步触发。
+    /// </param>
     /// <param name="externalCt">
     /// External cancellation token (e.g., for cascading app shutdown).
     /// 外部取消令牌（例如应用退出时的联动取消）。
     /// </param>
-    public async Task StartAsync(DownloadTask task, CancellationToken externalCt = default)
+    public async Task StartAsync(
+        DownloadTask task,
+        IProgress<DownloadReport>? progress = null,
+        CancellationToken externalCt = default)
     {
         ArgumentNullException.ThrowIfNull(task);
         ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadEngine));
@@ -126,7 +137,7 @@ public sealed class DownloadEngine : IDisposable
 
             // 4. Start periodic metrics sampling loop (every 500ms via task.SpeedTracker).
             // 4. 启动周期性指标采样上报（每 500ms 触发一次，使用 task.SpeedTracker）。
-            progressLoopTask = StartProgressReportingLoopAsync(task, ct);
+            progressLoopTask = StartProgressReportingLoopAsync(task, progress, ct);
 
             TransitionTo(DownloadState.Downloading);
 
@@ -136,6 +147,12 @@ public sealed class DownloadEngine : IDisposable
 
             if (canUseChunkedDownload)
             {
+                _logger.LogInformation(
+                    "Starting chunked download for task {TaskId} ({FileName}, {ChunkCount} chunks).",
+                    task.Id,
+                    task.FileName,
+                    task.Chunks?.Count ?? 0);
+
                 // 5. Register job tracker (enabling idle workers to dynamically steal slow chunks) and enqueue initial chunks.
                 // 5. 注册任务追踪器（支持空闲 Worker 动态窃取慢速分块）并分发初始工单。
                 var job = new DownloadJobTracker(task, _fileHandle, _cts);
@@ -156,11 +173,17 @@ public sealed class DownloadEngine : IDisposable
             }
             else
             {
+                _logger.LogInformation(
+                    "Starting single-stream fallback download for task {TaskId} ({FileName}).",
+                    task.Id,
+                    task.FileName);
+
                 // Fallback path: use sequential single-stream download when Range is unsupported or size is unknown.
                 // 降级路径：服务端不支持 Range 或文件大小未知时，使用单流顺序下载。
                 await _scheduler.DownloadSingleStreamAsync(task, _fileHandle, ct).ConfigureAwait(false);
             }
 
+            EmitProgressSnapshot(task, progress);
             TransitionTo(DownloadState.Completed);
         }
         catch (OperationCanceledException)
@@ -172,7 +195,8 @@ public sealed class DownloadEngine : IDisposable
         catch (Exception ex)
         {
             task.ErrorMessage = ex.Message;
-            TransitionTo(DownloadState.Failed);
+            _logger.LogError(ex, "Download task {TaskId} failed.", task.Id);
+            TransitionTo(DownloadState.Failed, ex.Message);
             throw;
         }
         finally
@@ -278,39 +302,40 @@ public sealed class DownloadEngine : IDisposable
     /// Synchronizes state transitions and notifies subscribers.
     /// 状态平滑流转同步并通知订阅者。
     /// </summary>
-    private void TransitionTo(DownloadState newState)
+    private void TransitionTo(DownloadState newState, string? errorMessage = null)
     {
+        var previousState = CurrentTask?.State ?? DownloadState.Idle;
+        string taskId = CurrentTask?.Id ?? string.Empty;
+
         if (CurrentTask != null)
         {
             CurrentTask.State = newState;
         }
-        StateChanged?.Invoke(this, newState);
+
+        _logger.LogDebug(
+            "Task {TaskId} state transitioned: {PreviousState} -> {NewState}.",
+            taskId,
+            previousState,
+            newState);
+
+        StateChanged?.Invoke(this, new DownloadStateChangedEventArgs(taskId, previousState, newState, errorMessage));
     }
 
     /// <summary>
     /// Periodic sampling loop (every 500ms) computing EMA smoothed speed via TaskSpeedTracker.
     /// 周期性采样循环（500ms 触发一次，使用 TaskSpeedTracker 计算 EMA 平滑网速）。
     /// </summary>
-    private async Task StartProgressReportingLoopAsync(DownloadTask task, CancellationToken ct)
+    private async Task StartProgressReportingLoopAsync(
+        DownloadTask task,
+        IProgress<DownloadReport>? progress,
+        CancellationToken ct)
     {
         _metricsTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         try
         {
             while (await _metricsTimer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
-                // Sample smoothed speed using the task's built-in TaskSpeedTracker.
-                // 使用自带的 TaskSpeedTracker 进行采样。
-                double smoothedSpeed = task.SpeedTracker.SampleSpeed(task.DownloadBytes);
-
-                var report = new DownloadReport
-                {
-                    DownloadedBytes = task.DownloadBytes,
-                    TotalBytes = task.TotalBytes,
-                    BytesPerSecond = smoothedSpeed,
-                    ProgressPercentage = task.ProgressPercentage
-                };
-
-                ProgressChanged?.Invoke(this, report);
+                EmitProgressSnapshot(task, progress);
             }
         }
         catch (OperationCanceledException)
@@ -318,6 +343,35 @@ public sealed class DownloadEngine : IDisposable
             // Ignore normal cancellation exit signal.
             // 忽略正常退出信号。
         }
+    }
+
+    private void EmitProgressSnapshot(DownloadTask task, IProgress<DownloadReport>? progress)
+    {
+        // Sample smoothed speed using the task's built-in TaskSpeedTracker.
+        // 使用自带的 TaskSpeedTracker 进行采样。
+        long downloadedBytes = task.DownloadBytes;
+        double smoothedSpeed = task.SpeedTracker.SampleSpeed(downloadedBytes);
+
+        TimeSpan? eta = null;
+        if (smoothedSpeed > 1024 && task.TotalBytes > downloadedBytes)
+        {
+            double remainingSeconds = (double)(task.TotalBytes - downloadedBytes) / smoothedSpeed;
+            eta = TimeSpan.FromSeconds(Math.Max(0, remainingSeconds));
+        }
+
+        var report = new DownloadReport
+        {
+            DownloadedBytes = downloadedBytes,
+            TotalBytes = task.TotalBytes,
+            BytesPerSecond = smoothedSpeed,
+            ProgressPercentage = task.ProgressPercentage,
+            ActiveWorkers = ActiveWorkers,
+            TotalWorkers = TotalWorkers,
+            EstimatedRemainingTime = eta
+        };
+
+        ProgressChanged?.Invoke(this, report);
+        progress?.Report(report);
     }
 
     private void StopProgressReporting()

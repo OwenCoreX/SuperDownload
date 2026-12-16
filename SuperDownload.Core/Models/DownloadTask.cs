@@ -31,6 +31,8 @@ namespace SuperDownload.Core.Models
 
         private readonly object _chunksLock = new();
         public List<Chunk>? Chunks { get; set; } = [];
+        public long InitialChunkSize { get; set; }
+        public long LastChunkSize { get; set; }
 
         private long _singleStreamDownloadedBytes;
 
