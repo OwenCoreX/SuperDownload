@@ -58,7 +58,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             string fullDirectory = Path.GetFullPath(directoryPath);
             string candidatePath = Path.Combine(fullDirectory, fileName);
 
-            if (!File.Exists(candidatePath))
+            if (!FileOrPartialExists(candidatePath))
             {
                 return (fileName, candidatePath, WasRenamed: false);
             }
@@ -71,13 +71,20 @@ namespace SuperDownload.ConsoleApp.Configuration
             {
                 string nextFileName = $"{baseName}({suffix}){extension}";
                 string nextPath = Path.Combine(fullDirectory, nextFileName);
-                if (!File.Exists(nextPath))
+                if (!FileOrPartialExists(nextPath))
                 {
                     return (nextFileName, nextPath, WasRenamed: true);
                 }
 
                 suffix++;
             }
+        }
+
+        private static bool FileOrPartialExists(string finalPath)
+        {
+            return File.Exists(finalPath) ||
+                   File.Exists($"{finalPath}.superdownload.downloading") ||
+                   File.Exists($"{finalPath}.superdownload.downloading.json");
         }
 
         private static string GetUserDownloadsDirectory()

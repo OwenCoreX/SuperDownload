@@ -14,6 +14,18 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public string SaveDirectory { get; set; } = SaveDirectoryResolver.DefaultKeyword;
 
+        /// <summary>
+        /// Controls whether to display the Worker Summary after download completion ("ask", "always", or "never").
+        /// 控制任务完成后是否显示工人工作总结（"ask" 询问、"always" 总是、"never" 从不）。
+        /// </summary>
+        public string WorkerSummaryMode { get; set; } = "ask";
+
+        /// <summary>
+        /// Controls whether to save per-download logs to ./Logs ("always" or "never").
+        /// 控制是否将每个下载任务的日志保存至 ./Logs 目录（"always" 总是、"never" 从不）。
+        /// </summary>
+        public string SaveDownloadLog { get; set; } = "always";
+
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>

@@ -17,12 +17,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         string? WarningMessage = null);
 
     /// <summary>
-    /// Manages reading and first-run generation of ./config/settings.superdownload.jsonc using System.Text.Json.
-    /// 使用 System.Text.Json 管理 ./config/settings.superdownload.jsonc 的读取与首次启动生成。
+    /// Manages reading and first-run generation of ./Configurations/settings.superdownload.jsonc using System.Text.Json.
+    /// 使用 System.Text.Json 管理 ./Configurations/settings.superdownload.jsonc 的读取与首次启动生成。
     /// </summary>
     public static class ConsoleSettingsManager
     {
-        public const string ConfigDirectoryName = "config";
+        public const string ConfigDirectoryName = "Configurations";
         public const string ConfigFileName = "settings.superdownload.jsonc";
 
         private static readonly JsonSerializerOptions JsonOptions = new()
@@ -130,6 +130,14 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Save directory: \"download\" (app default), \"user/download\" (OS user's Downloads), or an absolute path (e.g. \"D:\\\\Downloads\").");
             sb.AppendLine("  // 保存目录：\"download\"（程序默认目录）、\"user/download\"（系统用户下载目录），或任意绝对路径（例如 \"D:\\\\Downloads\"）。");
             sb.AppendLine($"  \"saveDirectory\": {SerializeString(settings.SaveDirectory)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Whether to display the Worker Summary after completion. Supported values: \"ask\", \"always\", \"never\".");
+            sb.AppendLine("  // 下载完成后是否显示工人工作总结。可选值：\"ask\"（询问）、\"always\"（总是）、\"never\"（从不）。");
+            sb.AppendLine($"  \"workerSummaryMode\": {SerializeString(settings.WorkerSummaryMode)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Whether to save per-download IDE-friendly log files into ./Logs. Supported values: \"always\", \"never\".");
+            sb.AppendLine("  // 是否将每个下载任务的日志保存至 ./Logs 目录（支持 IDE 彩色解析）。可选值：\"always\"（总是）、\"never\"（从不）。");
+            sb.AppendLine($"  \"saveDownloadLog\": {SerializeString(settings.SaveDownloadLog)},");
             sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");
