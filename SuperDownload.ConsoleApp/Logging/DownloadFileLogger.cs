@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using SuperDownload.Core.Models;
 
 namespace SuperDownload.ConsoleApp.Logging
 {
@@ -95,6 +97,145 @@ namespace SuperDownload.ConsoleApp.Logging
                         _writer.WriteLine(exception.StackTrace);
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// Writes a multi-line block (such as report, hashes, worker summary, or diagnostics) under a single category.
+        /// 在同一日志分类下写入多行块内容（如总结报告、哈希、工人统计或诊断告警）。
+        /// </summary>
+        public void WriteBlock(string category, IEnumerable<string> lines)
+        {
+            if (_writer == null || _isDisposed || lines == null)
+            {
+                return;
+            }
+
+            string timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
+            string safeCategory = string.IsNullOrWhiteSpace(category) ? "Block" : category;
+
+            lock (_syncLock)
+            {
+                if (_isDisposed)
+                {
+                    return;
+                }
+
+                foreach (string rawLine in lines)
+                {
+                    if (rawLine == null)
+                    {
+                        continue;
+                    }
+
+                    string[] splitLines = rawLine.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                    foreach (string subLine in splitLines)
+                    {
+                        _writer.WriteLine($"{timestamp} [INFO ] [{safeCategory}] {subLine}");
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Writes complete, unredacted HTTP probe metadata including all redirect hops, request headers, and response headers.
+        /// 完整无脱敏地写入 HTTP 探测元数据，包括全部重定向跳、请求头与响应头。
+        /// </summary>
+        public void WriteHttpProbe(HttpHeadRequestItem probe)
+        {
+            if (_writer == null || _isDisposed || probe == null)
+            {
+                return;
+            }
+
+            var lines = new List<string>
+            {
+                "==================== HTTP PROBE METADATA ====================",
+                $"Url                     : {probe.Url ?? "(null)"}",
+                $"FinalUrl                : {probe.FinalUrl ?? "(null)"}",
+                $"IsSuccess               : {probe.IsSuccess}",
+                $"IsDownloadable          : {probe.IsDownloadable}",
+                $"HttpStatusCode          : {(int)probe.HttpStatusCode} ({probe.HttpStatusCode})",
+                $"HttpVersion             : {probe.HttpVersion?.ToString() ?? "(null)"}",
+                $"FileName                : {probe.FileName ?? "(null)"}",
+                $"MimeType                : {probe.MimeType ?? "(null)"}",
+                $"ContentLength           : {(probe.ContentLength.HasValue ? probe.ContentLength.Value.ToString() : "(null)")}",
+                $"FileSize                : {probe.FileSize}",
+                $"SupportsRange           : {probe.SupportsRange}",
+                $"ETag                    : {probe.ETag ?? "(null)"}",
+                $"LastModified            : {(probe.LastModified.HasValue ? probe.LastModified.Value.ToString("O") : "(null)")}",
+                $"RedirectCount           : {probe.RedirectCount}",
+                $"HasHttpsToHttpDowngrade : {probe.HasHttpsToHttpDowngrade}",
+                $"ErrorCategory           : {probe.ErrorCategory?.ToString() ?? "(none)"}",
+                $"ErrorMessage            : {probe.ErrorMessage ?? "(none)"}"
+            };
+
+            if (probe.RedirectHops is { Count: > 0 })
+            {
+                lines.Add($"--- Redirect Chain ({probe.RedirectHops.Count} hop(s)) ---");
+                for (int i = 0; i < probe.RedirectHops.Count; i++)
+                {
+                    HttpRedirectHop hop = probe.RedirectHops[i];
+                    lines.Add($"[Hop #{i + 1}] HTTP {hop.StatusCode}: {hop.FromUrl} -> {hop.ToUrl}");
+                    lines.Add($"[Hop #{i + 1}] Request Headers:");
+                    if (!string.IsNullOrEmpty(hop.RequestHeadersText))
+                    {
+                        AppendVerbatimLines(lines, hop.RequestHeadersText, "  ");
+                    }
+                    else
+                    {
+                        lines.Add("  (empty)");
+                    }
+
+                    lines.Add($"[Hop #{i + 1}] Response Headers:");
+                    if (!string.IsNullOrEmpty(hop.ResponseHeadersText))
+                    {
+                        AppendVerbatimLines(lines, hop.ResponseHeadersText, "  ");
+                    }
+                    else
+                    {
+                        lines.Add("  (empty)");
+                    }
+                }
+            }
+
+            lines.Add("--- Final Request Headers ---");
+            if (!string.IsNullOrEmpty(probe.RequestHeadersString))
+            {
+                AppendVerbatimLines(lines, probe.RequestHeadersString, "  ");
+            }
+            else
+            {
+                lines.Add("  (empty)");
+            }
+
+            lines.Add("--- Final Response Headers ---");
+            if (!string.IsNullOrEmpty(probe.HttpHeadersString))
+            {
+                AppendVerbatimLines(lines, probe.HttpHeadersString, "  ");
+            }
+            else
+            {
+                lines.Add("  (empty)");
+            }
+
+            lines.Add("=============================================================");
+
+            WriteBlock("HttpProbe", lines);
+        }
+
+        private static void AppendVerbatimLines(List<string> target, string text, string indent)
+        {
+            string normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+            string[] split = normalized.Split('\n');
+            for (int i = 0; i < split.Length; i++)
+            {
+                if (i == split.Length - 1 && split[i].Length == 0)
+                {
+                    break;
+                }
+
+                target.Add(indent + split[i]);
             }
         }
 

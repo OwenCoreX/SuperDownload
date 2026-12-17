@@ -6,29 +6,15 @@ using SuperDownload.ConsoleApp.Ui;
 namespace SuperDownload.ConsoleApp
 {
     /// <summary>
-    /// Lightweight ILoggerFactory based on Microsoft.Extensions.Logging.Abstractions that routes colored structured logs into <see cref="ILogSink"/> or <see cref="ConsoleUILayout"/> and optionally mirrors them into an IDE-friendly ./Logs file.
-    /// 基于 Microsoft.Extensions.Logging.Abstractions 的轻量级 ILoggerFactory，将彩色结构化日志路由至 <see cref="ILogSink"/> 或 <see cref="ConsoleUILayout"/>，并可同步写入支持 IDE 彩色解析的 ./Logs 文件。
+    /// Lightweight ILoggerFactory based on Microsoft.Extensions.Logging.Abstractions that routes colored structured logs into <see cref="ILogSink"/> and optionally mirrors them into an IDE-friendly ./Logs file.
+    /// 基于 Microsoft.Extensions.Logging.Abstractions 的轻量级 ILoggerFactory，将彩色结构化日志路由至 <see cref="ILogSink"/>，并可同步写入支持 IDE 彩色解析的 ./Logs 文件。
     /// </summary>
     public sealed class ConsoleUiLoggerFactory : ILoggerFactory
     {
-        private readonly ConsoleUILayout? _ui;
-        private readonly ILogSink? _logSink;
+        private readonly ILogSink _logSink;
         private readonly LogLevel _coreMinLevel;
         private readonly LogLevel _appMinLevel;
         private readonly DownloadFileLogger? _fileLogger;
-
-        public ConsoleUiLoggerFactory(
-            ConsoleUILayout ui,
-            LogLevel coreMinLevel = LogLevel.Warning,
-            LogLevel appMinLevel = LogLevel.Information,
-            DownloadFileLogger? fileLogger = null)
-        {
-            _ui = ui ?? throw new ArgumentNullException(nameof(ui));
-            _logSink = null;
-            _coreMinLevel = coreMinLevel;
-            _appMinLevel = appMinLevel;
-            _fileLogger = fileLogger;
-        }
 
         public ConsoleUiLoggerFactory(
             ILogSink logSink,
@@ -36,7 +22,6 @@ namespace SuperDownload.ConsoleApp
             LogLevel appMinLevel = LogLevel.Information,
             DownloadFileLogger? fileLogger = null)
         {
-            _ui = null;
             _logSink = logSink ?? throw new ArgumentNullException(nameof(logSink));
             _coreMinLevel = coreMinLevel;
             _appMinLevel = appMinLevel;
@@ -50,12 +35,7 @@ namespace SuperDownload.ConsoleApp
             string shortName = lastDot >= 0 ? categoryName[(lastDot + 1)..] : categoryName;
             LogLevel effectiveMinLevel = isCoreCategory ? _coreMinLevel : _appMinLevel;
 
-            if (_logSink != null)
-            {
-                return new LogSinkLogger(_logSink, shortName, effectiveMinLevel, _fileLogger);
-            }
-
-            return new ConsoleUiLogger(_ui!, shortName, effectiveMinLevel, _fileLogger);
+            return new LogSinkLogger(_logSink, shortName, effectiveMinLevel, _fileLogger);
         }
 
         public void AddProvider(ILoggerProvider provider)
@@ -66,66 +46,8 @@ namespace SuperDownload.ConsoleApp
 
         public void Dispose()
         {
-            // UI layout and file logger lifetimes are owned by the caller.
-            // UI 布局与文件日志器生命周期由调用方管理。
-        }
-
-        private sealed class ConsoleUiLogger(
-            ConsoleUILayout ui,
-            string categoryName,
-            LogLevel minLevel,
-            DownloadFileLogger? fileLogger) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => logLevel >= minLevel && logLevel != LogLevel.None;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter)
-            {
-                if (!IsEnabled(logLevel))
-                {
-                    return;
-                }
-
-                string timeStamp = DateTime.Now.ToString("HH:mm:ss.fff");
-                string message = formatter(state, exception);
-
-                (string levelTag, ConsoleColor levelColor, ConsoleColor messageColor) = logLevel switch
-                {
-                    LogLevel.Trace => ("TRC", ConsoleColor.DarkGray, ConsoleColor.DarkGray),
-                    LogLevel.Debug => ("DBG", ConsoleColor.DarkGray, ConsoleColor.Gray),
-                    LogLevel.Information => ("INF", ConsoleColor.Green, ConsoleColor.White),
-                    LogLevel.Warning => ("WRN", ConsoleColor.Yellow, ConsoleColor.DarkYellow),
-                    LogLevel.Error => ("ERR", ConsoleColor.Red, ConsoleColor.Red),
-                    LogLevel.Critical => ("CRT", ConsoleColor.Magenta, ConsoleColor.Red),
-                    _ => ("LOG", ConsoleColor.Gray, ConsoleColor.Gray)
-                };
-
-                ConsoleColor categoryColor = categoryName switch
-                {
-                    "WorkSteal" => ConsoleColor.Yellow,
-                    "State" => ConsoleColor.Cyan,
-                    "Progress" => ConsoleColor.DarkCyan,
-                    _ => ConsoleColor.DarkCyan
-                };
-
-                string body = exception != null && !message.Contains(exception.Message, StringComparison.Ordinal)
-                    ? $"{message} ({exception.Message})"
-                    : message;
-
-                fileLogger?.Write(logLevel, categoryName, message, exception);
-
-                ui.WriteColoredSegments(
-                    ($"[{timeStamp}] ", ConsoleColor.DarkGray),
-                    ($"[{levelTag}] ", levelColor),
-                    ($"[{categoryName}] ", categoryColor),
-                    (body, messageColor));
-            }
+            // UI sink and file logger lifetimes are owned by the caller.
+            // UI 输出接收器与文件日志器生命周期由调用方管理。
         }
 
         private sealed class LogSinkLogger(
