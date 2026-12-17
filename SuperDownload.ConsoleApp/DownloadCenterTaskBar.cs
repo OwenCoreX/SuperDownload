@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
+using SuperDownload.ConsoleApp.Ui;
 
 namespace SuperDownload.ConsoleApp
 {
@@ -44,7 +45,6 @@ namespace SuperDownload.ConsoleApp
     public sealed class DownloadCenterTaskBar
     {
         private const int StdInputHandle = -10;
-        private const int StdOutputHandle = -11;
 
         private const uint EnableProcessedInput = 0x0001;
         private const uint EnableLineInput = 0x0002;
@@ -54,7 +54,6 @@ namespace SuperDownload.ConsoleApp
         private const uint EnableQuickEditMode = 0x0040;
         private const uint EnableExtendedFlags = 0x0080;
         private const uint EnableVirtualTerminalInput = 0x0200;
-        private const uint EnableVirtualTerminalProcessing = 0x0004;
 
         private const ushort KeyEvent = 0x0001;
         private const ushort MouseEvent = 0x0002;
@@ -80,13 +79,14 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkF2 = 0x71;
         private const ushort VkF3 = 0x72;
 
-        private readonly record struct Hitbox(int StartCol, int EndColExclusive, DownloadCenterAction Action);
+        private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action);
 
         private readonly HtopTaskBarItem[] _items;
         private readonly List<Hitbox> _hitboxes = [];
         private readonly bool _vtEnabled;
 
-        private int _lastBarRow = -1;
+        private int _lastBarStartRow = -1;
+        private int _lastBarRowCount;
         private int _lastWindowWidth = -1;
         private int _lastWindowHeight = -1;
 
@@ -482,15 +482,17 @@ namespace SuperDownload.ConsoleApp
 
         private void EnsureRoomAboveBottomBar(ref int inputStartRow, int requiredRows)
         {
-            int bottomRow = GetBottomRow();
+            int barRows = GetCurrentBarRowCount();
+            int barTopRow = Math.Max(Console.WindowTop, GetBottomRow() - barRows + 1);
             int endRow = inputStartRow + Math.Max(1, requiredRows) - 1;
 
-            if (endRow < bottomRow)
+            if (endRow < barTopRow)
             {
                 return;
             }
 
-            int linesToScroll = endRow - bottomRow + 1;
+            int linesToScroll = endRow - barTopRow + 1;
+            int bottomRow = GetBottomRow();
             ClearTaskBar();
 
             try
@@ -519,12 +521,13 @@ namespace SuperDownload.ConsoleApp
         {
             int windowWidth = Math.Max(1, Console.WindowWidth);
             string text = new string(buffer.ToArray());
-            int currentDisplayWidth = MeasureDisplayWidth(text);
+            int currentDisplayWidth = TextWidth.Measure(text);
             int maxDisplayWidth = Math.Max(currentDisplayWidth, previousRenderedDisplayWidth);
             int requiredRows = ((inputStartCol + maxDisplayWidth) / windowWidth) + 1;
 
-            int bottomRow = GetBottomRow();
-            bool scrolled = inputStartRow + requiredRows - 1 >= bottomRow;
+            int barRows = GetCurrentBarRowCount();
+            int barTopRow = Math.Max(Console.WindowTop, GetBottomRow() - barRows + 1);
+            bool scrolled = inputStartRow + requiredRows - 1 >= barTopRow;
             if (scrolled)
             {
                 EnsureRoomAboveBottomBar(ref inputStartRow, requiredRows);
@@ -568,7 +571,7 @@ namespace SuperDownload.ConsoleApp
             int limit = Math.Clamp(cursorIndex, 0, buffer.Count);
             for (int i = 0; i < limit; i++)
             {
-                widthBeforeCursor += IsWideCharacter(buffer[i]) ? 2 : 1;
+                widthBeforeCursor += TextWidth.IsWide(buffer[i]) ? 2 : 1;
             }
 
             int totalCols = inputStartCol + widthBeforeCursor;
@@ -593,6 +596,37 @@ namespace SuperDownload.ConsoleApp
             try { Console.CursorVisible = true; } catch { }
         }
 
+        private HtopItem[] BuildHtopItems()
+        {
+            if (_items.Length == 0)
+            {
+                return Array.Empty<HtopItem>();
+            }
+
+            var result = new HtopItem[_items.Length];
+            for (int i = 0; i < _items.Length; i++)
+            {
+                result[i] = new HtopItem(
+                    _items[i].KeyLabel,
+                    _items[i].TextLabel,
+                    i.ToString(CultureInfo.InvariantCulture));
+            }
+
+            return result;
+        }
+
+        private int GetCurrentBarRowCount()
+        {
+            if (_lastBarRowCount > 0)
+            {
+                return _lastBarRowCount;
+            }
+
+            int safeWidth = Math.Max(1, Console.WindowWidth - 1);
+            var rows = HtopBar.Layout(BuildHtopItems(), safeWidth, out _);
+            return Math.Max(1, rows.Count);
+        }
+
         private void RenderTaskBar()
         {
             _lastWindowWidth = Console.WindowWidth;
@@ -601,129 +635,101 @@ namespace SuperDownload.ConsoleApp
             int bottomRow = GetBottomRow();
             int safeWidth = Math.Max(1, Console.WindowWidth - 1);
 
-            if (_lastBarRow >= 0 && _lastBarRow != bottomRow)
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.Layout(
+                BuildHtopItems(),
+                safeWidth,
+                out IReadOnlyList<HtopHitbox> layoutHitboxes);
+
+            int rowCount = Math.Max(1, rows.Count);
+            int barStartRow = Math.Max(Console.WindowTop, bottomRow - rowCount + 1);
+
+            // Clear any previously occupied rows that are outside the new bar region.
+            if (_lastBarStartRow >= 0 && _lastBarRowCount > 0)
             {
-                ClearRow(_lastBarRow);
+                for (int r = _lastBarStartRow; r < _lastBarStartRow + _lastBarRowCount; r++)
+                {
+                    if (r < barStartRow || r >= barStartRow + rowCount)
+                    {
+                        AnsiWriter.ClearRow(r, safeWidth);
+                    }
+                }
             }
 
             _hitboxes.Clear();
 
             try
             {
-                Console.SetCursorPosition(0, bottomRow);
-                Console.ResetColor();
-
-                int currentCol = 0;
-
-                for (int i = 0; i < _items.Length; i++)
+                for (int i = 0; i < rows.Count; i++)
                 {
-                    if (currentCol >= safeWidth)
+                    int targetRow = barStartRow + i;
+                    if (targetRow >= Console.BufferHeight)
                     {
                         break;
                     }
 
-                    HtopTaskBarItem item = _items[i];
-                    bool isLastItem = i == _items.Length - 1;
-
-                    int itemStartCol = currentCol;
-
-                    // htop key cap: light gray text on default/black background (e.g. "F2", "Ctrl+Q").
-                    // htop 按键帽：浅灰字 + 默认/黑底（如 "F2"、"Ctrl+Q"）。
-                    string keyPart = FitToDisplayWidth(item.KeyLabel, safeWidth - currentCol, padRight: false);
-                    int keyWidth = MeasureDisplayWidth(keyPart);
-                    if (keyWidth > 0)
-                    {
-                        WriteHtopKeyCap(keyPart);
-                        currentCol += keyWidth;
-                    }
-
-                    if (currentCol < safeWidth)
-                    {
-                        // htop label block: black text on cyan background with 1-space leading padding and no trailing gap;
-                        // the last item extends its cyan bar all the way to the right edge of the window.
-                        // htop 标签块：黑字 + 青色底，左侧留 1 格间距，右侧紧凑衔接下一项；最后一项延伸至窗口最右侧。
-                        string paddedLabel = $" {item.TextLabel}";
-                        string labelPart = FitToDisplayWidth(
-                            paddedLabel,
-                            safeWidth - currentCol,
-                            padRight: isLastItem);
-                        int labelWidth = MeasureDisplayWidth(labelPart);
-                        if (labelWidth > 0)
-                        {
-                            WriteHtopLabelBlock(labelPart);
-                            currentCol += labelWidth;
-                        }
-                    }
-
-                    if (currentCol > itemStartCol)
-                    {
-                        _hitboxes.Add(new Hitbox(itemStartCol, currentCol, item.Action));
-                    }
+                    AnsiWriter.WriteAt(0, targetRow, rows[i], safeWidth, padRight: true);
                 }
 
-                if (currentCol < safeWidth)
+                if (rows.Count == 0)
                 {
-                    Console.ResetColor();
-                    Console.Write(new string(' ', safeWidth - currentCol));
+                    AnsiWriter.ClearRow(barStartRow, safeWidth);
                 }
 
-                Console.ResetColor();
-                _lastBarRow = bottomRow;
+                for (int i = 0; i < layoutHitboxes.Count; i++)
+                {
+                    HtopHitbox box = layoutHitboxes[i];
+                    if (int.TryParse(box.ActionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out int index) &&
+                        index >= 0 && index < _items.Length)
+                    {
+                        _hitboxes.Add(new Hitbox(
+                            barStartRow + box.RowOffset,
+                            box.StartCol,
+                            box.EndColExclusive,
+                            _items[index].Action));
+                    }
+                }
+
+                _lastBarStartRow = barStartRow;
+                _lastBarRowCount = rowCount;
             }
             catch
             {
-                Console.ResetColor();
+                try { Console.ResetColor(); } catch { }
             }
         }
 
         private void ClearTaskBar()
         {
-            if (_lastBarRow >= 0)
+            if (_lastBarStartRow >= 0 && _lastBarRowCount > 0)
             {
-                ClearRow(_lastBarRow);
-                _lastBarRow = -1;
+                int safeWidth = Math.Max(1, Console.WindowWidth - 1);
+                for (int i = 0; i < _lastBarRowCount; i++)
+                {
+                    AnsiWriter.ClearRow(_lastBarStartRow + i, safeWidth);
+                }
+
+                _lastBarStartRow = -1;
+                _lastBarRowCount = 0;
             }
 
             _hitboxes.Clear();
         }
 
-        private static void ClearRow(int row)
-        {
-            if (row < 0 || row >= Console.BufferHeight)
-            {
-                return;
-            }
-
-            int safeWidth = Math.Max(1, Console.WindowWidth - 1);
-            try
-            {
-                Console.ResetColor();
-                Console.SetCursorPosition(0, row);
-                Console.Write(new string(' ', safeWidth));
-            }
-            catch
-            {
-                // Ignore transient bounds errors during resize.
-            }
-        }
-
         private bool TryHitTest(int consoleX, int consoleY, out DownloadCenterAction action)
         {
             action = DownloadCenterAction.None;
-            if (_lastBarRow < 0)
+            if (_lastBarStartRow < 0 || _lastBarRowCount <= 0)
             {
                 return false;
             }
 
-            int viewportBarRow = _lastBarRow - Console.WindowTop;
-            if (consoleY != _lastBarRow && consoleY != viewportBarRow)
-            {
-                return false;
-            }
+            int windowTop = Console.WindowTop;
 
             foreach (Hitbox box in _hitboxes)
             {
-                if (consoleX >= box.StartCol && consoleX < box.EndColExclusive)
+                int viewportRow = box.Row - windowTop;
+                if ((consoleY == box.Row || consoleY == viewportRow) &&
+                    consoleX >= box.StartCol && consoleX < box.EndColExclusive)
                 {
                     action = box.Action;
                     return true;
@@ -733,98 +739,10 @@ namespace SuperDownload.ConsoleApp
             return false;
         }
 
-        private void WriteHtopKeyCap(string text)
-        {
-            if (_vtEnabled)
-            {
-                Console.Write($"\x1b[0;37m{text}\x1b[0m");
-            }
-            else
-            {
-                Console.ResetColor();
-                Console.ForegroundColor = ConsoleColor.Gray;
-                Console.Write(text);
-                Console.ResetColor();
-            }
-        }
-
-        private void WriteHtopLabelBlock(string text)
-        {
-            if (_vtEnabled)
-            {
-                // Classic Linux htop style: crisp black text on vibrant cyan (#00AFD7).
-                // 经典 Linux htop 样式：纯黑文字 + 青色高亮底块 (#00AFD7)。
-                Console.Write($"\x1b[48;2;0;175;215;38;2;0;0;0m{text}\x1b[0m");
-            }
-            else
-            {
-                Console.BackgroundColor = ConsoleColor.Cyan;
-                Console.ForegroundColor = ConsoleColor.Black;
-                Console.Write(text);
-                Console.ResetColor();
-            }
-        }
-
         private static int GetBottomRow()
         {
             int bottom = Console.WindowTop + Console.WindowHeight - 1;
             return Math.Clamp(bottom, 0, Math.Max(0, Console.BufferHeight - 1));
-        }
-
-        private static int MeasureDisplayWidth(string text)
-        {
-            int width = 0;
-            foreach (char ch in text)
-            {
-                width += IsWideCharacter(ch) ? 2 : 1;
-            }
-            return width;
-        }
-
-        private static string FitToDisplayWidth(string text, int maxColumns, bool padRight)
-        {
-            if (maxColumns <= 0)
-            {
-                return string.Empty;
-            }
-
-            var sb = new StringBuilder(text.Length);
-            int currentWidth = 0;
-
-            foreach (char ch in text)
-            {
-                if (ch is '\r' or '\n')
-                {
-                    continue;
-                }
-
-                int charWidth = IsWideCharacter(ch) ? 2 : 1;
-                if (currentWidth + charWidth > maxColumns)
-                {
-                    break;
-                }
-
-                sb.Append(ch);
-                currentWidth += charWidth;
-            }
-
-            if (padRight && currentWidth < maxColumns)
-            {
-                sb.Append(' ', maxColumns - currentWidth);
-            }
-
-            return sb.ToString();
-        }
-
-        private static bool IsWideCharacter(char ch)
-        {
-            return (ch >= 0x1100 && ch <= 0x115F) ||
-                   (ch >= 0x2E80 && ch <= 0xA4CF) ||
-                   (ch >= 0xAC00 && ch <= 0xD7A3) ||
-                   (ch >= 0xF900 && ch <= 0xFAFF) ||
-                   (ch >= 0xFE10 && ch <= 0xFE6F) ||
-                   (ch >= 0xFF00 && ch <= 0xFF60) ||
-                   (ch >= 0xFFE0 && ch <= 0xFFE6);
         }
 
         internal static bool TryEnableVirtualTerminalOutput()
@@ -834,30 +752,7 @@ namespace SuperDownload.ConsoleApp
                 return true;
             }
 
-            try
-            {
-                IntPtr handle = GetStdHandle(StdOutputHandle);
-                if (handle == IntPtr.Zero || handle == new IntPtr(-1))
-                {
-                    return false;
-                }
-
-                if (!GetConsoleMode(handle, out uint mode))
-                {
-                    return false;
-                }
-
-                if ((mode & EnableVirtualTerminalProcessing) != 0)
-                {
-                    return true;
-                }
-
-                return SetConsoleMode(handle, mode | EnableVirtualTerminalProcessing);
-            }
-            catch
-            {
-                return false;
-            }
+            return AnsiWriter.VtEnabled || AnsiWriter.TryEnableVirtualTerminalOutputOnce();
         }
 
         [StructLayout(LayoutKind.Sequential)]

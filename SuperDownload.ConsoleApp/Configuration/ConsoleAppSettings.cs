@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using SuperDownload.Core.Models;
 
@@ -25,6 +26,30 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// 控制是否将每个下载任务的日志保存至 ./Logs 目录（"always" 总是、"never" 从不）。
         /// </summary>
         public string SaveDownloadLog { get; set; } = "always";
+
+        /// <summary>
+        /// Controls the performance bar style during download ("htop" default: native htop meter style; "text": purple-bg compact text style).
+        /// 控制下载期间系统性能栏的显示风格（默认 "htop"：原生 htop 仪表条风格；"text"：紫色底紧凑文本风格）。
+        /// </summary>
+        public string PerformanceBarStyle { get; set; } = "htop";
+
+        /// <summary>
+        /// Controls the post-download summary layout ("dual" default | "classic").
+        /// 控制下载完成后的总结界面布局（默认 "dual" 双栏布局 | "classic" 经典布局）。
+        /// </summary>
+        public string SummaryLayout { get; set; } = "dual";
+
+        /// <summary>
+        /// Hash algorithms to compute after download completion (supports MD5, SHA1, SHA256, SHA384, SHA512, SHA3-256, SHA3-384, SHA3-512, CRC32, XxHash64; empty [] disables hashing).
+        /// 下载完成后自动计算的文件校验哈希算法列表（支持 MD5、SHA1、SHA256、SHA384、SHA512、SHA3-256、SHA3-384、SHA3-512、CRC32、XxHash64；空数组 [] 表示禁用校验）。
+        /// </summary>
+        public List<string> HashAlgorithms { get; set; } = ["SHA256"];
+
+        /// <summary>
+        /// Controls conflict handling when re-downloading an existing completed file ("ask" default | "keep" | "overwrite").
+        /// 控制重新下载已存在文件时的冲突处理策略（默认 "ask" 询问 | "keep" 保留并重命名 | "overwrite" 覆盖）。
+        /// </summary>
+        public string RedownloadConflict { get; set; } = "ask";
 
         public DownloadSettings Download { get; set; } = new();
 

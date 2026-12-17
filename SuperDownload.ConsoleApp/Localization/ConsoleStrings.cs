@@ -8,7 +8,7 @@ namespace SuperDownload.ConsoleApp.Localization
     /// Provides localized strings for SuperDownload.ConsoleApp (supports zh-cn and en-us).
     /// 为 SuperDownload.ConsoleApp 提供本地化文本支持（支持 zh-cn 与 en-us）。
     /// </summary>
-    public sealed class ConsoleStrings
+    public sealed partial class ConsoleStrings
     {
         public string LanguageCode { get; }
         public bool IsZhCn => string.Equals(LanguageCode, "zh-cn", StringComparison.OrdinalIgnoreCase);

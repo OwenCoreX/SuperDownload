@@ -82,6 +82,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                 }
 
                 loaded.Download ??= new DownloadSettings();
+                loaded.HashAlgorithms ??= ["SHA256"];
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -138,6 +139,24 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Whether to save per-download IDE-friendly log files into ./Logs. Supported values: \"always\", \"never\".");
             sb.AppendLine("  // 是否将每个下载任务的日志保存至 ./Logs 目录（支持 IDE 彩色解析）。可选值：\"always\"（总是）、\"never\"（从不）。");
             sb.AppendLine($"  \"saveDownloadLog\": {SerializeString(settings.SaveDownloadLog)},");
+            sb.AppendLine();
+            sb.AppendLine("  // System performance bar style during downloads. Supported values: \"htop\" (default native htop meters), \"text\" (compact purple-bg text).");
+            sb.AppendLine("  // 下载期间顶部系统性能栏风格。可选值：\"htop\"（默认，原生 htop 仪表条风格）、\"text\"（紫色背景紧凑文本风格）。");
+            sb.AppendLine($"  \"performanceBarStyle\": {SerializeString(settings.PerformanceBarStyle)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Post-download summary layout style. Supported values: \"dual\" (default two-column view), \"classic\" (single-column view).");
+            sb.AppendLine("  // 下载完成后总结界面的排版布局。可选值：\"dual\"（默认，双栏布局）、\"classic\"（经典单栏布局）。");
+            sb.AppendLine($"  \"summaryLayout\": {SerializeString(settings.SummaryLayout)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Hash algorithms to compute upon download completion (empty array [] disables hashing).");
+            sb.AppendLine("  // Supported values: \"MD5\", \"SHA1\", \"SHA256\", \"SHA384\", \"SHA512\", \"SHA3-256\", \"SHA3-384\", \"SHA3-512\", \"CRC32\", \"XxHash64\".");
+            sb.AppendLine("  // 下载完成后自动计算的文件校验哈希算法列表（空数组 [] 表示禁用哈希校验）。");
+            sb.AppendLine("  // 支持的算法：\"MD5\"、\"SHA1\"、\"SHA256\"、\"SHA384\"、\"SHA512\"、\"SHA3-256\"、\"SHA3-384\"、\"SHA3-512\"、\"CRC32\"、\"XxHash64\"。");
+            sb.AppendLine($"  \"hashAlgorithms\": {JsonSerializer.Serialize(settings.HashAlgorithms ?? ["SHA256"])},");
+            sb.AppendLine();
+            sb.AppendLine("  // Conflict handling when re-downloading a file that already exists. Supported values: \"ask\" (default), \"keep\", \"overwrite\".");
+            sb.AppendLine("  // 重新下载已存在文件时的冲突处理策略。可选值：\"ask\"（默认，每次询问）、\"keep\"（保留旧文件并自动重命名）、\"overwrite\"（直接覆盖）。");
+            sb.AppendLine($"  \"redownloadConflict\": {SerializeString(settings.RedownloadConflict)},");
             sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");
