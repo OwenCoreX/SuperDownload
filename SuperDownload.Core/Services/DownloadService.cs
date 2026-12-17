@@ -17,9 +17,11 @@ namespace SuperDownload.Core.Services
     public sealed class DownloadService : IDownloadService
     {
         private readonly HttpClient _httpClient;
+        private readonly HttpClient _probeHttpClient;
         private readonly bool _ownsHttpClient;
         private readonly DownloadOption _option;
         private readonly IDynamicChunkingStrategy _chunkingStrategy;
+        private readonly DownloadDiagnostics _diagnostics;
         private readonly WorkerPoolScheduler _scheduler;
         private readonly DownloadEngine _engine;
         private readonly ILogger<DownloadService> _logger;
@@ -29,6 +31,7 @@ namespace SuperDownload.Core.Services
         public DownloadState State => _engine.CurrentTask?.State ?? DownloadState.Idle;
         public int TotalWorkers => _engine.TotalWorkers;
         public int ActiveWorkers => _engine.ActiveWorkers;
+        public DownloadDiagnostics Diagnostics => _diagnostics;
 
         public event EventHandler<DownloadStateChangedEventArgs>? StateChanged
         {
@@ -67,46 +70,49 @@ namespace SuperDownload.Core.Services
             }
             else
             {
-                var handler = new SocketsHttpHandler
-                {
-                    AllowAutoRedirect = true,
-                    MaxAutomaticRedirections = 10,
-                    ConnectTimeout = effectiveOption.HeaderTimeout,
-                    // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
-                    // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
-                    AutomaticDecompression = DecompressionMethods.None
-                };
-
-                ConfigureHandlerProxy(handler, effectiveOption, _logger);
-
-                // Use InfiniteTimeSpan on HttpClient itself so long-running chunk streams are governed strictly
-                // by HeaderTimeout (handshake) and ReadIdleTimeout (stall/idle), never a fixed 100s total cap.
-                // 将 HttpClient 整体超时设为 InfiniteTimeSpan，避免大文件分块被默认 100 秒硬上限误杀；
-                // 握手与空闲超时由 HeaderTimeout 和 ReadIdleTimeout 精确控制。
-                _httpClient = new HttpClient(handler)
-                {
-                    Timeout = Timeout.InfiniteTimeSpan
-                };
-
-                if (!string.IsNullOrWhiteSpace(effectiveOption.UserAgent))
-                {
-                    if (!_httpClient.DefaultRequestHeaders.UserAgent.TryParseAdd(effectiveOption.UserAgent))
-                    {
-                        _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", effectiveOption.UserAgent);
-                    }
-                }
+                _httpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: true, _logger);
                 _ownsHttpClient = true;
             }
 
+            // Dedicated HttpClient with AllowAutoRedirect = false for manual redirect tracing during probes.
+            // 专用于探测阶段的 HttpClient（禁用自动重定向，以便手动追踪每一跳重定向与完整请求/响应头）。
+            _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger);
+
+            _diagnostics = new DownloadDiagnostics();
             _chunkingStrategy = chunkingStrategy ?? new AdaptiveMicroChunkingStrategy(512 * 1024, 1024L * 1024 * 32);
             _scheduler = new WorkerPoolScheduler(
                 _httpClient,
                 effectiveOption,
-                effectiveLoggerFactory.CreateLogger<WorkerPoolScheduler>());
+                effectiveLoggerFactory.CreateLogger<WorkerPoolScheduler>(),
+                _diagnostics);
             _engine = new DownloadEngine(
                 _scheduler,
                 effectiveLoggerFactory.CreateLogger<DownloadEngine>(),
-                effectiveOption);
+                effectiveOption,
+                _diagnostics);
+        }
+
+        public async Task<HttpHeadRequestItem> ProbeAsync(
+            string url,
+            CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            ArgumentException.ThrowIfNullOrWhiteSpace(url);
+
+            _logger.LogInformation("Probing remote metadata for {Url}.", url);
+
+            var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout);
+            HttpHeadRequestItem headItem = await headRequest.GetHeadAsync(url, cancellationToken).ConfigureAwait(false);
+
+            if (headItem.HasHttpsToHttpDowngrade)
+            {
+                _diagnostics.Report(
+                    DiagnosticSeverity.Warning,
+                    DiagnosticKind.HttpsDowngrade,
+                    $"Redirect chain downgraded from HTTPS to HTTP while probing {url}.");
+            }
+
+            return headItem;
         }
 
         public async Task<DownloadTask> PrepareTaskAsync(
@@ -115,35 +121,43 @@ namespace SuperDownload.Core.Services
             string? customFileName = null,
             CancellationToken cancellationToken = default)
         {
+            HttpHeadRequestItem probe = await ProbeAsync(url, cancellationToken).ConfigureAwait(false);
+            return await PrepareTaskAsync(probe, destinationDirectory, customFileName, cancellationToken).ConfigureAwait(false);
+        }
+
+        public Task<DownloadTask> PrepareTaskAsync(
+            HttpHeadRequestItem probe,
+            string destinationDirectory,
+            string? customFileName = null,
+            CancellationToken cancellationToken = default)
+        {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
-            ArgumentException.ThrowIfNullOrWhiteSpace(url);
+            ArgumentNullException.ThrowIfNull(probe);
             ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+            cancellationToken.ThrowIfCancellationRequested();
 
-            _logger.LogInformation("Probing remote metadata for {Url}.", url);
+            string originalUrl = probe.Url ?? probe.FinalUrl ?? string.Empty;
 
-            var headRequest = new HttpHeadRequest(_httpClient, _option.HeaderTimeout);
-            HttpHeadRequestItem headItem = await headRequest.GetHeadAsync(url, cancellationToken).ConfigureAwait(false);
-
-            if (!headItem.IsSuccess)
+            if (!probe.IsSuccess)
             {
                 // Fail-fast on non-retryable fatal probe errors (400/401/403/404/407/410/451/511, TLS cert error, redirect error, protocol violation).
                 // 针对不可重试的致命探测错误（400/401/403/404/407/410/451/511、TLS 证书异常、重定向异常、协议违规）立即熔断。
-                if (headItem.ErrorCategory is DownloadErrorCategory.FatalClientError
+                if (probe.ErrorCategory is DownloadErrorCategory.FatalClientError
                     or DownloadErrorCategory.TlsCertificateError
                     or DownloadErrorCategory.RedirectError
                     or DownloadErrorCategory.ProtocolViolation)
                 {
                     throw new DownloadException(
-                        headItem.ErrorCategory.Value,
-                        headItem.ErrorMessage ?? $"HTTP metadata probe failed with status {(int)headItem.HttpStatusCode}.",
-                        headItem.HttpStatusCode != 0 ? headItem.HttpStatusCode : null,
+                        probe.ErrorCategory.Value,
+                        probe.ErrorMessage ?? $"HTTP metadata probe failed with status {(int)probe.HttpStatusCode}.",
+                        probe.HttpStatusCode != 0 ? probe.HttpStatusCode : null,
                         isRetryable: false);
                 }
 
                 _logger.LogWarning(
                     "HTTP HEAD probe failed for {Url}: {ErrorMessage}. Proceeding with fallback metadata.",
-                    url,
-                    headItem.ErrorMessage);
+                    originalUrl,
+                    probe.ErrorMessage);
             }
 
             if (!Directory.Exists(destinationDirectory))
@@ -153,14 +167,14 @@ namespace SuperDownload.Core.Services
 
             // Persist the final redirected URL on DownloadTask so chunk workers avoid repeated 3xx hops.
             // 将重定向后的最终落地 URL 写入 DownloadTask，避免后续分块请求反复经历 3xx 跳转损耗。
-            string resolvedUrl = !string.IsNullOrWhiteSpace(headItem.FinalUrl) ? headItem.FinalUrl : url;
+            string resolvedUrl = !string.IsNullOrWhiteSpace(probe.FinalUrl) ? probe.FinalUrl : originalUrl;
             string fileName = !string.IsNullOrWhiteSpace(customFileName)
                 ? customFileName
-                : (headItem.FileName ?? "download.bin");
+                : (probe.FileName ?? "download.bin");
             string destinationPath = Path.Combine(destinationDirectory, fileName);
 
-            List<Chunk> chunks = headItem.ContentLength > 0 && headItem.SupportsRange
-                ? _chunkingStrategy.CreateChunksList(headItem.ContentLength)
+            List<Chunk> chunks = probe.ContentLength > 0 && probe.SupportsRange
+                ? _chunkingStrategy.CreateChunksList(probe.ContentLength)
                 : [];
 
             long initialChunkSize = 0;
@@ -181,11 +195,11 @@ namespace SuperDownload.Core.Services
                 Url = resolvedUrl,
                 DestinationPath = destinationPath,
                 FileName = fileName,
-                MimeType = headItem.MimeType ?? "application/octet-stream",
-                Etag = headItem.ETag,
-                LastModified = headItem.LastModified?.UtcDateTime ?? default,
-                ContentLength = headItem.ContentLength,
-                SupportsRange = headItem.SupportsRange,
+                MimeType = probe.MimeType ?? "application/octet-stream",
+                Etag = probe.ETag,
+                LastModified = probe.LastModified?.UtcDateTime ?? default,
+                ContentLength = probe.ContentLength,
+                SupportsRange = probe.SupportsRange,
                 Chunks = chunks,
                 InitialChunkSize = initialChunkSize,
                 LastChunkSize = lastChunkSize
@@ -199,7 +213,7 @@ namespace SuperDownload.Core.Services
                 task.SupportsRange,
                 task.Chunks.Count);
 
-            return task;
+            return Task.FromResult(task);
         }
 
         public Task<DownloadTask> PrepareResumeTaskAsync(
@@ -258,6 +272,38 @@ namespace SuperDownload.Core.Services
             return FileHelper.ComputeSha256Async(filePath, cancellationToken);
         }
 
+        public Task<IReadOnlyList<HashResult>> ComputeHashesAsync(
+            string filePath,
+            IReadOnlyList<string> algorithms,
+            IProgress<double>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            return MultiHashCalculator.ComputeAsync(filePath, algorithms, progress, cancellationToken);
+        }
+
+        public (int Completed, int Total) GetChunkProgress()
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            var task = CurrentTask;
+            if (task == null)
+            {
+                return (0, 0);
+            }
+
+            var chunks = task.GetChunksSnapshot();
+            int completed = 0;
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                if (chunks[i].IsCompleted)
+                {
+                    completed++;
+                }
+            }
+
+            return (completed, chunks.Count);
+        }
+
         public IReadOnlyList<WorkerStatistics> GetWorkerStatistics()
         {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
@@ -274,11 +320,49 @@ namespace SuperDownload.Core.Services
             _isDisposed = true;
             _engine.Dispose();
             await _scheduler.DisposeAsync().ConfigureAwait(false);
+            _probeHttpClient.Dispose();
 
             if (_ownsHttpClient)
             {
                 _httpClient.Dispose();
             }
+        }
+
+        private static HttpClient CreateHttpClient(
+            DownloadOption effectiveOption,
+            bool allowAutoRedirect,
+            ILogger logger)
+        {
+            var handler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = allowAutoRedirect,
+                MaxAutomaticRedirections = 10,
+                ConnectTimeout = effectiveOption.HeaderTimeout,
+                // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
+                // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
+                AutomaticDecompression = DecompressionMethods.None
+            };
+
+            ConfigureHandlerProxy(handler, effectiveOption, logger);
+
+            // Use InfiniteTimeSpan on HttpClient itself so long-running chunk streams are governed strictly
+            // by HeaderTimeout (handshake) and ReadIdleTimeout (stall/idle), never a fixed 100s total cap.
+            // 将 HttpClient 整体超时设为 InfiniteTimeSpan，避免大文件分块被默认 100 秒硬上限误杀；
+            // 握手与空闲超时由 HeaderTimeout 和 ReadIdleTimeout 精确控制。
+            var client = new HttpClient(handler)
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+
+            if (!string.IsNullOrWhiteSpace(effectiveOption.UserAgent))
+            {
+                if (!client.DefaultRequestHeaders.UserAgent.TryParseAdd(effectiveOption.UserAgent))
+                {
+                    client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", effectiveOption.UserAgent);
+                }
+            }
+
+            return client;
         }
 
         private static DownloadOption NormalizeOption(DownloadOption raw)

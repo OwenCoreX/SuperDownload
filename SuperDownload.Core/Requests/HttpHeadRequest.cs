@@ -35,6 +35,8 @@ namespace SuperDownload.Core.Requests
                 : TimeSpan.FromSeconds(30);
         }
 
+        private const int MaxRedirects = 10;
+
         /// <summary>
         /// Send HTTP HEAD request and parse response to get file information
         /// 发送 HTTP HEAD 请求并解析响应以获取文件信息
@@ -44,30 +46,64 @@ namespace SuperDownload.Core.Requests
         /// <returns>HttpHeadRequestItem with parsed response data</returns>
         public async Task<HttpHeadRequestItem> GetHeadAsync(string url, CancellationToken cancellationToken = default)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Head, url);
-            request.Headers.AcceptEncoding.ParseAdd("identity");
+            var redirectHops = new List<HttpRedirectHop>();
+            bool hasHttpsToHttpDowngrade = false;
 
             try
             {
-                // Send HTTP HEAD request with HeaderTimeout and ResponseHeadersRead.
-                // 发送 HTTP HEAD 请求，应用 HeaderTimeout 握手超时并使用响应头读取选项。
-                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                headerCts.CancelAfter(_headerTimeout);
+                var result = await SendWithRedirectsAsync(
+                    url,
+                    HttpMethod.Head,
+                    includeRangeZeroZero: false,
+                    redirectHops,
+                    hasHttpsToHttpDowngrade,
+                    cancellationToken).ConfigureAwait(false);
 
-                using var response = await _httpClient.SendAsync(
-                    request,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    headerCts.Token).ConfigureAwait(false);
+                hasHttpsToHttpDowngrade = result.HasHttpsToHttpDowngrade;
 
-                // Fallback: when server disables HEAD (405 Method Not Allowed or 501 Not Implemented),
-                // probe with GET Range: bytes=0-0 instead.
-                // 降级：当服务端禁用 HEAD（405 或 501）时，自动改用 GET 配合 Range: bytes=0-0 探测元数据与分片能力。
-                if (response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+                using (result.Response)
                 {
-                    return await ProbeWithRangeGetAsync(url, cancellationToken).ConfigureAwait(false);
-                }
+                    if (result.TooManyRedirects)
+                    {
+                        return new HttpHeadRequestItem
+                        {
+                            Url = url,
+                            FinalUrl = result.FinalUrl,
+                            HttpStatusCode = result.Response.StatusCode,
+                            HttpVersion = result.Response.Version,
+                            IsSuccess = false,
+                            IsDownloadable = false,
+                            ErrorCategory = DownloadErrorCategory.RedirectError,
+                            ErrorMessage = "Too many redirects (> 10 hops).",
+                            RequestHeadersString = result.RequestHeaders,
+                            HttpHeadersString = GetHttpHeaderString(result.Response),
+                            RedirectHops = redirectHops,
+                            HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
+                        };
+                    }
 
-                return await ParseResponse(url, response, cancellationToken).ConfigureAwait(false);
+                    // Fallback: when server disables HEAD (405 Method Not Allowed or 501 Not Implemented),
+                    // probe with GET Range: bytes=0-0 instead (also following redirects manually).
+                    // 降级：当服务端禁用 HEAD（405 或 501）时，自动改用 GET 配合 Range: bytes=0-0 探测元数据与分片能力（同样手动追踪重定向）。
+                    if (result.Response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+                    {
+                        return await ProbeWithRangeGetAsync(
+                            url,
+                            result.FinalUrl,
+                            redirectHops,
+                            hasHttpsToHttpDowngrade,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+
+                    return await ParseResponse(
+                        url,
+                        result.FinalUrl,
+                        result.Response,
+                        result.RequestHeaders,
+                        redirectHops,
+                        hasHttpsToHttpDowngrade,
+                        cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -80,7 +116,9 @@ namespace SuperDownload.Core.Requests
                     Url = url,
                     IsSuccess = false,
                     ErrorCategory = DownloadErrorCategory.NetworkTransient,
-                    ErrorMessage = $"HTTP HEAD probe timed out after {_headerTimeout.TotalSeconds:F1}s."
+                    ErrorMessage = $"HTTP HEAD probe timed out after {_headerTimeout.TotalSeconds:F1}s.",
+                    RedirectHops = redirectHops,
+                    HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };
             }
             catch (Exception exception)
@@ -94,7 +132,9 @@ namespace SuperDownload.Core.Requests
                     Url = url,
                     IsSuccess = false,
                     ErrorCategory = category,
-                    ErrorMessage = exception.Message
+                    ErrorMessage = exception.Message,
+                    RedirectHops = redirectHops,
+                    HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };
             }
         }
@@ -103,29 +143,168 @@ namespace SuperDownload.Core.Requests
         /// Fallback metadata probe using GET with Range: bytes=0-0 when HTTP HEAD is rejected (405 / 501).
         /// 当 HTTP HEAD 被拒绝（405 / 501）时，改用 GET + Range: bytes=0-0 进行元数据与分片能力探测。
         /// </summary>
-        private async Task<HttpHeadRequestItem> ProbeWithRangeGetAsync(string url, CancellationToken cancellationToken)
+        private async Task<HttpHeadRequestItem> ProbeWithRangeGetAsync(
+            string originalUrl,
+            string startUrl,
+            List<HttpRedirectHop> redirectHops,
+            bool hasHttpsToHttpDowngrade,
+            CancellationToken cancellationToken)
         {
-            using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
-            getRequest.Headers.AcceptEncoding.ParseAdd("identity");
-            getRequest.Headers.Range = new RangeHeaderValue(0, 0);
+            var result = await SendWithRedirectsAsync(
+                startUrl,
+                HttpMethod.Get,
+                includeRangeZeroZero: true,
+                redirectHops,
+                hasHttpsToHttpDowngrade,
+                cancellationToken).ConfigureAwait(false);
 
-            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            headerCts.CancelAfter(_headerTimeout);
+            using (result.Response)
+            {
+                if (result.TooManyRedirects)
+                {
+                    return new HttpHeadRequestItem
+                    {
+                        Url = originalUrl,
+                        FinalUrl = result.FinalUrl,
+                        HttpStatusCode = result.Response.StatusCode,
+                        HttpVersion = result.Response.Version,
+                        IsSuccess = false,
+                        IsDownloadable = false,
+                        ErrorCategory = DownloadErrorCategory.RedirectError,
+                        ErrorMessage = "Too many redirects (> 10 hops).",
+                        RequestHeadersString = result.RequestHeaders,
+                        HttpHeadersString = GetHttpHeaderString(result.Response),
+                        RedirectHops = redirectHops,
+                        HasHttpsToHttpDowngrade = result.HasHttpsToHttpDowngrade
+                    };
+                }
 
-            using var response = await _httpClient.SendAsync(
-                getRequest,
-                HttpCompletionOption.ResponseHeadersRead,
-                headerCts.Token).ConfigureAwait(false);
+                return await ParseResponse(
+                    originalUrl,
+                    result.FinalUrl,
+                    result.Response,
+                    result.RequestHeaders,
+                    redirectHops,
+                    result.HasHttpsToHttpDowngrade,
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
 
-            return await ParseResponse(url, response, cancellationToken).ConfigureAwait(false);
+        private async Task<(HttpResponseMessage Response, string FinalUrl, string RequestHeaders, bool TooManyRedirects, bool HasHttpsToHttpDowngrade)> SendWithRedirectsAsync(
+            string initialUrl,
+            HttpMethod method,
+            bool includeRangeZeroZero,
+            List<HttpRedirectHop> redirectHops,
+            bool initialHttpsToHttpDowngrade,
+            CancellationToken cancellationToken)
+        {
+            string currentUrl = initialUrl;
+            bool hasHttpsToHttpDowngrade = initialHttpsToHttpDowngrade;
+
+            while (true)
+            {
+                using var request = new HttpRequestMessage(method, currentUrl);
+                request.Headers.AcceptEncoding.ParseAdd("identity");
+                if (includeRangeZeroZero)
+                {
+                    request.Headers.Range = new RangeHeaderValue(0, 0);
+                }
+
+                string requestHeadersText = FormatRequestHeaders(request);
+
+                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                headerCts.CancelAfter(_headerTimeout);
+
+                HttpResponseMessage response = await _httpClient.SendAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    headerCts.Token).ConfigureAwait(false);
+
+                if (IsRedirectStatusCode(response.StatusCode) &&
+                    TryResolveRedirectUri(currentUrl, response, out Uri? currentUri, out Uri? nextUri))
+                {
+                    if (redirectHops.Count >= MaxRedirects)
+                    {
+                        return (response, currentUrl, requestHeadersText, true, hasHttpsToHttpDowngrade);
+                    }
+
+                    string nextUrl = nextUri!.AbsoluteUri;
+                    if (string.Equals(currentUri!.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(nextUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasHttpsToHttpDowngrade = true;
+                    }
+
+                    redirectHops.Add(new HttpRedirectHop(
+                        (int)response.StatusCode,
+                        currentUrl,
+                        nextUrl,
+                        requestHeadersText,
+                        GetHttpHeaderString(response)));
+
+                    response.Dispose();
+                    currentUrl = nextUrl;
+                    continue;
+                }
+
+                string finalUrl = response.RequestMessage?.RequestUri?.AbsoluteUri ?? currentUrl;
+                return (response, finalUrl, requestHeadersText, false, hasHttpsToHttpDowngrade);
+            }
+        }
+
+        private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+            statusCode is HttpStatusCode.MovedPermanently
+                or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect
+                or HttpStatusCode.PermanentRedirect;
+
+        private static bool TryResolveRedirectUri(
+            string currentUrl,
+            HttpResponseMessage response,
+            out Uri? currentUri,
+            out Uri? nextUri)
+        {
+            nextUri = null;
+            if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out currentUri))
+            {
+                return false;
+            }
+
+            Uri? location = response.Headers.Location;
+            if (location != null)
+            {
+                if (location.IsAbsoluteUri)
+                {
+                    nextUri = location;
+                    return true;
+                }
+
+                return Uri.TryCreate(currentUri, location, out nextUri);
+            }
+
+            if (response.Headers.NonValidated.TryGetValues("Location", out var values))
+            {
+                string? rawLocation = values.FirstOrDefault()?.Trim();
+                if (!string.IsNullOrWhiteSpace(rawLocation))
+                {
+                    return Uri.TryCreate(currentUri, rawLocation, out nextUri);
+                }
+            }
+
+            return false;
         }
 
         private async Task<HttpHeadRequestItem> ParseResponse(
             string url,
+            string finalUrl,
             HttpResponseMessage response,
+            string requestHeadersString,
+            IReadOnlyList<HttpRedirectHop> redirectHops,
+            bool hasHttpsToHttpDowngrade,
             CancellationToken cancellationToken)
         {
-            string finalUrl = response.RequestMessage?.RequestUri?.AbsoluteUri ?? url;
+            string responseHeadersString = GetHttpHeaderString(response);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -135,11 +314,15 @@ namespace SuperDownload.Core.Requests
                     Url = url,
                     FinalUrl = finalUrl,
                     HttpStatusCode = response.StatusCode,
+                    HttpVersion = response.Version,
                     IsSuccess = false,
                     IsDownloadable = false,
                     ErrorCategory = statusEx.Category,
                     ErrorMessage = statusEx.Message,
-                    HttpHeadersString = GetHttpHeaderString(response)
+                    RequestHeadersString = requestHeadersString,
+                    HttpHeadersString = responseHeadersString,
+                    RedirectHops = redirectHops,
+                    HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };
             }
 
@@ -150,11 +333,15 @@ namespace SuperDownload.Core.Requests
                     Url = url,
                     FinalUrl = finalUrl,
                     HttpStatusCode = response.StatusCode,
+                    HttpVersion = response.Version,
                     IsSuccess = false,
                     IsDownloadable = false,
                     ErrorCategory = DownloadErrorCategory.ProtocolViolation,
                     ErrorMessage = $"HTTP {(int)response.StatusCode} {response.StatusCode} returned empty body; no downloadable content.",
-                    HttpHeadersString = GetHttpHeaderString(response)
+                    RequestHeadersString = requestHeadersString,
+                    HttpHeadersString = responseHeadersString,
+                    RedirectHops = redirectHops,
+                    HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };
             }
 
@@ -170,15 +357,58 @@ namespace SuperDownload.Core.Requests
                 ETag = GetETag(response),
                 LastModified = GetLastModified(response),
                 HttpStatusCode = response.StatusCode,
+                HttpVersion = response.Version,
                 MimeType = GetMimeType(response, finalUrl),
                 IsSuccess = true,
                 IsDownloadable = IsDownloadableBinaryFile(response),
-                HttpHeadersString = GetHttpHeaderString(response),
+                RequestHeadersString = requestHeadersString,
+                HttpHeadersString = responseHeadersString,
+                RedirectHops = redirectHops,
+                HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade,
                 HttpRawResponseMessage = response
             };
         }
 
-        private string GetHttpHeaderString(HttpResponseMessage? response)
+        private string FormatRequestHeaders(HttpRequestMessage request)
+        {
+            var builder = new StringBuilder();
+            string target = request.RequestUri?.PathAndQuery ?? request.RequestUri?.OriginalString ?? "/";
+            builder.AppendLine($"{request.Method} {target} HTTP/{request.Version}");
+
+            var writtenHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (request.Headers.Host == null && request.RequestUri != null)
+            {
+                builder.AppendLine($"Host: {request.RequestUri.Authority}");
+                writtenHeaders.Add("Host");
+            }
+
+            foreach (var header in request.Headers)
+            {
+                builder.AppendLine($"{header.Key}: {string.Join(", ", header.Value)}");
+                writtenHeaders.Add(header.Key);
+            }
+
+            foreach (var header in _httpClient.DefaultRequestHeaders)
+            {
+                if (!writtenHeaders.Contains(header.Key))
+                {
+                    builder.AppendLine($"{header.Key}: {string.Join(", ", header.Value)}");
+                }
+            }
+
+            if (request.Content is not null)
+            {
+                foreach (var header in request.Content.Headers)
+                {
+                    builder.AppendLine($"{header.Key}: {string.Join(", ", header.Value)}");
+                }
+            }
+
+            return builder.ToString().TrimEnd();
+        }
+
+        private static string GetHttpHeaderString(HttpResponseMessage? response)
         {
             if (response == null)
                 return string.Empty;
@@ -187,24 +417,24 @@ namespace SuperDownload.Core.Requests
 
             // Status line (e.g., HTTP/1.1 200 OK)
             // 状态行（例如：HTTP/1.1 200 OK）
-            builder.AppendLine($"HTTP/{(response.Version)} {(int)response.StatusCode} {response.ReasonPhrase}");
-            builder.AppendLine();
+            builder.AppendLine($"HTTP/{response.Version} {(int)response.StatusCode} {response.ReasonPhrase}");
 
-            // Append response headers
-            // 添加响应头
-            builder.AppendLine(response.Headers.ToString());
-            builder.AppendLine();
+            // Append response headers verbatim (no redaction)
+            // 完整追加响应头（不做脱敏处理）
+            foreach (var header in response.Headers)
+            {
+                builder.AppendLine($"{header.Key}: {string.Join(", ", header.Value)}");
+            }
 
             if (response.Content is not null)
             {
-                // Append content headers
-                // 添加内容头
-                builder.AppendLine(response.Content.Headers.ToString());
-                builder.AppendLine();
-                builder.AppendLine(response.Content.ToString());
+                foreach (var header in response.Content.Headers)
+                {
+                    builder.AppendLine($"{header.Key}: {string.Join(", ", header.Value)}");
+                }
             }
 
-            return builder.ToString();
+            return builder.ToString().TrimEnd();
         }
 
         /// <summary>
@@ -238,19 +468,22 @@ namespace SuperDownload.Core.Requests
 
             // Fallback check 4: Send actual GET Range: bytes=0-0 request to test response status code.
             // 兜底检测 4：发送实际 GET Range: bytes=0-0 请求以测试服务端分片支持。
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.AcceptEncoding.ParseAdd("identity");
-            request.Headers.Range = new RangeHeaderValue(0, 0);
-
             try
             {
-                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                headerCts.CancelAfter(_headerTimeout);
+                var rangeCheckHops = new List<HttpRedirectHop>();
+                var rangeResult = await SendWithRedirectsAsync(
+                    url,
+                    HttpMethod.Get,
+                    includeRangeZeroZero: true,
+                    rangeCheckHops,
+                    initialHttpsToHttpDowngrade: false,
+                    cancellationToken).ConfigureAwait(false);
 
-                using var responseReal = await _httpClient.SendAsync(
-                    request,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    headerCts.Token).ConfigureAwait(false);
+                using var responseReal = rangeResult.Response;
+                if (rangeResult.TooManyRedirects)
+                {
+                    return false;
+                }
 
                 // If returning 206 Partial Content, Range is definitely supported
                 // 如果返回 206 Partial Content，说明绝对支持 Range

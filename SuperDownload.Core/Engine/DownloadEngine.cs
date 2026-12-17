@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
+using SuperDownload.Core.Engine.Helpers;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 using SuperDownload.Core.Persistence;
@@ -30,6 +31,7 @@ public sealed class DownloadEngine : IDisposable
     private readonly WorkerPoolScheduler _scheduler;
     private readonly ILogger<DownloadEngine> _logger;
     private readonly DownloadOption _option;
+    private readonly DownloadDiagnostics _diagnostics;
 
     private CancellationTokenSource? _cts;
     private PeriodicTimer? _metricsTimer;
@@ -88,11 +90,13 @@ public sealed class DownloadEngine : IDisposable
     public DownloadEngine(
         WorkerPoolScheduler scheduler,
         ILogger<DownloadEngine>? logger = null,
-        DownloadOption? option = null)
+        DownloadOption? option = null,
+        DownloadDiagnostics? diagnostics = null)
     {
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _logger = logger ?? NullLogger<DownloadEngine>.Instance;
         _option = option ?? new DownloadOption();
+        _diagnostics = diagnostics ?? new DownloadDiagnostics();
     }
 
     /// <summary>
@@ -124,6 +128,7 @@ public sealed class DownloadEngine : IDisposable
         if (!string.Equals(_lastMetricsTaskId, task.Id, StringComparison.Ordinal))
         {
             _scheduler.ResetWorkerMetrics();
+            _diagnostics.Reset();
             _lastMetricsTaskId = task.Id;
         }
 
@@ -236,6 +241,12 @@ public sealed class DownloadEngine : IDisposable
                 }
                 catch (RangeNotSupportedException ex)
                 {
+                    _diagnostics.Report(
+                        DiagnosticSeverity.Warning,
+                        DiagnosticKind.SingleStreamFallback,
+                        ex.Message,
+                        ex,
+                        ex.StatusCode.HasValue ? (int)ex.StatusCode.Value : null);
                     _logger.LogWarning(
                         ex,
                         "Chunked download aborted for task {TaskId} because server ignored Range (HTTP {StatusCode}); falling back to single-stream download.",
@@ -298,6 +309,11 @@ public sealed class DownloadEngine : IDisposable
                     TrySaveCheckpoint(task, task.AccumulatedElapsedMilliseconds);
                 }
 
+                _diagnostics.Report(
+                    DiagnosticSeverity.Error,
+                    DiagnosticKind.StallTimeout,
+                    stallEx.Message,
+                    stallEx);
                 _logger.LogError(stallEx, "Download task {TaskId} failed due to zero-speed stall timeout.", task.Id);
                 TransitionTo(DownloadState.Failed, stallEx.Message);
                 throw stallEx;
@@ -325,6 +341,14 @@ public sealed class DownloadEngine : IDisposable
                 TrySaveCheckpoint(task, task.AccumulatedElapsedMilliseconds);
             }
 
+            _diagnostics.Report(
+                DiagnosticSeverity.Error,
+                ClassifyEngineFailureKind(ex),
+                ex.Message,
+                ex,
+                ex is DownloadException dex && dex.StatusCode.HasValue
+                    ? (int)dex.StatusCode.Value
+                    : (ex is HttpRequestException hre && hre.StatusCode.HasValue ? (int)hre.StatusCode.Value : null));
             _logger.LogError(ex, "Download task {TaskId} failed.", task.Id);
             TransitionTo(DownloadState.Failed, ex.Message);
             throw;
@@ -652,6 +676,33 @@ public sealed class DownloadEngine : IDisposable
 
         ProgressChanged?.Invoke(this, report);
         progress?.Report(report);
+    }
+
+    private static DiagnosticKind ClassifyEngineFailureKind(Exception ex)
+    {
+        if (ex is PermissionDeniedException or InsufficientDiskSpaceException or UnauthorizedAccessException)
+        {
+            return DiagnosticKind.DiskOrPermission;
+        }
+
+        if (ex is DownloadException { Category: DownloadErrorCategory.TlsCertificateError } ||
+            RetryPolicyHelper.IsTlsCertificateError(ex))
+        {
+            return DiagnosticKind.TlsError;
+        }
+
+        if (ex is DownloadException
+            {
+                Category: DownloadErrorCategory.FatalClientError
+                    or DownloadErrorCategory.ProtocolViolation
+                    or DownloadErrorCategory.RedirectError
+                    or DownloadErrorCategory.ResourceChanged
+            } || ex is DownloadException { StatusCode: not null })
+        {
+            return DiagnosticKind.FatalHttp;
+        }
+
+        return DiagnosticKind.Other;
     }
 
     private void StopProgressReporting()

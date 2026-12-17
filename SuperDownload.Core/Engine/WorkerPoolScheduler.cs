@@ -24,9 +24,11 @@ namespace SuperDownload.Core.Engine
         private readonly CancellationTokenSource _cancellationTokenSource = new();
         private readonly DownloadOption _downloadOption;
         private readonly ILogger<WorkerPoolScheduler> _logger;
+        private readonly DownloadDiagnostics _diagnostics;
         private readonly long _effectiveMinStealChunkSize;
 
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
+        private readonly ConcurrentDictionary<int, byte> _reportedFirstResponses = new();
         private readonly object _signalLock = new();
         private TaskCompletionSource _workSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly object _throttleLock = new();
@@ -63,11 +65,13 @@ namespace SuperDownload.Core.Engine
         public WorkerPoolScheduler(
             HttpClient? httpClient = null,
             DownloadOption? downloadOption = null,
-            ILogger<WorkerPoolScheduler>? logger = null)
+            ILogger<WorkerPoolScheduler>? logger = null,
+            DownloadDiagnostics? diagnostics = null)
         {
             _httpClient = httpClient ?? new HttpClient();
             _downloadOption = downloadOption ?? new DownloadOption();
             _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
+            _diagnostics = diagnostics ?? new DownloadDiagnostics();
 
             _maxWorkers = Math.Max(1, _downloadOption.MaxDegreeOfParallelism);
             _bufferSize = Math.Max(4096, _downloadOption.BufferSize);
@@ -100,6 +104,7 @@ namespace SuperDownload.Core.Engine
         /// </summary>
         public void ResetWorkerMetrics()
         {
+            _reportedFirstResponses.Clear();
             for (int i = 0; i < _workerMetrics.Length; i++)
             {
                 _workerMetrics[i].Reset();
@@ -297,10 +302,12 @@ namespace SuperDownload.Core.Engine
 
             try
             {
-                return await _httpClient.SendAsync(
+                var response = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     headerCts.Token).ConfigureAwait(false);
+                _diagnostics.ObserveStatus((int)response.StatusCode);
+                return response;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && headerCts.IsCancellationRequested)
             {
@@ -415,14 +422,17 @@ namespace SuperDownload.Core.Engine
                                                RetryPolicyHelper.ShouldRetryOnTransient(ex))
                     {
                         TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
-                        if (ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex))
+                        bool isRateLimited = ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex);
+                        if (isRateLimited)
                         {
                             NotifyRateLimited(retryAfter);
                         }
 
+                        bool downgradedToHttp11 = false;
                         if (!forceHttp11 && RetryPolicyHelper.ShouldFallbackToHttp11(ex))
                         {
                             forceHttp11 = true;
+                            downgradedToHttp11 = true;
                             _logger.LogWarning(
                                 ex,
                                 "Single-stream download for task {TaskId} encountered HTTP/2+ protocol error; downgrading retries to HTTP/1.1.",
@@ -430,6 +440,15 @@ namespace SuperDownload.Core.Engine
                         }
 
                         TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
+                        var retryKind = isRateLimited
+                            ? DiagnosticKind.RateLimited
+                            : (downgradedToHttp11 ? DiagnosticKind.Http11Fallback : DiagnosticKind.ChunkRetry);
+                        _diagnostics.Report(
+                            DiagnosticSeverity.Warning,
+                            retryKind,
+                            $"Single-stream retry {retryCount}/{_downloadOption.MaxConsecutiveRetries} in {delay.TotalSeconds:F1}s: {ex.Message}",
+                            ex,
+                            TryExtractStatusCode(ex));
                         _logger.LogWarning(
                             ex,
                             "Single-stream download failed for task {TaskId}, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
@@ -572,6 +591,16 @@ namespace SuperDownload.Core.Engine
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Worker #{WorkerId} failed on Chunk #{ChunkIndex}.", workerId, task.Chunk.Index);
+                if (ex is not RangeNotSupportedException)
+                {
+                    _diagnostics.Report(
+                        DiagnosticSeverity.Error,
+                        ClassifyChunkFailureKind(ex),
+                        $"Chunk #{task.Chunk.Index} failed: {ex.Message}",
+                        ex,
+                        TryExtractStatusCode(ex),
+                        task.Chunk.Index);
+                }
                 if (task.JobTracker != null)
                 {
                     task.JobTracker.FailChunk(task.Chunk, ex);
@@ -613,14 +642,17 @@ namespace SuperDownload.Core.Engine
                     task.Chunk.LastErrorMessage = ex.Message;
 
                     TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
-                    if (ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex))
+                    bool isRateLimited = ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex);
+                    if (isRateLimited)
                     {
                         NotifyRateLimited(retryAfter);
                     }
 
+                    bool downgradedToHttp11 = false;
                     if (!forceHttp11 && RetryPolicyHelper.ShouldFallbackToHttp11(ex))
                     {
                         forceHttp11 = true;
+                        downgradedToHttp11 = true;
                         _logger.LogWarning(
                             ex,
                             "Chunk #{ChunkIndex} encountered HTTP/2+ protocol error or HTTP 421; downgrading retries to HTTP/1.1.",
@@ -628,6 +660,16 @@ namespace SuperDownload.Core.Engine
                     }
 
                     TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
+                    var retryKind = isRateLimited
+                        ? DiagnosticKind.RateLimited
+                        : (downgradedToHttp11 ? DiagnosticKind.Http11Fallback : DiagnosticKind.ChunkRetry);
+                    _diagnostics.Report(
+                        DiagnosticSeverity.Warning,
+                        retryKind,
+                        $"Chunk #{task.Chunk.Index} retry {retryCount}/{_downloadOption.MaxConsecutiveRetries} in {delay.TotalSeconds:F1}s: {ex.Message}",
+                        ex,
+                        TryExtractStatusCode(ex),
+                        task.Chunk.Index);
                     _logger.LogWarning(
                         ex,
                         "Chunk #{ChunkIndex} transient failure, retrying in {DelaySeconds:F1}s (attempt {Attempt}/{MaxRetries}).",
@@ -678,6 +720,14 @@ namespace SuperDownload.Core.Engine
             }
 
             using var response = await SendWithHeaderTimeoutAsync(request, cancellationToken).ConfigureAwait(false);
+            if (_reportedFirstResponses.TryAdd(task.Chunk.Index, 0))
+            {
+                _diagnostics.ReportChunkFirstResponse(
+                    task.Chunk.Index,
+                    (int)response.StatusCode,
+                    response.Content.Headers.ContentRange?.ToString(),
+                    response.Version);
+            }
 
             var parentTask = task.JobTracker?.Task;
             RetryPolicyHelper.ValidateChunkResponse(
@@ -735,6 +785,40 @@ namespace SuperDownload.Core.Engine
                 task.Chunk.AdvanceProgress(bytesToWrite);
                 Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, bytesToWrite);
             }
+        }
+
+        private static int? TryExtractStatusCode(Exception ex) => ex switch
+        {
+            DownloadException dex when dex.StatusCode.HasValue => (int)dex.StatusCode.Value,
+            HttpRequestException hre when hre.StatusCode.HasValue => (int)hre.StatusCode.Value,
+            _ => null
+        };
+
+        private static DiagnosticKind ClassifyChunkFailureKind(Exception ex)
+        {
+            if (ex is PermissionDeniedException or InsufficientDiskSpaceException or UnauthorizedAccessException)
+            {
+                return DiagnosticKind.DiskOrPermission;
+            }
+
+            if (ex is DownloadException { Category: DownloadErrorCategory.TlsCertificateError } ||
+                RetryPolicyHelper.IsTlsCertificateError(ex))
+            {
+                return DiagnosticKind.TlsError;
+            }
+
+            if (ex is DownloadException
+                {
+                    Category: DownloadErrorCategory.FatalClientError
+                        or DownloadErrorCategory.ProtocolViolation
+                        or DownloadErrorCategory.RedirectError
+                        or DownloadErrorCategory.ResourceChanged
+                })
+            {
+                return DiagnosticKind.FatalHttp;
+            }
+
+            return DiagnosticKind.ChunkFailed;
         }
 
         private sealed class WorkerMetricSlot

@@ -28,6 +28,11 @@ public class HttpHeadRequestItem
     public string? ErrorMessage { get; init; }
 
     public string? HttpHeadersString { get; init; }
+    public string? RequestHeadersString { get; init; }
+    public Version? HttpVersion { get; init; }
+    public IReadOnlyList<HttpRedirectHop> RedirectHops { get; init; } = [];
+    public int RedirectCount => RedirectHops.Count;
+    public bool HasHttpsToHttpDowngrade { get; init; }
     public HttpResponseMessage? HttpRawResponseMessage { get; init; }
 
     public string FileSize => Helpers.FileHelper.ToReadableFileSize(ContentLength);

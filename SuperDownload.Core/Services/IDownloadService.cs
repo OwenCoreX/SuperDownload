@@ -1,3 +1,5 @@
+using SuperDownload.Core.Engine;
+using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 
 namespace SuperDownload.Core.Services
@@ -33,6 +35,12 @@ namespace SuperDownload.Core.Services
         int ActiveWorkers { get; }
 
         /// <summary>
+        /// Thread-safe diagnostics collector capturing warnings, errors, HTTP status codes, and chunk responses.
+        /// 线程安全诊断收集器，记录警告、错误、HTTP 状态码与分块响应信息。
+        /// </summary>
+        DownloadDiagnostics Diagnostics { get; }
+
+        /// <summary>
         /// Raised whenever the download task transitions between lifecycle states.
         /// 当下载任务在不同生命周期状态之间切换时触发。
         /// </summary>
@@ -51,11 +59,29 @@ namespace SuperDownload.Core.Services
         event EventHandler<WorkStealEventArgs>? WorkStolen;
 
         /// <summary>
+        /// Probes remote file metadata via HTTP HEAD (with manual redirect tracing and GET Range fallback).
+        /// 通过 HTTP HEAD 探测远端文件元数据（支持手动重定向追踪与 GET Range 降级）。
+        /// </summary>
+        Task<HttpHeadRequestItem> ProbeAsync(
+            string url,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Probes remote file metadata via HTTP HEAD and constructs a ready-to-run DownloadTask.
         /// 通过 HTTP HEAD 探测远端文件元数据，并构建可直接启动的 DownloadTask。
         /// </summary>
         Task<DownloadTask> PrepareTaskAsync(
             string url,
+            string destinationDirectory,
+            string? customFileName = null,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Constructs a ready-to-run DownloadTask from a previously obtained probe result.
+        /// 根据已获取的探测结果构建可直接启动的 DownloadTask。
+        /// </summary>
+        Task<DownloadTask> PrepareTaskAsync(
+            HttpHeadRequestItem probe,
             string destinationDirectory,
             string? customFileName = null,
             CancellationToken cancellationToken = default);
@@ -102,6 +128,22 @@ namespace SuperDownload.Core.Services
         /// 异步计算已下载文件的 SHA-256 校验和。
         /// </summary>
         Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Computes multiple checksums of a downloaded file in a single sequential pass.
+        /// 在单次顺序读取中同时计算已下载文件的多种校验和。
+        /// </summary>
+        Task<IReadOnlyList<HashResult>> ComputeHashesAsync(
+            string filePath,
+            IReadOnlyList<string> algorithms,
+            IProgress<double>? progress = null,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Returns the number of completed chunks and total chunks for the current task.
+        /// 返回当前任务的已完成分块数与总分块数。
+        /// </summary>
+        (int Completed, int Total) GetChunkProgress();
 
         /// <summary>
         /// Returns a snapshot of per-worker download, chunk completion, work-stealing, and active duration statistics.
