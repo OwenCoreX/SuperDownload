@@ -1,0 +1,1061 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using SuperDownload.ConsoleApp.Configuration;
+using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.Core.Models;
+
+namespace SuperDownload.ConsoleApp.Ui
+{
+    /// <summary>
+    /// User decision returned by <see cref="ConfirmScreen"/>.
+    /// <see cref="ConfirmScreen"/> 返回的用户确认操作。
+    /// </summary>
+    public enum ConfirmAction
+    {
+        Start,
+        Cancel,
+        Retry
+    }
+
+    /// <summary>
+    /// Result of <see cref="ConfirmScreen.Show"/>, containing the chosen action and finalized file name.
+    /// <see cref="ConfirmScreen.Show"/> 的返回结果，包含用户操作与最终确认的文件名。
+    /// </summary>
+    public sealed record ConfirmResult(ConfirmAction Action, string FileName);
+
+    /// <summary>
+    /// Interactive htop-style pre-download confirmation screen with inline filename editing,
+    /// expandable URL/redirect chain inspection, and structured error advice on probe failure.
+    /// 交互式 htop 风格下载确认界面，支持内联重命名、可展开 URL/重定向链以及探测失败错误诊断。
+    /// </summary>
+    public static class ConfirmScreen
+    {
+        private static readonly HashSet<char> InvalidFileNameChars = new(Path.GetInvalidFileNameChars());
+
+        private abstract record ScreenEvent;
+        private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
+        private sealed record MouseScreenEvent(ConsoleMouseClick Click) : ScreenEvent;
+        private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
+
+        private sealed class RenderState
+        {
+            public string CurrentFileName { get; set; } = string.Empty;
+            public string OriginalExtension { get; init; } = string.Empty;
+            public bool Expanded { get; set; }
+            public bool IsEditingFileName { get; set; }
+            public string EditBuffer { get; set; } = string.Empty;
+            public int EditCursor { get; set; }
+            public int ScrollOffset { get; set; }
+            public int FileNameContentLineIndex { get; set; } = -1;
+            public int ContentStartRow { get; set; } = 1;
+            public int ContentViewportRows { get; set; }
+            public int TotalContentLines { get; set; }
+            public int BottomBarStartRow { get; set; }
+            public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
+        }
+
+        public static ConfirmResult Show(
+            HttpHeadRequestItem probe,
+            string saveDirectory,
+            string initialFileName,
+            ConsoleAppSettings settings,
+            ConsoleStrings strings,
+            bool readOnlyFileName = false,
+            double? resumeProgressPercent = null,
+            int estimatedChunkCount = 0)
+        {
+            ArgumentNullException.ThrowIfNull(probe);
+            ArgumentNullException.ThrowIfNull(settings);
+            ArgumentNullException.ThrowIfNull(strings);
+
+            string safeInitialName = SanitizeFileName(initialFileName);
+            if (string.IsNullOrWhiteSpace(safeInitialName))
+            {
+                safeInitialName = "download.bin";
+            }
+
+            if (Console.IsInputRedirected || Console.IsOutputRedirected)
+            {
+                return new ConfirmResult(ConfirmAction.Start, safeInitialName);
+            }
+
+            var state = new RenderState
+            {
+                CurrentFileName = safeInitialName,
+                OriginalExtension = Path.GetExtension(safeInitialName)
+            };
+
+            using var events = new BlockingCollection<ScreenEvent>();
+            using var input = new ConsoleInput();
+
+            input.KeyPressed += k => TryAddEvent(events, new KeyScreenEvent(k));
+            input.MouseClicked += m => TryAddEvent(events, new MouseScreenEvent(m));
+            input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
+
+            bool previousCursorVisible = true;
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    previousCursorVisible = Console.CursorVisible;
+                }
+
+                Console.CursorVisible = false;
+            }
+            catch
+            {
+                // Ignore cursor visibility failures on unsupported terminals.
+            }
+
+            input.Start();
+
+            try
+            {
+                ClearConsoleSafe();
+                Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+
+                while (true)
+                {
+                    ScreenEvent ev = events.Take();
+
+                    if (ev is ResizeScreenEvent)
+                    {
+                        ClearConsoleSafe();
+                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        continue;
+                    }
+
+                    if (ev is MouseScreenEvent mouseEv)
+                    {
+                        ConfirmResult? mouseResult = HandleMouseClick(
+                            mouseEv.Click,
+                            probe,
+                            readOnlyFileName,
+                            state);
+
+                        if (mouseResult != null)
+                        {
+                            return mouseResult;
+                        }
+
+                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        continue;
+                    }
+
+                    if (ev is KeyScreenEvent keyEv)
+                    {
+                        ConfirmResult? keyResult = HandleKeyPress(
+                            keyEv.Key,
+                            probe,
+                            readOnlyFileName,
+                            state);
+
+                        if (keyResult != null)
+                        {
+                            return keyResult;
+                        }
+
+                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                    }
+                }
+            }
+            finally
+            {
+                try
+                {
+                    Console.ResetColor();
+                    Console.CursorVisible = previousCursorVisible;
+                }
+                catch
+                {
+                    // Ignore cleanup failures.
+                }
+            }
+        }
+
+        private static ConfirmResult? HandleMouseClick(
+            ConsoleMouseClick click,
+            HttpHeadRequestItem probe,
+            bool readOnlyFileName,
+            RenderState state)
+        {
+            if (!click.IsLeftButton)
+            {
+                return null;
+            }
+
+            // Check bottom htop bar hitboxes first
+            int barRowOffset = click.Y - state.BottomBarStartRow;
+            if (barRowOffset >= 0)
+            {
+                foreach (HtopHitbox hb in state.Hitboxes)
+                {
+                    if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
+                    {
+                        return ExecuteAction(hb.ActionId, probe, readOnlyFileName, state);
+                    }
+                }
+            }
+
+            // Clicking on the filename row enters inline edit mode
+            if (!state.IsEditingFileName &&
+                probe.IsSuccess &&
+                !readOnlyFileName &&
+                state.FileNameContentLineIndex >= 0)
+            {
+                int fileNameScreenRow = state.ContentStartRow + (state.FileNameContentLineIndex - state.ScrollOffset);
+                if (click.Y == fileNameScreenRow &&
+                    click.Y >= state.ContentStartRow &&
+                    click.Y < state.ContentStartRow + state.ContentViewportRows)
+                {
+                    EnterEditMode(state);
+                }
+            }
+
+            return null;
+        }
+
+        private static ConfirmResult? HandleKeyPress(
+            ConsoleKeyEvent key,
+            HttpHeadRequestItem probe,
+            bool readOnlyFileName,
+            RenderState state)
+        {
+            if (state.IsEditingFileName)
+            {
+                HandleEditKey(key, state);
+                return null;
+            }
+
+            if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
+            {
+                return new ConfirmResult(ConfirmAction.Cancel, state.CurrentFileName);
+            }
+
+            switch (key.ConsoleKey)
+            {
+                case ConsoleKey.Enter:
+                    if (probe.IsSuccess)
+                    {
+                        return new ConfirmResult(ConfirmAction.Start, state.CurrentFileName);
+                    }
+
+                    return null;
+
+                case ConsoleKey.Escape:
+                    return new ConfirmResult(ConfirmAction.Cancel, state.CurrentFileName);
+
+                case ConsoleKey.R:
+                    if (!probe.IsSuccess)
+                    {
+                        return new ConfirmResult(ConfirmAction.Retry, state.CurrentFileName);
+                    }
+
+                    return null;
+
+                case ConsoleKey.F2:
+                    if (probe.IsSuccess && !readOnlyFileName)
+                    {
+                        EnterEditMode(state);
+                    }
+
+                    return null;
+
+                case ConsoleKey.E:
+                    state.Expanded = !state.Expanded;
+                    state.ScrollOffset = 0;
+                    return null;
+
+                case ConsoleKey.UpArrow:
+                    state.ScrollOffset = Math.Max(0, state.ScrollOffset - 1);
+                    return null;
+
+                case ConsoleKey.DownArrow:
+                    state.ScrollOffset = Math.Min(GetMaxScroll(state), state.ScrollOffset + 1);
+                    return null;
+
+                case ConsoleKey.PageUp:
+                    state.ScrollOffset = Math.Max(0, state.ScrollOffset - Math.Max(1, state.ContentViewportRows - 1));
+                    return null;
+
+                case ConsoleKey.PageDown:
+                    state.ScrollOffset = Math.Min(GetMaxScroll(state), state.ScrollOffset + Math.Max(1, state.ContentViewportRows - 1));
+                    return null;
+
+                default:
+                    return null;
+            }
+        }
+
+        private static ConfirmResult? ExecuteAction(
+            string actionId,
+            HttpHeadRequestItem probe,
+            bool readOnlyFileName,
+            RenderState state)
+        {
+            switch (actionId)
+            {
+                case "start":
+                    return probe.IsSuccess ? new ConfirmResult(ConfirmAction.Start, state.CurrentFileName) : null;
+
+                case "cancel":
+                    return new ConfirmResult(ConfirmAction.Cancel, state.CurrentFileName);
+
+                case "retry":
+                    return new ConfirmResult(ConfirmAction.Retry, state.CurrentFileName);
+
+                case "rename":
+                    if (probe.IsSuccess && !readOnlyFileName)
+                    {
+                        EnterEditMode(state);
+                    }
+
+                    return null;
+
+                case "expand":
+                    state.Expanded = !state.Expanded;
+                    state.ScrollOffset = 0;
+                    return null;
+
+                case "edit_confirm":
+                    CommitEdit(state);
+                    return null;
+
+                case "edit_cancel":
+                    CancelEdit(state);
+                    return null;
+
+                default:
+                    return null;
+            }
+        }
+
+        private static void EnterEditMode(RenderState state)
+        {
+            state.IsEditingFileName = true;
+            state.EditBuffer = state.CurrentFileName;
+
+            // Place cursor right before the file extension (e.g. before ".iso").
+            // 将光标定位到扩展名之前（例如 ".iso" 之前）。
+            string ext = Path.GetExtension(state.EditBuffer);
+            if (!string.IsNullOrEmpty(ext) && state.EditBuffer.Length > ext.Length)
+            {
+                state.EditCursor = state.EditBuffer.Length - ext.Length;
+            }
+            else
+            {
+                state.EditCursor = state.EditBuffer.Length;
+            }
+        }
+
+        private static void CommitEdit(RenderState state)
+        {
+            string sanitized = SanitizeFileName(state.EditBuffer).Trim();
+            if (!string.IsNullOrWhiteSpace(sanitized))
+            {
+                state.CurrentFileName = sanitized;
+            }
+
+            state.IsEditingFileName = false;
+        }
+
+        private static void CancelEdit(RenderState state)
+        {
+            state.IsEditingFileName = false;
+            state.EditBuffer = state.CurrentFileName;
+        }
+
+        private static void HandleEditKey(ConsoleKeyEvent key, RenderState state)
+        {
+            switch (key.ConsoleKey)
+            {
+                case ConsoleKey.Enter:
+                    CommitEdit(state);
+                    return;
+
+                case ConsoleKey.Escape:
+                    CancelEdit(state);
+                    return;
+
+                case ConsoleKey.LeftArrow:
+                    state.EditCursor = Math.Max(0, state.EditCursor - 1);
+                    return;
+
+                case ConsoleKey.RightArrow:
+                    state.EditCursor = Math.Min(state.EditBuffer.Length, state.EditCursor + 1);
+                    return;
+
+                case ConsoleKey.Home:
+                    state.EditCursor = 0;
+                    return;
+
+                case ConsoleKey.End:
+                    state.EditCursor = state.EditBuffer.Length;
+                    return;
+
+                case ConsoleKey.Backspace:
+                    if (state.EditCursor > 0 && state.EditBuffer.Length > 0)
+                    {
+                        state.EditBuffer = state.EditBuffer.Remove(state.EditCursor - 1, 1);
+                        state.EditCursor--;
+                    }
+
+                    return;
+
+                case ConsoleKey.Delete:
+                    if (state.EditCursor < state.EditBuffer.Length)
+                    {
+                        state.EditBuffer = state.EditBuffer.Remove(state.EditCursor, 1);
+                    }
+
+                    return;
+
+                default:
+                    char ch = key.UnicodeChar;
+                    if (!key.Ctrl && !key.Alt && ch >= 0x20 && !char.IsControl(ch) && !InvalidFileNameChars.Contains(ch))
+                    {
+                        state.EditBuffer = state.EditBuffer.Insert(state.EditCursor, ch.ToString());
+                        state.EditCursor++;
+                    }
+
+                    return;
+            }
+        }
+
+        private static void Render(
+            HttpHeadRequestItem probe,
+            string saveDirectory,
+            ConsoleAppSettings settings,
+            ConsoleStrings strings,
+            bool readOnlyFileName,
+            double? resumeProgressPercent,
+            int estimatedChunkCount,
+            RenderState state)
+        {
+            GetWindowSize(out int width, out int height);
+
+            // 1. Top title bar
+            AnsiWriter.WriteAt(0, 0, HtopBar.Title(strings.ConfirmScreenTitle, width), width, padRight: true);
+
+            // 2. Bottom htop bar items
+            List<HtopItem> barItems = BuildBarItems(probe, readOnlyFileName, state, strings);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
+
+            int barHeight = Math.Max(1, barRows.Count);
+            int bottomBarStartRow = Math.Max(2, height - barHeight);
+            int contentStartRow = 1;
+            int contentViewportRows = Math.Max(1, bottomBarStartRow - contentStartRow);
+
+            state.ContentStartRow = contentStartRow;
+            state.ContentViewportRows = contentViewportRows;
+            state.BottomBarStartRow = bottomBarStartRow;
+            state.Hitboxes = hitboxes;
+
+            // 3. Build content lines
+            int contentWidth = Math.Max(20, width - 2); // reserve 1 col left padding + 1 col right scrollbar
+            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(
+                probe,
+                saveDirectory,
+                settings,
+                strings,
+                readOnlyFileName,
+                resumeProgressPercent,
+                estimatedChunkCount,
+                contentWidth,
+                state);
+
+            state.TotalContentLines = lines.Count;
+            int maxScroll = GetMaxScroll(state);
+            state.ScrollOffset = Math.Clamp(state.ScrollOffset, 0, maxScroll);
+
+            // 4. Render visible content rows with optional scrollbar
+            bool showScrollbar = lines.Count > contentViewportRows;
+            int thumbStart = 0;
+            int thumbSize = contentViewportRows;
+            if (showScrollbar)
+            {
+                thumbSize = Math.Max(1, (int)Math.Round((double)contentViewportRows * contentViewportRows / lines.Count));
+                thumbStart = maxScroll > 0
+                    ? (int)Math.Round((double)state.ScrollOffset / maxScroll * (contentViewportRows - thumbSize))
+                    : 0;
+            }
+
+            for (int r = 0; r < contentViewportRows; r++)
+            {
+                int screenRow = contentStartRow + r;
+                int lineIdx = state.ScrollOffset + r;
+
+                if (lineIdx < lines.Count)
+                {
+                    var rowSegs = new List<ColoredSegment>(lines[lineIdx].Count + 1)
+                    {
+                        new(" ")
+                    };
+                    rowSegs.AddRange(lines[lineIdx]);
+                    AnsiWriter.WriteAt(0, screenRow, rowSegs, width - 1, padRight: true);
+                }
+                else
+                {
+                    AnsiWriter.ClearRow(screenRow, width - 1);
+                }
+
+                if (showScrollbar)
+                {
+                    bool isThumb = r >= thumbStart && r < thumbStart + thumbSize;
+                    AnsiWriter.WriteAt(
+                        width - 1,
+                        screenRow,
+                        [
+                            new ColoredSegment(
+                                isThumb ? "█" : "│",
+                                Fg: isThumb ? UiColors.HtopCyan : UiColors.DarkGray,
+                                FallbackFg: isThumb ? ConsoleColor.Cyan : ConsoleColor.DarkGray)
+                        ],
+                        1);
+                }
+                else
+                {
+                    AnsiWriter.WriteAt(width - 1, screenRow, [new ColoredSegment(" ")], 1);
+                }
+            }
+
+            // 5. Render bottom htop bar
+            for (int i = 0; i < barRows.Count; i++)
+            {
+                int row = bottomBarStartRow + i;
+                if (row < height)
+                {
+                    AnsiWriter.WriteAt(0, row, barRows[i], width, padRight: true);
+                }
+            }
+        }
+
+        private static List<HtopItem> BuildBarItems(
+            HttpHeadRequestItem probe,
+            bool readOnlyFileName,
+            RenderState state,
+            ConsoleStrings strings)
+        {
+            if (state.IsEditingFileName)
+            {
+                return
+                [
+                    new HtopItem("Enter", strings.ConfirmBarConfirmEdit, "edit_confirm", Enabled: true),
+                    new HtopItem("Esc", strings.ConfirmBarCancelEdit, "edit_cancel", Enabled: true)
+                ];
+            }
+
+            string expandLabel = state.Expanded ? strings.ConfirmBarCollapse : strings.ConfirmBarExpand;
+
+            if (!probe.IsSuccess)
+            {
+                return
+                [
+                    new HtopItem("R", strings.ConfirmBarRetry, "retry", Enabled: true),
+                    new HtopItem("E", expandLabel, "expand", Enabled: true),
+                    new HtopItem("Esc", strings.ConfirmBarBack, "cancel", Enabled: true)
+                ];
+            }
+
+            var items = new List<HtopItem>
+            {
+                new("Enter", strings.ConfirmBarStart, "start", Enabled: true)
+            };
+
+            if (!readOnlyFileName)
+            {
+                items.Add(new HtopItem("F2", strings.ConfirmBarRename, "rename", Enabled: true));
+            }
+
+            items.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
+            items.Add(new HtopItem("Esc", strings.ConfirmBarCancel, "cancel", Enabled: true));
+            return items;
+        }
+
+        private static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
+            HttpHeadRequestItem probe,
+            string saveDirectory,
+            ConsoleAppSettings settings,
+            ConsoleStrings strings,
+            bool readOnlyFileName,
+            double? resumeProgressPercent,
+            int estimatedChunkCount,
+            int width,
+            RenderState state)
+        {
+            var lines = new List<IReadOnlyList<ColoredSegment>>
+            {
+                Array.Empty<ColoredSegment>()
+            };
+
+            int labelColWidth = strings.IsZhCn ? 14 : 18;
+            int valueWidth = Math.Max(16, width - labelColWidth - 2);
+
+            // URL
+            string url = probe.Url ?? string.Empty;
+            bool urlNeedsEllipsis = TextWidth.Measure(url) > valueWidth;
+            string hint = state.Expanded ? strings.ConfirmCollapseHint : strings.ConfirmExpandHint;
+            bool showExpandHint = urlNeedsEllipsis || probe.RedirectCount > 0;
+
+            if (state.Expanded)
+            {
+                AddWrappedField(lines, strings.ConfirmLabelUrl, url, labelColWidth, valueWidth, UiColors.Cyan, ConsoleColor.Cyan, showExpandHint ? hint : null);
+            }
+            else
+            {
+                int urlBudget = showExpandHint ? Math.Max(10, valueWidth - TextWidth.Measure(hint) - 1) : valueWidth;
+                string displayedUrl = TextWidth.Ellipsize(url, urlBudget);
+                var urlSegs = new List<ColoredSegment>
+                {
+                    MakeLabel(strings.ConfirmLabelUrl, labelColWidth),
+                    new(displayedUrl, Fg: UiColors.Cyan, FallbackFg: ConsoleColor.Cyan)
+                };
+                if (showExpandHint)
+                {
+                    urlSegs.Add(new ColoredSegment(" " + hint, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                }
+
+                lines.Add(urlSegs);
+            }
+
+            // Redirects (when > 0)
+            if (probe.RedirectCount > 0)
+            {
+                string chain = BuildRedirectChainText(probe);
+                string summary = strings.ConfirmRedirectCountSummary(probe.RedirectCount, chain);
+                var redirectSegs = new List<ColoredSegment>
+                {
+                    MakeLabel(strings.ConfirmLabelRedirects, labelColWidth),
+                    new(TextWidth.Ellipsize(summary, valueWidth), Fg: UiColors.Yellow, FallbackFg: ConsoleColor.Yellow)
+                };
+                lines.Add(redirectSegs);
+
+                if (probe.HasHttpsToHttpDowngrade)
+                {
+                    lines.Add(
+                    [
+                        new ColoredSegment(new string(' ', labelColWidth + 2)),
+                        new ColoredSegment(strings.ConfirmHttpsDowngradeWarning, Fg: UiColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                    ]);
+                }
+
+                if (state.Expanded)
+                {
+                    for (int i = 0; i < probe.RedirectHops.Count; i++)
+                    {
+                        HttpRedirectHop hop = probe.RedirectHops[i];
+                        string hopText = $"#{i + 1} [{hop.StatusCode}] {hop.FromUrl} -> {hop.ToUrl}";
+                        int hopWrapWidth = Math.Max(16, valueWidth - 2);
+                        IReadOnlyList<string> wrappedHop = TextWidth.Wrap(hopText, hopWrapWidth);
+                        foreach (string wLine in wrappedHop)
+                        {
+                            lines.Add(
+                            [
+                                new ColoredSegment(new string(' ', labelColWidth + 4)),
+                                new ColoredSegment(wLine, Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray)
+                            ]);
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(probe.FinalUrl))
+                {
+                    if (state.Expanded)
+                    {
+                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, probe.FinalUrl, labelColWidth, valueWidth, UiColors.Blue, ConsoleColor.Blue);
+                    }
+                    else
+                    {
+                        lines.Add(
+                        [
+                            MakeLabel(strings.ConfirmLabelFinalUrl, labelColWidth),
+                            new ColoredSegment(TextWidth.Ellipsize(probe.FinalUrl, valueWidth), Fg: UiColors.Blue, FallbackFg: ConsoleColor.Blue)
+                        ]);
+                    }
+                }
+            }
+
+            // File Name (interactive inline edit)
+            state.FileNameContentLineIndex = lines.Count;
+            if (state.IsEditingFileName)
+            {
+                lines.Add(BuildInlineEditorRow(strings.ConfirmLabelFileName, labelColWidth, valueWidth, state, strings));
+            }
+            else
+            {
+                var fnSegs = new List<ColoredSegment>
+                {
+                    MakeLabel(strings.ConfirmLabelFileName, labelColWidth),
+                    new(TextWidth.Ellipsize(state.CurrentFileName, Math.Max(8, valueWidth - 3)), Fg: UiColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green)
+                };
+
+                if (!readOnlyFileName && probe.IsSuccess)
+                {
+                    fnSegs.Add(new ColoredSegment(" ✎", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
+                }
+
+                lines.Add(fnSegs);
+            }
+
+            // Extension removed warning
+            string activeFileNameForChecks = state.IsEditingFileName ? SanitizeFileName(state.EditBuffer).Trim() : state.CurrentFileName;
+            if (!readOnlyFileName &&
+                !string.IsNullOrEmpty(state.OriginalExtension) &&
+                !string.IsNullOrEmpty(activeFileNameForChecks) &&
+                string.IsNullOrEmpty(Path.GetExtension(activeFileNameForChecks)))
+            {
+                string warn = strings.ConfirmExtensionRemovedWarning(state.OriginalExtension);
+                foreach (string wLine in TextWidth.Wrap(warn, valueWidth))
+                {
+                    lines.Add(
+                    [
+                        new ColoredSegment(new string(' ', labelColWidth + 2)),
+                        new ColoredSegment(wLine, Fg: UiColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                    ]);
+                }
+            }
+
+            // Existing duplicate file notice
+            if (!readOnlyFileName &&
+                !resumeProgressPercent.HasValue &&
+                !string.IsNullOrWhiteSpace(saveDirectory) &&
+                !string.IsNullOrWhiteSpace(activeFileNameForChecks))
+            {
+                try
+                {
+                    string candidatePath = Path.Combine(saveDirectory, activeFileNameForChecks);
+                    if (File.Exists(candidatePath))
+                    {
+                        foreach (string nLine in TextWidth.Wrap(strings.ConfirmDuplicateAutoRenameNotice, valueWidth))
+                        {
+                            lines.Add(
+                            [
+                                new ColoredSegment(new string(' ', labelColWidth + 2)),
+                                new ColoredSegment(nLine, Fg: UiColors.Yellow, FallbackFg: ConsoleColor.Yellow)
+                            ]);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore invalid path checks while user is mid-edit.
+                }
+            }
+
+            // Size
+            string sizeText = probe.ContentLength.HasValue && probe.ContentLength.Value >= 0
+                ? $"{probe.FileSize} {strings.ConfirmBytesSuffix(probe.ContentLength.Value)}"
+                : strings.UnknownSize;
+            AddSimpleField(lines, strings.ConfirmLabelSize, sizeText, labelColWidth, valueWidth, UiColors.White, ConsoleColor.White, bold: true);
+
+            // MIME
+            AddSimpleField(lines, strings.ConfirmLabelMime, string.IsNullOrWhiteSpace(probe.MimeType) ? "-" : probe.MimeType, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+
+            // ETag
+            AddSimpleField(lines, strings.ConfirmLabelETag, string.IsNullOrWhiteSpace(probe.ETag) ? "-" : probe.ETag, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+
+            // Last Modified (local time)
+            string lastModText = probe.LastModified.HasValue
+                ? probe.LastModified.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss (zzz)")
+                : "-";
+            AddSimpleField(lines, strings.ConfirmLabelLastModified, lastModText, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+
+            // Downloadable
+            AddSimpleField(
+                lines,
+                strings.ConfirmLabelDownloadable,
+                probe.IsDownloadable ? strings.ConfirmYes : strings.ConfirmNo,
+                labelColWidth,
+                valueWidth,
+                probe.IsDownloadable ? UiColors.Green : UiColors.Orange,
+                probe.IsDownloadable ? ConsoleColor.Green : ConsoleColor.Yellow,
+                bold: true);
+
+            // Range / Resume support
+            AddSimpleField(
+                lines,
+                strings.ConfirmLabelRangeSupport,
+                probe.SupportsRange ? strings.ConfirmRangeSupported(estimatedChunkCount) : strings.ConfirmRangeNotSupported,
+                labelColWidth,
+                valueWidth,
+                probe.SupportsRange ? UiColors.Green : UiColors.Yellow,
+                probe.SupportsRange ? ConsoleColor.Green : ConsoleColor.Yellow);
+
+            // Resume progress (if resuming)
+            if (resumeProgressPercent.HasValue)
+            {
+                AddSimpleField(
+                    lines,
+                    strings.ConfirmLabelResumeProgress,
+                    $"{Math.Clamp(resumeProgressPercent.Value, 0.0, 100.0):F2}%",
+                    labelColWidth,
+                    valueWidth,
+                    UiColors.Cyan,
+                    ConsoleColor.Cyan,
+                    bold: true);
+            }
+
+            // Save Directory
+            AddSimpleField(lines, strings.ConfirmLabelSaveDir, saveDirectory ?? string.Empty, labelColWidth, valueWidth, UiColors.White, ConsoleColor.White);
+
+            // Proxy Mode
+            AddSimpleField(lines, strings.ConfirmLabelProxyMode, settings.DescribeProxyMode(strings.IsZhCn), labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+
+            // HTTP Status
+            string httpVersion = probe.HttpVersion != null ? $" (HTTP/{FormatHttpVersion(probe.HttpVersion)})" : string.Empty;
+            string statusText = probe.HttpStatusCodeInt > 0
+                ? $"{probe.HttpStatusCodeInt} {probe.HttpStatusCode}{httpVersion}"
+                : $"0{httpVersion}";
+            Rgb statusColor = probe.HttpStatusCodeInt is >= 200 and < 300
+                ? UiColors.Green
+                : probe.HttpStatusCodeInt is >= 300 and < 400
+                    ? UiColors.Yellow
+                    : UiColors.Red;
+            ConsoleColor statusFallback = probe.HttpStatusCodeInt is >= 200 and < 300
+                ? ConsoleColor.Green
+                : probe.HttpStatusCodeInt is >= 300 and < 400
+                    ? ConsoleColor.Yellow
+                    : ConsoleColor.Red;
+            AddSimpleField(lines, strings.ConfirmLabelHttpStatus, statusText, labelColWidth, valueWidth, statusColor, statusFallback, bold: true);
+
+            // Probe Failure Advice block
+            if (!probe.IsSuccess)
+            {
+                lines.Add(Array.Empty<ColoredSegment>());
+                ErrorAdvice advice = ErrorAdvisor.DescribeProbeFailure(probe, strings);
+                IReadOnlyList<IReadOnlyList<ColoredSegment>> adviceLines = ErrorAdvisor.RenderMultiLine(advice, width, strings);
+                lines.AddRange(adviceLines);
+            }
+
+            return lines;
+        }
+
+        private static IReadOnlyList<ColoredSegment> BuildInlineEditorRow(
+            string label,
+            int labelColWidth,
+            int valueWidth,
+            RenderState state,
+            ConsoleStrings strings)
+        {
+            string hint = " " + strings.ConfirmEditHint;
+            int hintWidth = TextWidth.Measure(hint);
+            int boxBudget = Math.Max(12, valueWidth - hintWidth - 4); // [ ... ]
+
+            string buf = state.EditBuffer;
+            int cursor = Math.Clamp(state.EditCursor, 0, buf.Length);
+
+            // Compute visible slice around cursor so cursor is always on-screen
+            int startIdx = 0;
+            while (startIdx < cursor && TextWidth.Measure(buf.Substring(startIdx, cursor - startIdx)) > Math.Max(4, boxBudget - 3))
+            {
+                startIdx++;
+            }
+
+            var visibleChars = new StringBuilder();
+            int usedCols = 0;
+            int cursorOffsetInVisible = -1;
+
+            for (int i = startIdx; i < buf.Length; i++)
+            {
+                int cw = TextWidth.IsWide(buf[i]) ? 2 : 1;
+                if (usedCols + cw > boxBudget - 1)
+                {
+                    break;
+                }
+
+                if (i == cursor)
+                {
+                    cursorOffsetInVisible = visibleChars.Length;
+                }
+
+                visibleChars.Append(buf[i]);
+                usedCols += cw;
+            }
+
+            string visible = visibleChars.ToString();
+            var segs = new List<ColoredSegment>
+            {
+                MakeLabel(label, labelColWidth),
+                new("[", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+            };
+
+            if (cursor == buf.Length || cursorOffsetInVisible < 0)
+            {
+                if (visible.Length > 0)
+                {
+                    segs.Add(new ColoredSegment(visible, Fg: UiColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
+                }
+
+                segs.Add(new ColoredSegment(" ", Fg: UiColors.HtopBlack, Bg: UiColors.White, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.White));
+            }
+            else
+            {
+                string before = visible[..cursorOffsetInVisible];
+                string atCursor = visible.Substring(cursorOffsetInVisible, 1);
+                string after = visible[(cursorOffsetInVisible + 1)..];
+
+                if (before.Length > 0)
+                {
+                    segs.Add(new ColoredSegment(before, Fg: UiColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
+                }
+
+                segs.Add(new ColoredSegment(atCursor, Fg: UiColors.HtopBlack, Bg: UiColors.White, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.White));
+
+                if (after.Length > 0)
+                {
+                    segs.Add(new ColoredSegment(after, Fg: UiColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
+                }
+            }
+
+            segs.Add(new ColoredSegment("]", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
+            segs.Add(new ColoredSegment(hint, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+
+            return segs;
+        }
+
+        private static ColoredSegment MakeLabel(string label, int labelColWidth)
+        {
+            string padded = TextWidth.Fit(label, labelColWidth, padRight: true) + ": ";
+            return new ColoredSegment(padded, Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan);
+        }
+
+        private static void AddSimpleField(
+            List<IReadOnlyList<ColoredSegment>> lines,
+            string label,
+            string value,
+            int labelColWidth,
+            int valueWidth,
+            Rgb fg,
+            ConsoleColor fallbackFg,
+            bool bold = false)
+        {
+            lines.Add(
+            [
+                MakeLabel(label, labelColWidth),
+                new ColoredSegment(TextWidth.Ellipsize(value, valueWidth), Fg: fg, Bold: bold, FallbackFg: fallbackFg)
+            ]);
+        }
+
+        private static void AddWrappedField(
+            List<IReadOnlyList<ColoredSegment>> lines,
+            string label,
+            string value,
+            int labelColWidth,
+            int valueWidth,
+            Rgb fg,
+            ConsoleColor fallbackFg,
+            string? trailingHint = null)
+        {
+            IReadOnlyList<string> wrapped = TextWidth.Wrap(value, valueWidth);
+            if (wrapped.Count == 0)
+            {
+                lines.Add([MakeLabel(label, labelColWidth)]);
+                return;
+            }
+
+            for (int i = 0; i < wrapped.Count; i++)
+            {
+                var segs = new List<ColoredSegment>
+                {
+                    i == 0
+                        ? MakeLabel(label, labelColWidth)
+                        : new ColoredSegment(new string(' ', labelColWidth + 2)),
+                    new ColoredSegment(wrapped[i], Fg: fg, FallbackFg: fallbackFg)
+                };
+
+                if (i == 0 && !string.IsNullOrEmpty(trailingHint))
+                {
+                    segs.Add(new ColoredSegment(" " + trailingHint, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                }
+
+                lines.Add(segs);
+            }
+        }
+
+        private static string BuildRedirectChainText(HttpHeadRequestItem probe)
+        {
+            var codes = probe.RedirectHops.Select(h => h.StatusCode.ToString()).ToList();
+            if (probe.HttpStatusCodeInt > 0)
+            {
+                codes.Add(probe.HttpStatusCodeInt.ToString());
+            }
+
+            return string.Join(" → ", codes);
+        }
+
+        private static string FormatHttpVersion(Version version)
+        {
+            return version.Minor == 0 ? version.Major.ToString() : $"{version.Major}.{version.Minor}";
+        }
+
+        private static string SanitizeFileName(string? name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return string.Empty;
+            }
+
+            var sb = new StringBuilder(name.Length);
+            foreach (char ch in name)
+            {
+                if (!InvalidFileNameChars.Contains(ch) && !char.IsControl(ch))
+                {
+                    sb.Append(ch);
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private static int GetMaxScroll(RenderState state)
+        {
+            return Math.Max(0, state.TotalContentLines - state.ContentViewportRows);
+        }
+
+        private static void GetWindowSize(out int width, out int height)
+        {
+            try
+            {
+                width = Math.Max(40, Console.WindowWidth);
+                height = Math.Max(12, Console.WindowHeight);
+            }
+            catch
+            {
+                width = 100;
+                height = 30;
+            }
+        }
+
+        private static void ClearConsoleSafe()
+        {
+            try
+            {
+                Console.ResetColor();
+                Console.Clear();
+            }
+            catch
+            {
+                // Ignore clear failures.
+            }
+        }
+
+        private static void TryAddEvent(BlockingCollection<ScreenEvent> queue, ScreenEvent ev)
+        {
+            try
+            {
+                if (!queue.IsAddingCompleted)
+                {
+                    queue.Add(ev);
+                }
+            }
+            catch
+            {
+                // Ignore events arriving during disposal.
+            }
+        }
+    }
+}
