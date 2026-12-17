@@ -63,6 +63,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "打开设置文件(.jsonc)"
             : "Settings(.jsonc)";
 
+        public string TaskBarOpenSaveDirLabel => IsZhCn
+            ? "打开保存目录"
+            : "Open Save Dir";
+
         public string TaskBarQuitLabel => IsZhCn
             ? "退出"
             : "Quit";
@@ -74,6 +78,14 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SettingsFileOpenFailedNotice(string path, string reason) => IsZhCn
             ? $"[设置] 无法打开配置文件 ({path}): {reason}"
             : $"[Settings] Failed to open configuration file ({path}): {reason}";
+
+        public string SaveDirOpenedNotice(string path) => IsZhCn
+            ? $"[目录] 已打开保存目录: {path}"
+            : $"[Folder] Opened save directory: {path}";
+
+        public string SaveDirOpenFailedNotice(string path, string reason) => IsZhCn
+            ? $"[目录] 无法打开保存目录 ({path}): {reason}"
+            : $"[Folder] Failed to open save directory ({path}): {reason}";
 
         public string EmptyTaskNotice => IsZhCn
             ? "提示: 输入的任务不能为空！"

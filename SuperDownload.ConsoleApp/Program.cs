@@ -75,6 +75,7 @@ public class Program
 
             var taskBar = new DownloadCenterTaskBar(
                 new HtopTaskBarItem("F2", strings.TaskBarOpenSettingsLabel, DownloadCenterAction.OpenSettings),
+                new HtopTaskBarItem("F3", strings.TaskBarOpenSaveDirLabel, DownloadCenterAction.OpenSaveDirectory),
                 new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit));
 
             WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
@@ -88,6 +89,13 @@ public class Program
             if (promptResult.Action == DownloadCenterAction.OpenSettings)
             {
                 statusNotice = TryOpenSettingsFile(configResult.FilePath, strings);
+                ClearConsoleSafe();
+                continue;
+            }
+
+            if (promptResult.Action == DownloadCenterAction.OpenSaveDirectory)
+            {
+                statusNotice = TryOpenSaveDirectory(saveDirectory, strings);
                 ClearConsoleSafe();
                 continue;
             }
@@ -161,14 +169,23 @@ public class Program
         }
     }
 
+    private static readonly string[] AsciiBannerLines =
+    [
+        @"   _____                       ____                      __                __",
+        @"  / ___/__  ______  ___  _____/ __ \____ _      ______  / /___  ____ _____/ /",
+        @"  \__ \/ / / / __ \/ _ \/ ___/ / / / __ \ | /| / / __ \/ / __ \/ __ `/ __  / ",
+        @" ___/ / /_/ / /_/ /  __/ /  / /_/ / /_/ / |/ |/ / / / / / /_/ / /_/ / /_/ /  ",
+        @"/____/\__,_/ .___/\___/_/  /_____/\____/|__/|__/_/ /_/_/\____/\__,_/\__,_/   ",
+        @"          /_/                                                                "
+    ];
+
     private static void RenderDownloadCenter(
         string saveDirectory,
         IReadOnlyList<IncompleteDownloadInfo> incompleteTasks,
         ConsoleStrings strings)
     {
         var origFg = Console.ForegroundColor;
-        Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.WriteLine($"==================== {strings.DownloadCenterTitle} ====================");
+        WriteGradientAsciiBanner();
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.WriteLine($"{strings.DownloadCenterSaveDirLabel}: {saveDirectory}");
         Console.WriteLine();
@@ -217,6 +234,90 @@ public class Program
         Console.ForegroundColor = origFg;
     }
 
+    private static void WriteGradientAsciiBanner()
+    {
+        if (Console.IsOutputRedirected)
+        {
+            foreach (string line in AsciiBannerLines)
+            {
+                Console.WriteLine(line);
+            }
+            return;
+        }
+
+        bool vtEnabled = DownloadCenterTaskBar.TryEnableVirtualTerminalOutput();
+        int maxCols = Math.Max(1, Console.WindowWidth - 1);
+        int totalCols = AsciiBannerLines.Max(l => l.Length);
+
+        if (vtEnabled)
+        {
+            var sb = new StringBuilder(totalCols * 24);
+            foreach (string line in AsciiBannerLines)
+            {
+                sb.Clear();
+                int len = Math.Min(line.Length, maxCols);
+                for (int x = 0; x < len; x++)
+                {
+                    char ch = line[x];
+                    if (ch == ' ')
+                    {
+                        sb.Append(' ');
+                        continue;
+                    }
+
+                    double t = totalCols > 1 ? (double)x / (totalCols - 1) : 0.0;
+                    (byte r, byte g, byte b) = InterpolateGreenToBlue(t);
+                    sb.Append($"\x1b[38;2;{r};{g};{b}m{ch}");
+                }
+
+                sb.Append("\x1b[0m");
+                Console.WriteLine(sb.ToString());
+            }
+            return;
+        }
+
+        var origFg = Console.ForegroundColor;
+        foreach (string line in AsciiBannerLines)
+        {
+            int len = Math.Min(line.Length, maxCols);
+            for (int x = 0; x < len; x++)
+            {
+                double t = totalCols > 1 ? (double)x / (totalCols - 1) : 0.0;
+                Console.ForegroundColor = t < 0.35
+                    ? ConsoleColor.Green
+                    : t < 0.70
+                        ? ConsoleColor.Cyan
+                        : ConsoleColor.Blue;
+                Console.Write(line[x]);
+            }
+            Console.WriteLine();
+        }
+        Console.ForegroundColor = origFg;
+    }
+
+    private static (byte R, byte G, byte B) InterpolateGreenToBlue(double t)
+    {
+        t = Math.Clamp(t, 0.0, 1.0);
+        // Smooth 3-stop gradient: Emerald Green (#00E676) -> Bright Cyan (#00D4FF) -> Royal Blue (#3B82F6).
+        // 平滑三段渐变：翠绿 (#00E676) -> 亮青 (#00D4FF) -> 亮蓝 (#3B82F6)。
+        if (t <= 0.5)
+        {
+            double u = t * 2.0;
+            byte r = 0;
+            byte g = (byte)Math.Round(230 + (212 - 230) * u);
+            byte b = (byte)Math.Round(118 + (255 - 118) * u);
+            return (r, g, b);
+        }
+        else
+        {
+            double u = (t - 0.5) * 2.0;
+            byte r = (byte)Math.Round(0 + (59 - 0) * u);
+            byte g = (byte)Math.Round(212 + (130 - 212) * u);
+            byte b = (byte)Math.Round(255 + (246 - 255) * u);
+            return (r, g, b);
+        }
+    }
+
     private static void WriteUbuntuTaskPrompt(bool vtEnabled)
     {
         if (Console.IsOutputRedirected)
@@ -244,6 +345,39 @@ public class Program
         Console.ForegroundColor = ConsoleColor.Gray;
         Console.Write("$ ");
         Console.ForegroundColor = origFg;
+    }
+
+    private static string TryOpenSaveDirectory(string saveDirectory, ConsoleStrings strings)
+    {
+        try
+        {
+            string fullPath = Path.GetFullPath(saveDirectory);
+            Directory.CreateDirectory(fullPath);
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = fullPath,
+                    UseShellExecute = true
+                });
+                return strings.SaveDirOpenedNotice(fullPath);
+            }
+            catch when (OperatingSystem.IsWindows())
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"\"{fullPath}\"",
+                    UseShellExecute = true
+                });
+                return strings.SaveDirOpenedNotice(fullPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            return strings.SaveDirOpenFailedNotice(saveDirectory, ex.Message);
+        }
     }
 
     private static string TryOpenSettingsFile(string filePath, ConsoleStrings strings)

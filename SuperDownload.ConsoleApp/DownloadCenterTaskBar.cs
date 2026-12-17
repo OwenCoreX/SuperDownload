@@ -15,7 +15,8 @@ namespace SuperDownload.ConsoleApp
         None = 0,
         SubmitInput = 1,
         OpenSettings = 2,
-        Quit = 3
+        OpenSaveDirectory = 3,
+        Quit = 4
     }
 
     /// <summary>
@@ -77,6 +78,7 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkDelete = 0x2E;
         private const ushort VkQ = 0x51;
         private const ushort VkF2 = 0x71;
+        private const ushort VkF3 = 0x72;
 
         private readonly record struct Hitbox(int StartCol, int EndColExclusive, DownloadCenterAction Action);
 
@@ -225,6 +227,14 @@ namespace SuperDownload.ConsoleApp
                             ClearTaskBar();
                             RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
                             return new DownloadCenterPromptResult(DownloadCenterAction.OpenSettings);
+                        }
+
+                        // F3 -> Open Save Directory
+                        if (vk == VkF3)
+                        {
+                            ClearTaskBar();
+                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                            return new DownloadCenterPromptResult(DownloadCenterAction.OpenSaveDirectory);
                         }
 
                         // Enter -> Submit
@@ -382,6 +392,13 @@ namespace SuperDownload.ConsoleApp
                         ClearTaskBar();
                         RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
                         return new DownloadCenterPromptResult(DownloadCenterAction.OpenSettings);
+                    }
+
+                    if (key.Key == ConsoleKey.F3)
+                    {
+                        ClearTaskBar();
+                        RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                        return new DownloadCenterPromptResult(DownloadCenterAction.OpenSaveDirectory);
                     }
 
                     if (key.Key == ConsoleKey.Enter)
@@ -810,7 +827,7 @@ namespace SuperDownload.ConsoleApp
                    (ch >= 0xFFE0 && ch <= 0xFFE6);
         }
 
-        private static bool TryEnableVirtualTerminalOutput()
+        internal static bool TryEnableVirtualTerminalOutput()
         {
             if (!OperatingSystem.IsWindows())
             {
