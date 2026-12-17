@@ -1,0 +1,68 @@
+namespace SuperDownload.ConsoleApp.Localization
+{
+    /// <summary>
+    /// Session screen, performance monitor, and full-screen log viewer localized strings.
+    /// 下载会话屏幕、性能监视器与全屏日志查看器的本地化文本。
+    /// </summary>
+    public sealed partial class ConsoleStrings
+    {
+        // Session Header / 会话顶部元数据栏
+        public string SessionResumableYes => IsZhCn ? "断点续传 ✔" : "Resumable ✔";
+        public string SessionResumableNo => IsZhCn ? "断点续传 ✘" : "Resumable ✘";
+
+        public string SessionMultiThreadTag(int chunkCount) => IsZhCn
+            ? $"多线程 ✔ ({chunkCount} 块)"
+            : $"Multi-Thread ✔ ({chunkCount} chunks)";
+
+        public string SessionSingleStreamTag => IsZhCn ? "单流" : "Single-Stream";
+        public string SessionProxyShort => IsZhCn ? "代理" : "Proxy";
+
+        // Performance Monitor / 性能监视栏
+        public string PerfCpuLabel => "CPU";
+        public string PerfMemLabel => "Mem";
+        public string PerfThreadsLabel => "Thr";
+        public string PerfHandlesLabel => "Hnd";
+        public string PerfDiskWriteLabel => "DiskW";
+        public string PerfGcLabel => "GC";
+
+        // Session Status Bar / 会话状态栏
+        public string StatusThreadsActive => IsZhCn ? "线程(活跃)" : "Thr(Act)";
+        public string StatusIdleShort => IsZhCn ? "空闲" : "Idle";
+        public string StatusStealsShort => IsZhCn ? "窃取" : "Steals";
+        public string StatusChunks => IsZhCn ? "分块" : "Chunks";
+        public string StatusHealthy => IsZhCn ? "正常" : "OK";
+
+        public string StatusWarningsCount(int count) => IsZhCn
+            ? $"{count}警告"
+            : $"{count}W";
+
+        public string StatusErrorsCount(int count) => IsZhCn
+            ? $"{count}错误"
+            : $"{count}E";
+
+        // Session Action Bar / 会话底部功能栏
+        public string ActionPauseLabel => IsZhCn ? "暂停" : "Pause";
+        public string ActionResumeLabel => IsZhCn ? "继续" : "Resume";
+        public string ActionBackKeepLabel => IsZhCn ? "挂起返回" : "Back(Keep)";
+        public string ActionCancelLabel => IsZhCn ? "取消" : "Cancel";
+        public string ActionExpandLog => IsZhCn ? "展开日志" : "Expand Logs";
+
+        // Full-Screen Log Viewer / 全屏日志查看器
+        public string LogViewerTitle(int entryCount, int currentLine, int totalLines) => IsZhCn
+            ? $"SuperDownload 完整日志 ({entryCount} 条 | 行 {currentLine}/{totalLines})"
+            : $"SuperDownload Full Logs ({entryCount} entries | Line {currentLine}/{totalLines})";
+
+        public string LogViewerEmpty => IsZhCn
+            ? "暂无日志记录。"
+            : "No log entries yet.";
+
+        public string LogViewerActionScroll => IsZhCn ? "滚动" : "Scroll";
+        public string LogViewerActionPage => IsZhCn ? "翻页" : "Page";
+        public string LogViewerActionHomeEnd => IsZhCn ? "首/尾" : "Top/End";
+        public string LogViewerActionBack => IsZhCn ? "返回" : "Back";
+
+        public string LogViewerHint => IsZhCn
+            ? "↑↓ 滚动  PgUp/PgDn 翻页  Esc 返回"
+            : "↑↓ Scroll  PgUp/PgDn Page  Esc Back";
+    }
+}
