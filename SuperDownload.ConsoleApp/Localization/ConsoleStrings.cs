@@ -33,9 +33,7 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "用法: SuperDownload.ConsoleApp <url>"
             : "Usage: SuperDownload.ConsoleApp <url>";
 
-        public string DownloadCenterTitle => IsZhCn
-            ? "SuperDownload 下载中心"
-            : "SuperDownload Download Center";
+        public string DownloadCenterTitle => "SuperDownload.ConsoleApp";
 
         public string DownloadCenterSaveDirLabel => IsZhCn
             ? "保存目录"
@@ -54,8 +52,28 @@ namespace SuperDownload.ConsoleApp.Localization
             : "[TAMPERED/INVALID]";
 
         public string DownloadCenterPrompt => IsZhCn
+            ? "请输入任务 (http/https 链接, exit 退出):"
+            : "Enter task (http/https URL, exit to quit):";
+
+        public string DownloadCenterPromptWithResumable => IsZhCn
             ? "请输入任务 (http/https 链接、编号如 1 或 1,2、all 全部续传、exit 退出):"
             : "Enter task (http/https URL, index e.g. 1 or 1,2, 'all' to resume all, 'exit' to quit):";
+
+        public string TaskBarOpenSettingsLabel => IsZhCn
+            ? "打开设置文件(.jsonc)"
+            : "Settings(.jsonc)";
+
+        public string TaskBarQuitLabel => IsZhCn
+            ? "退出"
+            : "Quit";
+
+        public string SettingsFileOpenedNotice(string path) => IsZhCn
+            ? $"[设置] 已打开配置文件: {path}"
+            : $"[Settings] Opened configuration file: {path}";
+
+        public string SettingsFileOpenFailedNotice(string path, string reason) => IsZhCn
+            ? $"[设置] 无法打开配置文件 ({path}): {reason}"
+            : $"[Settings] Failed to open configuration file ({path}): {reason}";
 
         public string EmptyTaskNotice => IsZhCn
             ? "提示: 输入的任务不能为空！"

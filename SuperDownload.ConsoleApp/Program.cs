@@ -46,7 +46,8 @@ public class Program
         }
 
         // Interactive Download Center loop.
-        // 无参数启动时进入交互式“下载中心”主循环。
+        // 无参数启动时进入交互式主循环。
+        string? statusNotice = null;
         while (true)
         {
             configResult = ConsoleSettingsManager.LoadOrCreate();
@@ -58,8 +59,40 @@ public class Program
 
             RenderDownloadCenter(saveDirectory, incompleteTasks, strings);
 
-            Console.WriteLine(strings.DownloadCenterPrompt);
-            string? rawInput = Console.ReadLine();
+            if (!string.IsNullOrWhiteSpace(statusNotice))
+            {
+                var prevFg = Console.ForegroundColor;
+                Console.ForegroundColor = ConsoleColor.DarkCyan;
+                Console.WriteLine(statusNotice);
+                Console.ForegroundColor = prevFg;
+                Console.WriteLine();
+                statusNotice = null;
+            }
+
+            Console.WriteLine(incompleteTasks.Count > 0
+                ? strings.DownloadCenterPromptWithResumable
+                : strings.DownloadCenterPrompt);
+
+            var taskBar = new DownloadCenterTaskBar(
+                new HtopTaskBarItem("F2", strings.TaskBarOpenSettingsLabel, DownloadCenterAction.OpenSettings),
+                new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit));
+
+            WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
+
+            DownloadCenterPromptResult promptResult = taskBar.ReadPrompt();
+            if (promptResult.Action == DownloadCenterAction.Quit)
+            {
+                break;
+            }
+
+            if (promptResult.Action == DownloadCenterAction.OpenSettings)
+            {
+                statusNotice = TryOpenSettingsFile(configResult.FilePath, strings);
+                ClearConsoleSafe();
+                continue;
+            }
+
+            string? rawInput = promptResult.InputText;
             if (rawInput == null)
             {
                 // EOF on redirected stdin.
@@ -140,16 +173,11 @@ public class Program
         Console.WriteLine($"{strings.DownloadCenterSaveDirLabel}: {saveDirectory}");
         Console.WriteLine();
 
-        Console.ForegroundColor = ConsoleColor.White;
-        Console.WriteLine(strings.DownloadCenterIncompleteHeader);
+        if (incompleteTasks.Count > 0)
+        {
+            Console.ForegroundColor = ConsoleColor.White;
+            Console.WriteLine(strings.DownloadCenterIncompleteHeader);
 
-        if (incompleteTasks.Count == 0)
-        {
-            Console.ForegroundColor = ConsoleColor.DarkGray;
-            Console.WriteLine($"  {strings.DownloadCenterNoIncompleteTasks}");
-        }
-        else
-        {
             for (int i = 0; i < incompleteTasks.Count; i++)
             {
                 IncompleteDownloadInfo item = incompleteTasks[i];
@@ -181,11 +209,93 @@ public class Program
                     Console.WriteLine($"{strings.DownloadCenterTamperedTag} {item.ValidationError}");
                 }
             }
+
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine("====================================================================");
         }
 
-        Console.ForegroundColor = ConsoleColor.Cyan;
-        Console.WriteLine("====================================================================");
         Console.ForegroundColor = origFg;
+    }
+
+    private static void WriteUbuntuTaskPrompt(bool vtEnabled)
+    {
+        if (Console.IsOutputRedirected)
+        {
+            Console.Write("new-task@super-download:~$ ");
+            return;
+        }
+
+        if (vtEnabled)
+        {
+            // Exact Ubuntu bash PS1 ANSI codes: \033[01;32m (bold green) and \033[01;34m (bold blue),
+            // so it matches the terminal's native Ubuntu color palette identically.
+            // 使用与 Ubuntu bash PS1 一致的 ANSI 颜色码，完美匹配终端原生 Ubuntu 配色。
+            Console.Write("\x1b[01;32mnew-task@super-download\x1b[00m:\x1b[01;34m~\x1b[00m$ ");
+            return;
+        }
+
+        var origFg = Console.ForegroundColor;
+        Console.ForegroundColor = ConsoleColor.Green;
+        Console.Write("new-task@super-download");
+        Console.ForegroundColor = ConsoleColor.Gray;
+        Console.Write(":");
+        Console.ForegroundColor = ConsoleColor.Blue;
+        Console.Write("~");
+        Console.ForegroundColor = ConsoleColor.Gray;
+        Console.Write("$ ");
+        Console.ForegroundColor = origFg;
+    }
+
+    private static string TryOpenSettingsFile(string filePath, ConsoleStrings strings)
+    {
+        try
+        {
+            string fullPath = Path.GetFullPath(filePath);
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = fullPath,
+                    UseShellExecute = true
+                });
+                return strings.SettingsFileOpenedNotice(fullPath);
+            }
+            catch when (OperatingSystem.IsWindows())
+            {
+                // Fallback to Notepad if .jsonc has no registered default file association on Windows.
+                // 若 Windows 未注册 .jsonc 默认关联程序，则回退使用记事本打开。
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "notepad.exe",
+                    Arguments = $"\"{fullPath}\"",
+                    UseShellExecute = true
+                });
+                return strings.SettingsFileOpenedNotice(fullPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            return strings.SettingsFileOpenFailedNotice(filePath, ex.Message);
+        }
+    }
+
+    private static void ClearConsoleSafe()
+    {
+        if (Console.IsOutputRedirected)
+        {
+            return;
+        }
+
+        try
+        {
+            Console.ResetColor();
+            Console.Clear();
+        }
+        catch
+        {
+            // Ignore clear failures on non-interactive terminals.
+            // 忽略非交互式终端的清屏异常。
+        }
     }
 
     private static async Task RunBatchResumeAsync(
