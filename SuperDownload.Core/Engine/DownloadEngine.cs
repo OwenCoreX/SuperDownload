@@ -23,7 +23,8 @@ public sealed class DownloadEngine : IDisposable
     {
         None = 0,
         Pause = 1,
-        Cancel = 2
+        Cancel = 2,
+        StallTimeout = 3
     }
 
     private readonly WorkerPoolScheduler _scheduler;
@@ -37,6 +38,7 @@ public sealed class DownloadEngine : IDisposable
     private Stopwatch? _sessionTransferStopwatch;
     private string? _lastMetricsTaskId;
     private int _stopIntent;
+    private DownloadException? _stallTimeoutException;
     private bool _deletePartialFilesOnCancel = true;
     private bool _isDisposed;
 
@@ -114,6 +116,7 @@ public sealed class DownloadEngine : IDisposable
 
         CurrentTask = task;
         Interlocked.Exchange(ref _stopIntent, (int)StopIntent.None);
+        Volatile.Write(ref _stallTimeoutException, null);
         _deletePartialFilesOnCancel = true;
 
         // Only reset worker metrics when switching to a brand-new task (preserve metrics when resuming the same task in-session).
@@ -202,10 +205,10 @@ public sealed class DownloadEngine : IDisposable
                 TrySaveCheckpoint(task, baseElapsedMs);
             }
 
-            // 4. Start periodic metrics sampling & checkpoint persistence loop (every 500ms).
-            // 4. 启动周期性指标采样与断点定时落盘循环（每 500ms 触发一次）。
+            // 4. Start periodic metrics sampling, 0 B/s stall watchdog (ReadIdleTimeout), & checkpoint persistence loop (every 500ms).
+            // 4. 启动周期性指标采样、0 B/s 假死超时看门狗（ReadIdleTimeout）与断点定时落盘循环（每 500ms 触发一次）。
             sessionStopwatch.Start();
-            progressLoopTask = StartProgressReportingLoopAsync(task, progress, sessionStopwatch, baseElapsedMs, ct);
+            progressLoopTask = StartProgressReportingLoopAsync(task, progress, sessionStopwatch, baseElapsedMs, _cts, ct);
 
             TransitionTo(DownloadState.Downloading);
 
@@ -281,6 +284,25 @@ public sealed class DownloadEngine : IDisposable
             task.AccumulatedElapsedMilliseconds = baseElapsedMs + sessionStopwatch.ElapsedMilliseconds;
 
             StopIntent intent = (StopIntent)Volatile.Read(ref _stopIntent);
+            if (intent == StopIntent.StallTimeout)
+            {
+                DownloadException stallEx = Volatile.Read(ref _stallTimeoutException)
+                    ?? new DownloadException(
+                        DownloadErrorCategory.NetworkTransient,
+                        $"Download stalled at 0 B/s for over {_option.ReadIdleTimeout.TotalSeconds:F0}s (ReadIdleTimeout exceeded).",
+                        isRetryable: false);
+
+                task.ErrorMessage = stallEx.Message;
+                if (task.UsedMultiThread && task.DownloadBytes > 0)
+                {
+                    TrySaveCheckpoint(task, task.AccumulatedElapsedMilliseconds);
+                }
+
+                _logger.LogError(stallEx, "Download task {TaskId} failed due to zero-speed stall timeout.", task.Id);
+                TransitionTo(DownloadState.Failed, stallEx.Message);
+                throw stallEx;
+            }
+
             if (intent == StopIntent.Cancel)
             {
                 cancelledByUser = true;
@@ -521,18 +543,25 @@ public sealed class DownloadEngine : IDisposable
     }
 
     /// <summary>
-    /// Periodic sampling loop (every 500ms) computing EMA smoothed speed and persisting checkpoints periodically.
-    /// 周期性采样循环（500ms 触发一次），计算 EMA 平滑网速并定期保存断点续传快照。
+    /// Periodic sampling loop (every 500ms) computing EMA smoothed speed, enforcing the global 0 B/s ReadIdleTimeout watchdog,
+    /// and persisting checkpoints periodically.
+    /// 周期性采样循环（500ms 触发一次），计算 EMA 平滑网速、执行全局 0 B/s 读空闲超时（ReadIdleTimeout）检测并定期保存断点快照。
     /// </summary>
     private async Task StartProgressReportingLoopAsync(
         DownloadTask task,
         IProgress<DownloadReport>? progress,
         Stopwatch sessionStopwatch,
         long baseElapsedMs,
+        CancellationTokenSource runCts,
         CancellationToken ct)
     {
         _metricsTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         int tickCount = 0;
+        long lastObservedBytes = task.DownloadBytes;
+        long lastProgressTimestamp = Stopwatch.GetTimestamp();
+        TimeSpan stallLimit = _option.ReadIdleTimeout > TimeSpan.Zero
+            ? _option.ReadIdleTimeout
+            : TimeSpan.FromSeconds(60);
 
         try
         {
@@ -540,6 +569,36 @@ public sealed class DownloadEngine : IDisposable
             {
                 EmitProgressSnapshot(task, progress);
                 tickCount++;
+
+                long currentBytes = task.DownloadBytes;
+                if (currentBytes > lastObservedBytes)
+                {
+                    lastObservedBytes = currentBytes;
+                    lastProgressTimestamp = Stopwatch.GetTimestamp();
+                }
+                else if (task.State == DownloadState.Downloading)
+                {
+                    TimeSpan idleElapsed = Stopwatch.GetElapsedTime(lastProgressTimestamp);
+                    if (idleElapsed >= stallLimit)
+                    {
+                        var stallEx = new DownloadException(
+                            DownloadErrorCategory.NetworkTransient,
+                            $"Download stalled at 0 B/s for {idleElapsed.TotalSeconds:F0}s (exceeded ReadIdleTimeout of {stallLimit.TotalSeconds:F0}s).",
+                            isRetryable: false);
+
+                        Volatile.Write(ref _stallTimeoutException, stallEx);
+                        if (Interlocked.CompareExchange(ref _stopIntent, (int)StopIntent.StallTimeout, (int)StopIntent.None) == (int)StopIntent.None)
+                        {
+                            _logger.LogError(
+                                "Task {TaskId} stalled at 0 B/s for {IdleSeconds:F1}s (ReadIdleTimeout={TimeoutSeconds:F1}s); aborting download.",
+                                task.Id,
+                                idleElapsed.TotalSeconds,
+                                stallLimit.TotalSeconds);
+                            await runCts.CancelAsync().ConfigureAwait(false);
+                        }
+                        break;
+                    }
+                }
 
                 // Persist resumable checkpoint every ~2 seconds during active chunked downloads.
                 // 在活跃分块下载期间每约 2 秒持久化一次断点续传文件，防止意外断电丢失进度。

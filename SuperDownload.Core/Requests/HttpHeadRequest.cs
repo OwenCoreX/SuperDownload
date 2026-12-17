@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http;
 using System;
@@ -16,6 +16,7 @@ namespace SuperDownload.Core.Requests
     public class HttpHeadRequest
     {
         private readonly HttpClient _httpClient;
+        private readonly TimeSpan _headerTimeout;
 
         // SearchValues features underlying SIMD hardware acceleration optimization,
         // delivering extremely high search efficiency.
@@ -26,9 +27,12 @@ namespace SuperDownload.Core.Requests
         private static readonly SearchValues<char> InvalidChars =
             SearchValues.Create(Path.GetInvalidFileNameChars());
 
-        public HttpHeadRequest(HttpClient httpClient)
+        public HttpHeadRequest(HttpClient httpClient, TimeSpan? headerTimeout = null)
         {
             _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+            _headerTimeout = headerTimeout is TimeSpan t && t > TimeSpan.Zero
+                ? t
+                : TimeSpan.FromSeconds(30);
         }
 
         /// <summary>
@@ -45,12 +49,15 @@ namespace SuperDownload.Core.Requests
 
             try
             {
-                // Send HTTP HEAD request with response headers read option.
-                // 发送 HTTP HEAD 请求，使用响应头读取选项。
+                // Send HTTP HEAD request with HeaderTimeout and ResponseHeadersRead.
+                // 发送 HTTP HEAD 请求，应用 HeaderTimeout 握手超时并使用响应头读取选项。
+                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                headerCts.CancelAfter(_headerTimeout);
+
                 using var response = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken).ConfigureAwait(false);
+                    headerCts.Token).ConfigureAwait(false);
 
                 // Fallback: when server disables HEAD (405 Method Not Allowed or 501 Not Implemented),
                 // probe with GET Range: bytes=0-0 instead.
@@ -65,6 +72,16 @@ namespace SuperDownload.Core.Requests
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                return new HttpHeadRequestItem()
+                {
+                    Url = url,
+                    IsSuccess = false,
+                    ErrorCategory = DownloadErrorCategory.NetworkTransient,
+                    ErrorMessage = $"HTTP HEAD probe timed out after {_headerTimeout.TotalSeconds:F1}s."
+                };
             }
             catch (Exception exception)
             {
@@ -92,10 +109,13 @@ namespace SuperDownload.Core.Requests
             getRequest.Headers.AcceptEncoding.ParseAdd("identity");
             getRequest.Headers.Range = new RangeHeaderValue(0, 0);
 
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headerCts.CancelAfter(_headerTimeout);
+
             using var response = await _httpClient.SendAsync(
                 getRequest,
                 HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken).ConfigureAwait(false);
+                headerCts.Token).ConfigureAwait(false);
 
             return await ParseResponse(url, response, cancellationToken).ConfigureAwait(false);
         }
@@ -224,10 +244,13 @@ namespace SuperDownload.Core.Requests
 
             try
             {
+                using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                headerCts.CancelAfter(_headerTimeout);
+
                 using var responseReal = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken);
+                    headerCts.Token).ConfigureAwait(false);
 
                 // If returning 206 Partial Content, Range is definitely supported
                 // 如果返回 206 Partial Content，说明绝对支持 Range

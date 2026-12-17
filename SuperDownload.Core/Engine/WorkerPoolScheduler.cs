@@ -17,6 +17,7 @@ namespace SuperDownload.Core.Engine
     {
         private readonly HttpClient _httpClient;
         private readonly int _maxWorkers;
+        private readonly int _bufferSize;
         private readonly Task[] _workers;
         private readonly WorkerMetricSlot[] _workerMetrics;
         private readonly Channel<DownloadChunkTask> _channel;
@@ -68,11 +69,12 @@ namespace SuperDownload.Core.Engine
             _downloadOption = downloadOption ?? new DownloadOption();
             _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
 
-            _maxWorkers = _downloadOption.MaxDegreeOfParallelism;
+            _maxWorkers = Math.Max(1, _downloadOption.MaxDegreeOfParallelism);
+            _bufferSize = Math.Max(4096, _downloadOption.BufferSize);
             _effectiveMaxWorkers = _maxWorkers;
             // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
             // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠。
-            _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _downloadOption.BufferSize);
+            _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _bufferSize);
 
             _channel = Channel.CreateUnbounded<DownloadChunkTask>(new UnboundedChannelOptions
             {
@@ -336,7 +338,7 @@ namespace SuperDownload.Core.Engine
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
             var ct = linkedCts.Token;
 
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(_downloadOption.BufferSize);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
             Interlocked.Increment(ref _activeWorkers);
             long workStartTimestamp = Stopwatch.GetTimestamp();
             bool forceHttp11 = false;
@@ -378,7 +380,7 @@ namespace SuperDownload.Core.Engine
                         int bytesRead;
                         while ((bytesRead = await ReadWithIdleTimeoutAsync(
                                    networkStream,
-                                   buffer.AsMemory(0, _downloadOption.BufferSize),
+                                   buffer.AsMemory(0, _bufferSize),
                                    readTimeoutCts,
                                    ct).ConfigureAwait(false)) > 0)
                         {
@@ -453,7 +455,7 @@ namespace SuperDownload.Core.Engine
 
         private async Task WorkLoopAsync(int workerId, ChannelReader<DownloadChunkTask> channelReader, CancellationToken schedulerToken)
         {
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(_downloadOption.BufferSize);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
 
             try
             {
@@ -702,7 +704,7 @@ namespace SuperDownload.Core.Engine
                     break;
                 }
 
-                int toRead = (int)Math.Min(buffer.Length, remaining);
+                int toRead = (int)Math.Min(_bufferSize, remaining);
                 int bytesRead = await ReadWithIdleTimeoutAsync(
                     networkStream,
                     buffer.AsMemory(0, toRead),

@@ -624,6 +624,7 @@ public class Program
         LogMetadataLine(ui, fileLogger, strings.LabelInitialChunkCount, (task.Chunks?.Count ?? 0).ToString());
         LogMetadataLine(ui, fileLogger, strings.LabelFileSize, task.FileSize);
         LogMetadataLine(ui, fileLogger, strings.LabelDestinationPath, Path.GetFullPath(task.DestinationPath));
+        LogMetadataLine(ui, fileLogger, strings.LabelProxyMode, settings.DescribeProxyMode(strings.IsZhCn));
 
         int step = 1;
         int stealCount = 0;

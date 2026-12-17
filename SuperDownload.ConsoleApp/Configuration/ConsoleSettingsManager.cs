@@ -150,8 +150,9 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // HTTP 探测与响应头握手超时时限（单位：秒）。");
             sb.AppendLine($"    \"headerTimeoutSeconds\": {d.HeaderTimeoutSeconds},");
             sb.AppendLine();
-            sb.AppendLine("    // Idle timeout in seconds while reading from the network stream (Read Idle Timeout).");
-            sb.AppendLine("    // 网络数据流读取空闲超时时限（单位：秒）。");
+            sb.AppendLine("    // Idle timeout in seconds while reading from the network stream (default: 60s).");
+            sb.AppendLine("    // If overall download speed stays at 0 MB/s for longer than this duration, the download fails automatically.");
+            sb.AppendLine("    // 网络数据流读取空闲超时时限（单位：秒，默认 60 秒）；若整体下载速度持续 0 MB/s 超过此时限，自动判定下载失败。");
             sb.AppendLine($"    \"readIdleTimeoutSeconds\": {d.ReadIdleTimeoutSeconds},");
             sb.AppendLine();
             sb.AppendLine("    // Maximum consecutive retry attempts for a single chunk on transient failures.");
@@ -178,8 +179,12 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 自定义请求头中的 User-Agent 字符串。");
             sb.AppendLine($"    \"userAgent\": {SerializeString(d.UserAgent)},");
             sb.AppendLine();
-            sb.AppendLine("    // Optional HTTP web proxy URL (e.g. \"http://127.0.0.1:7890\"), or null to disable.");
-            sb.AppendLine("    // 可选的 HTTP 网络代理地址（例如 \"http://127.0.0.1:7890\"），设为 null 表示不使用代理。");
+            sb.AppendLine("    // Proxy mode: \"system\" (use OS/Clash default proxy), \"direct\" (bypass Clash & TUN via physical NIC), or \"custom\" (use proxyUrl).");
+            sb.AppendLine("    // 代理模式：\"system\"（跟随系统代理）、\"direct\"（强制直连并绕过 Clash 与 TUN 虚拟网卡）、\"custom\"（使用下方 proxyUrl 自定义代理）。");
+            sb.AppendLine($"    \"proxyMode\": {SerializeString(d.ProxyMode)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Custom proxy URL when proxyMode is \"custom\" (e.g. \"http://127.0.0.1:7890\" or \"socks5://127.0.0.1:7891\"), or \"direct\" / null.");
+            sb.AppendLine("    // 自定义代理地址（支持 http/https/socks5，例如 \"http://127.0.0.1:7890\" 或 \"socks5://127.0.0.1:7891\"；也可直接填 \"direct\" 或 null）。");
             sb.AppendLine($"    \"proxyUrl\": {SerializeString(d.ProxyUrl)},");
             sb.AppendLine();
             sb.AppendLine("    // Whether to enable work stealing so idle workers automatically split and take over half of slow active chunks.");

@@ -1,7 +1,33 @@
-﻿using System.Net;
+using System.Net;
 
 namespace SuperDownload.Core.Models
 {
+    /// <summary>
+    /// Controls how HTTP connections route through proxies or bypass them.
+    /// 控制 HTTP 下载连接的代理路由模式。
+    /// </summary>
+    public enum ProxyMode
+    {
+        /// <summary>
+        /// Use the OS / environment default proxy (follows Windows system proxy or TUN).
+        /// 使用操作系统或环境变量默认代理（跟随 Windows 系统代理或 TUN 模式）。
+        /// </summary>
+        System = 0,
+
+        /// <summary>
+        /// Force direct connection: disables system proxy and on Windows binds sockets to the physical NIC
+        /// (with direct DNS fallback when Fake-IP is detected) to bypass Clash and TUN virtual adapters.
+        /// 强制直连：禁用系统代理，并在 Windows 上绑定物理网卡及直连 DNS 以绕过 Clash 与 TUN 虚拟网卡。
+        /// </summary>
+        Direct = 1,
+
+        /// <summary>
+        /// Route through the explicit proxy specified in <see cref="DownloadOption.Proxy"/>.
+        /// 使用 <see cref="DownloadOption.Proxy"/> 中指定的自定义代理。
+        /// </summary>
+        Custom = 2
+    }
+
     public sealed record DownloadOption
     {
         /// <summary>
@@ -59,8 +85,14 @@ namespace SuperDownload.Core.Models
         public string UserAgent { get; init; } = "SuperDownload-dev/1.0";
         
         /// <summary>
-        /// Optional HTTP web proxy configuration.
-        /// 可选的网络代理配置 (Web Proxy)。
+        /// Proxy routing mode: System (default), Direct (bypasses system proxy &amp; Clash TUN), or Custom.
+        /// 代理路由模式：System（默认跟随系统）、Direct（强制直连并绕过 Clash/TUN）、Custom（使用自定义代理）。
+        /// </summary>
+        public ProxyMode ProxyMode { get; init; } = ProxyMode.System;
+
+        /// <summary>
+        /// Optional custom HTTP/SOCKS web proxy configuration (used when <see cref="ProxyMode"/> is Custom, or when non-null with System).
+        /// 可选的自定义 HTTP/SOCKS 代理配置（在 ProxyMode 为 Custom 时生效）。
         /// </summary>
         public IWebProxy? Proxy { get; init; }
 

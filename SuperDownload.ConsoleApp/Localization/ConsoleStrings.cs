@@ -175,6 +175,7 @@ namespace SuperDownload.ConsoleApp.Localization
         public string LabelInitialChunkCount => IsZhCn ? "初始分块数量" : "Initial Chunk Count";
         public string LabelFileSize => IsZhCn ? "文件大小" : "FileSize";
         public string LabelDestinationPath => IsZhCn ? "保存路径" : "Destination Path";
+        public string LabelProxyMode => IsZhCn ? "代理模式" : "Proxy Mode";
 
         public string StatusBarFallbackTitle => IsZhCn ? " SuperDownload 状态栏" : " SuperDownload Status Bar";
         public string StatusState => IsZhCn ? "状态" : "State";
