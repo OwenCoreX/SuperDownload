@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
-using SuperDownload.ConsoleApp.Ui;
+using SuperDownload.ConsoleApp.UI;
 
 namespace SuperDownload.ConsoleApp
 {

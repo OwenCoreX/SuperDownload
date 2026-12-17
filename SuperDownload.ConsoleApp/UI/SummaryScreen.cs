@@ -9,7 +9,7 @@ using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// User action returned by <see cref="SummaryScreen"/>.
@@ -477,7 +477,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 [
                     new ColoredSegment(
                         TextWidth.Fit(leftHeaderTitle, leftPaneWidth, padRight: true),
-                        Fg: leftFocused ? UiColors.White : UiColors.Gray,
+                        Fg: leftFocused ? UIColors.White : UIColors.Gray,
                         Bg: leftFocused ? FocusedHeaderBg : UnfocusedHeaderBg,
                         Bold: leftFocused,
                         FallbackFg: leftFocused ? ConsoleColor.White : ConsoleColor.Gray,
@@ -489,7 +489,7 @@ namespace SuperDownload.ConsoleApp.Ui
             AnsiWriter.WriteAt(
                 dividerCol,
                 headerRow,
-                [new ColoredSegment("│", Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)],
+                [new ColoredSegment("│", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)],
                 1);
 
             int hintCols = TextWidth.Measure(focusHint);
@@ -498,7 +498,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 new(
                     TextWidth.Fit(rightHeaderTitle, rightTitleBudget, padRight: true),
-                    Fg: rightFocused ? UiColors.White : UiColors.Gray,
+                    Fg: rightFocused ? UIColors.White : UIColors.Gray,
                     Bg: rightFocused ? FocusedHeaderBg : UnfocusedHeaderBg,
                     Bold: rightFocused,
                     FallbackFg: rightFocused ? ConsoleColor.White : ConsoleColor.Gray,
@@ -508,7 +508,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 rightHeaderSegs.Add(new ColoredSegment(
                     TextWidth.Fit(focusHint, rightPaneWidth - rightTitleBudget, padRight: true),
-                    Fg: UiColors.HtopCyan,
+                    Fg: UIColors.HtopCyan,
                     Bg: rightFocused ? FocusedHeaderBg : UnfocusedHeaderBg,
                     FallbackFg: ConsoleColor.Cyan,
                     FallbackBg: rightFocused ? ConsoleColor.DarkBlue : ConsoleColor.Black));
@@ -562,7 +562,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 AnsiWriter.WriteAt(
                     dividerCol,
                     screenRow,
-                    [new ColoredSegment("│", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)],
+                    [new ColoredSegment("│", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)],
                     1);
 
                 // Right pane row
@@ -648,13 +648,13 @@ namespace SuperDownload.ConsoleApp.Ui
             // General Summary section
             lines.Add(MakeSectionHeader(strings.SummarySectionGeneral, width));
 
-            AddField(lines, strings.SummaryLabelFileName, data.Task.FileName ?? Path.GetFileName(data.FullFilePath), labelColWidth, valueWidth, UiColors.BrightGreen, ConsoleColor.Green, bold: true);
+            AddField(lines, strings.SummaryLabelFileName, data.Task.FileName ?? Path.GetFileName(data.FullFilePath), labelColWidth, valueWidth, UIColors.BrightGreen, ConsoleColor.Green, bold: true);
 
             long? sizeBytes = data.Task.ContentLength ?? (data.Task.DownloadBytes > 0 ? data.Task.DownloadBytes : null);
             string sizeStr = sizeBytes.HasValue
                 ? $"{FileHelper.ToReadableFileSize(sizeBytes)} ({sizeBytes.Value:N0} B)"
                 : strings.UnknownSize;
-            AddField(lines, strings.SummaryLabelFileSize, sizeStr, labelColWidth, valueWidth, UiColors.White, ConsoleColor.White, bold: true);
+            AddField(lines, strings.SummaryLabelFileSize, sizeStr, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
 
             AddField(
                 lines,
@@ -662,7 +662,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 data.Task.UsedMultiThread ? strings.SummaryMultiThreadYes : strings.SummaryMultiThreadNo,
                 labelColWidth,
                 valueWidth,
-                data.Task.UsedMultiThread ? UiColors.Green : UiColors.Yellow,
+                data.Task.UsedMultiThread ? UIColors.Green : UIColors.Yellow,
                 data.Task.UsedMultiThread ? ConsoleColor.Green : ConsoleColor.Yellow);
 
             int chunkCount = data.Task.GetChunksSnapshot().Count;
@@ -673,14 +673,14 @@ namespace SuperDownload.ConsoleApp.Ui
                     FileHelper.ToReadableFileSize(data.Task.InitialChunkSize),
                     FileHelper.ToReadableFileSize(data.Task.LastChunkSize),
                     data.StealCount);
-                AddField(lines, strings.SummaryLabelChunks, chunksDetail, labelColWidth, valueWidth, UiColors.Cyan, ConsoleColor.Cyan);
+                AddField(lines, strings.SummaryLabelChunks, chunksDetail, labelColWidth, valueWidth, UIColors.Cyan, ConsoleColor.Cyan);
             }
 
-            AddField(lines, strings.SummaryLabelTransferDuration, FormatDuration(data.TransferDuration), labelColWidth, valueWidth, UiColors.White, ConsoleColor.White);
-            AddField(lines, strings.SummaryLabelAvgSpeed, FileHelper.FormatSpeedWithBandwidth(data.AverageSpeedBps), labelColWidth, valueWidth, UiColors.BrightGreen, ConsoleColor.Green, bold: true);
-            AddField(lines, strings.SummaryLabelPeakSpeed, FileHelper.FormatSpeedWithBandwidth(data.PeakSpeedBps), labelColWidth, valueWidth, UiColors.Cyan, ConsoleColor.Cyan);
-            AddField(lines, strings.SummaryLabelHashDuration, FormatDuration(data.HashDuration), labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
-            AddField(lines, strings.SummaryLabelTotalDuration, FormatDuration(data.TotalDuration), labelColWidth, valueWidth, UiColors.White, ConsoleColor.White, bold: true);
+            AddField(lines, strings.SummaryLabelTransferDuration, FormatDuration(data.TransferDuration), labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
+            AddField(lines, strings.SummaryLabelAvgSpeed, FileHelper.FormatSpeedWithBandwidth(data.AverageSpeedBps), labelColWidth, valueWidth, UIColors.BrightGreen, ConsoleColor.Green, bold: true);
+            AddField(lines, strings.SummaryLabelPeakSpeed, FileHelper.FormatSpeedWithBandwidth(data.PeakSpeedBps), labelColWidth, valueWidth, UIColors.Cyan, ConsoleColor.Cyan);
+            AddField(lines, strings.SummaryLabelHashDuration, FormatDuration(data.HashDuration), labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
+            AddField(lines, strings.SummaryLabelTotalDuration, FormatDuration(data.TotalDuration), labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
 
             // Hash Checksums section
             lines.Add(Array.Empty<ColoredSegment>());
@@ -688,7 +688,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             if (data.Hashes == null || data.Hashes.Count == 0)
             {
-                lines.Add([new ColoredSegment(strings.SummaryHashesDisabled, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)]);
+                lines.Add([new ColoredSegment(strings.SummaryHashesDisabled, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)]);
             }
             else
             {
@@ -696,23 +696,23 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     if (hash.Supported && !string.IsNullOrWhiteSpace(hash.Hex))
                     {
-                        AddField(lines, hash.Algorithm, hash.Hex, labelColWidth, valueWidth, UiColors.Green, ConsoleColor.Green);
+                        AddField(lines, hash.Algorithm, hash.Hex, labelColWidth, valueWidth, UIColors.Green, ConsoleColor.Green);
                     }
                     else
                     {
                         string reason = string.IsNullOrWhiteSpace(hash.Error) ? "Unsupported" : hash.Error;
-                        AddField(lines, hash.Algorithm, strings.SummaryHashUnsupported(reason), labelColWidth, valueWidth, UiColors.Orange, ConsoleColor.Yellow);
+                        AddField(lines, hash.Algorithm, strings.SummaryHashUnsupported(reason), labelColWidth, valueWidth, UIColors.Orange, ConsoleColor.Yellow);
                     }
                 }
             }
 
             // Paths
             lines.Add(Array.Empty<ColoredSegment>());
-            AddField(lines, strings.SummaryLabelFilePath, data.FullFilePath, labelColWidth, valueWidth, UiColors.White, ConsoleColor.White);
-            AddField(lines, strings.SummaryLabelFolderPath, data.FullFolderPath, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+            AddField(lines, strings.SummaryLabelFilePath, data.FullFilePath, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
+            AddField(lines, strings.SummaryLabelFolderPath, data.FullFolderPath, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
             if (!string.IsNullOrWhiteSpace(data.LogFilePath))
             {
-                AddField(lines, strings.SummaryLabelLogPath, data.LogFilePath, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+                AddField(lines, strings.SummaryLabelLogPath, data.LogFilePath, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
             }
 
             return lines;
@@ -742,7 +742,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             if (data.Workers == null || data.Workers.Count == 0)
             {
-                lines.Add([new ColoredSegment(strings.SummaryNoWorkers, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)]);
+                lines.Add([new ColoredSegment(strings.SummaryNoWorkers, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)]);
                 return lines;
             }
 
@@ -755,10 +755,10 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     lines.Add(
                     [
-                        new ColoredSegment(idTag, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                        new ColoredSegment($"[{new string('-', barWidth)}] ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                        new ColoredSegment("  0.0% ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                        new ColoredSegment(strings.WorkerIdleText, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+                        new ColoredSegment(idTag, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment($"[{new string('-', barWidth)}] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment("  0.0% ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment(strings.WorkerIdleText, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
                     ]);
                     continue;
                 }
@@ -778,14 +778,14 @@ namespace SuperDownload.ConsoleApp.Ui
 
                 lines.Add(
                 [
-                    new ColoredSegment(idTag, Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-                    new ColoredSegment("[", Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray),
-                    new ColoredSegment(new string('=', filled), Fg: UiColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
-                    new ColoredSegment(new string('-', empty), Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                    new ColoredSegment("] ", Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray),
-                    new ColoredSegment(pctText, Fg: UiColors.White, Bold: true, FallbackFg: ConsoleColor.White),
-                    new ColoredSegment(sizeText, Fg: UiColors.Cyan, FallbackFg: ConsoleColor.Cyan),
-                    new ColoredSegment(metaText, Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray)
+                    new ColoredSegment(idTag, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment("[", Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray),
+                    new ColoredSegment(new string('=', filled), Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
+                    new ColoredSegment(new string('-', empty), Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment("] ", Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray),
+                    new ColoredSegment(pctText, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White),
+                    new ColoredSegment(sizeText, Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(metaText, Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
                 ]);
             }
 
@@ -810,7 +810,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 lines.Add(
                 [
-                    new ColoredSegment(strings.SummaryNoDiagnostics, Fg: UiColors.Green, Bold: true, FallbackFg: ConsoleColor.Green)
+                    new ColoredSegment(strings.SummaryNoDiagnostics, Fg: UIColors.Green, Bold: true, FallbackFg: ConsoleColor.Green)
                 ]);
                 return lines;
             }
@@ -822,7 +822,7 @@ namespace SuperDownload.ConsoleApp.Ui
             [
                 new ColoredSegment(
                     strings.SummaryDiagnosticsCounts(warnCount, errCount),
-                    Fg: errCount > 0 ? UiColors.Red : UiColors.Orange,
+                    Fg: errCount > 0 ? UIColors.Red : UIColors.Orange,
                     Bold: true,
                     FallbackFg: errCount > 0 ? ConsoleColor.Red : ConsoleColor.Yellow)
             ]);
@@ -850,9 +850,9 @@ namespace SuperDownload.ConsoleApp.Ui
                     {
                         lines.Add(
                         [
-                            new ColoredSegment(timeStr, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                            new ColoredSegment(badge, Fg: isErr ? UiColors.Red : UiColors.Orange, Bold: true, FallbackFg: isErr ? ConsoleColor.Red : ConsoleColor.Yellow),
-                            new ColoredSegment(wrapped[i], Fg: UiColors.White, FallbackFg: ConsoleColor.White)
+                            new ColoredSegment(timeStr, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                            new ColoredSegment(badge, Fg: isErr ? UIColors.Red : UIColors.Orange, Bold: true, FallbackFg: isErr ? ConsoleColor.Red : ConsoleColor.Yellow),
+                            new ColoredSegment(wrapped[i], Fg: UIColors.White, FallbackFg: ConsoleColor.White)
                         ]);
                     }
                     else
@@ -860,7 +860,7 @@ namespace SuperDownload.ConsoleApp.Ui
                         lines.Add(
                         [
                             new ColoredSegment(new string(' ', prefixWidth)),
-                            new ColoredSegment(wrapped[i], Fg: UiColors.White, FallbackFg: ConsoleColor.White)
+                            new ColoredSegment(wrapped[i], Fg: UIColors.White, FallbackFg: ConsoleColor.White)
                         ]);
                     }
                 }
@@ -914,8 +914,8 @@ namespace SuperDownload.ConsoleApp.Ui
             int remaining = Math.Max(0, width - TextWidth.Measure(label));
             return
             [
-                new ColoredSegment(label, Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
-                new ColoredSegment(new string('─', remaining), Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+                new ColoredSegment(label, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
+                new ColoredSegment(new string('─', remaining), Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
             ];
         }
 
@@ -933,7 +933,7 @@ namespace SuperDownload.ConsoleApp.Ui
             IReadOnlyList<string> wrapped = TextWidth.Wrap(value ?? string.Empty, valueWidth);
             if (wrapped.Count == 0)
             {
-                lines.Add([new ColoredSegment(labelPart, Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)]);
+                lines.Add([new ColoredSegment(labelPart, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)]);
                 return;
             }
 
@@ -942,7 +942,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 lines.Add(
                 [
                     i == 0
-                        ? new ColoredSegment(labelPart, Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)
+                        ? new ColoredSegment(labelPart, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)
                         : new ColoredSegment(new string(' ', labelColWidth + 2)),
                     new ColoredSegment(wrapped[i], Fg: fg, Bold: bold, FallbackFg: fallbackFg)
                 ]);
@@ -978,7 +978,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 return;
             }
 
-            Rgb thumbColor = focused ? UiColors.HtopCyan : UiColors.Gray;
+            Rgb thumbColor = focused ? UIColors.HtopCyan : UIColors.Gray;
             ConsoleColor thumbFallback = focused ? ConsoleColor.Cyan : ConsoleColor.Gray;
 
             AnsiWriter.WriteAt(
@@ -987,7 +987,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 [
                     new ColoredSegment(
                         isThumb ? "█" : "│",
-                        Fg: isThumb ? thumbColor : UiColors.DarkGray,
+                        Fg: isThumb ? thumbColor : UIColors.DarkGray,
                         FallbackFg: isThumb ? thumbFallback : ConsoleColor.DarkGray)
                 ],
                 1);

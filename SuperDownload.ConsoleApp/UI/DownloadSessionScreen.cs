@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SuperDownload.ConsoleApp.Localization;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Fixed top-banner metadata for an active download session.
@@ -241,7 +241,7 @@ namespace SuperDownload.ConsoleApp.Ui
         {
             IReadOnlyList<ColoredSegment> entry = segments is { Count: > 0 }
                 ? segments
-                : [new ColoredSegment(plainText ?? string.Empty, Fg: UiColors.White, FallbackFg: ConsoleColor.White)];
+                : [new ColoredSegment(plainText ?? string.Empty, Fg: UIColors.White, FallbackFg: ConsoleColor.White)];
 
             lock (_dataLock)
             {
@@ -267,7 +267,7 @@ namespace SuperDownload.ConsoleApp.Ui
             string text = plainText ?? string.Empty;
             ColoredSegment[] segments =
             [
-                new ColoredSegment(text, Fg: fg ?? UiColors.White, FallbackFg: fallbackFg ?? ConsoleColor.White)
+                new ColoredSegment(text, Fg: fg ?? UIColors.White, FallbackFg: fallbackFg ?? ConsoleColor.White)
             ];
             AppendLog(segments, text);
         }
@@ -478,7 +478,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
                 ColoredSegment[] separatorSegments =
                 [
-                    new ColoredSegment(new string('─', width), Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+                    new ColoredSegment(new string('─', width), Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
                 ];
 
                 if (showTopSep)
@@ -513,7 +513,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
                 // Render Region 4: Performance Bar
                 bool isTextPerf = string.Equals(_performanceBarStyle, "text", StringComparison.OrdinalIgnoreCase);
-                Rgb? perfPadBg = isTextPerf ? UiColors.PerfPurpleBg : null;
+                Rgb? perfPadBg = isTextPerf ? UIColors.PerfPurpleBg : null;
                 for (int i = 0; i < perfRowCount; i++)
                 {
                     int row = perfStartRow + i;
@@ -575,17 +575,17 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 new ColoredSegment[]
                 {
-                    new(header.FileName, Fg: UiColors.White, Bold: true, FallbackFg: ConsoleColor.White)
+                    new(header.FileName, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White)
                 },
                 new ColoredSegment[]
                 {
-                    new(header.FileSize, Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                    new(header.FileSize, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
                 },
                 new ColoredSegment[]
                 {
                     new(
                         header.SupportsRange ? _strings.SessionResumableYes : _strings.SessionResumableNo,
-                        Fg: header.SupportsRange ? UiColors.Green : UiColors.Orange,
+                        Fg: header.SupportsRange ? UIColors.Green : UIColors.Orange,
                         Bold: false,
                         FallbackFg: header.SupportsRange ? ConsoleColor.Green : ConsoleColor.DarkYellow)
                 },
@@ -595,7 +595,7 @@ namespace SuperDownload.ConsoleApp.Ui
                         header.MultiThread
                             ? _strings.SessionMultiThreadTag(header.ChunkCount)
                             : _strings.SessionSingleStreamTag,
-                        Fg: header.MultiThread ? UiColors.HtopCyan : UiColors.Orange,
+                        Fg: header.MultiThread ? UIColors.HtopCyan : UIColors.Orange,
                         Bold: false,
                         FallbackFg: header.MultiThread ? ConsoleColor.Cyan : ConsoleColor.DarkYellow)
                 }
@@ -605,12 +605,12 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 groups.Add(
                 [
-                    new ColoredSegment($"{_strings.SessionProxyShort}: ", Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray),
-                    new ColoredSegment(header.ProxyLabel, Fg: UiColors.Blue, FallbackFg: ConsoleColor.Blue)
+                    new ColoredSegment($"{_strings.SessionProxyShort}: ", Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray),
+                    new ColoredSegment(header.ProxyLabel, Fg: UIColors.Blue, FallbackFg: ConsoleColor.Blue)
                 ]);
             }
 
-            var sep = new ColoredSegment(" │ ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+            var sep = new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
             int sepWidth = TextWidth.Measure(sep.Text);
 
             var rows = new List<IReadOnlyList<ColoredSegment>>(2);
@@ -658,7 +658,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 return
                 [
-                    [new ColoredSegment(_strings.StatusBarFallbackTitle, Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray)]
+                    [new ColoredSegment(_strings.StatusBarFallbackTitle, Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)]
                 ];
             }
 
@@ -668,36 +668,36 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 new ColoredSegment[]
                 {
-                    new($"{_strings.StatusState}: ", Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                    new($"{_strings.StatusState}: ", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
                     new(status.StateText, Fg: stateColor, Bold: true, FallbackFg: AnsiWriter.ApproximateConsoleColor(stateColor))
                 },
                 new ColoredSegment[]
                 {
-                    new($"{_strings.StatusThreadsActive}: ", Fg: UiColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new($"{_strings.StatusThreadsActive}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
                     new(
                         string.Format(CultureInfo.InvariantCulture, "{0}({1})", status.TotalWorkers, status.ActiveWorkers),
-                        Fg: UiColors.White,
+                        Fg: UIColors.White,
                         FallbackFg: ConsoleColor.White)
                 },
                 new ColoredSegment[]
                 {
-                    new($"{_strings.StatusIdleShort}: ", Fg: UiColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
-                    new(status.IdleWorkers.ToString(CultureInfo.InvariantCulture), Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray)
+                    new($"{_strings.StatusIdleShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new(status.IdleWorkers.ToString(CultureInfo.InvariantCulture), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
                 },
                 new ColoredSegment[]
                 {
-                    new($"{_strings.StatusStealsShort}: ", Fg: UiColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new($"{_strings.StatusStealsShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
                     new(
                         status.StealCount.ToString(CultureInfo.InvariantCulture),
-                        Fg: status.StealCount > 0 ? UiColors.Yellow : UiColors.Gray,
+                        Fg: status.StealCount > 0 ? UIColors.Yellow : UIColors.Gray,
                         FallbackFg: status.StealCount > 0 ? ConsoleColor.Yellow : ConsoleColor.Gray)
                 },
                 new ColoredSegment[]
                 {
-                    new($"{_strings.StatusChunks}: ", Fg: UiColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new($"{_strings.StatusChunks}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
                     new(
                         string.Format(CultureInfo.InvariantCulture, "{0}/{1}", status.CompletedChunks, status.TotalChunks),
-                        Fg: UiColors.BrightGreen,
+                        Fg: UIColors.BrightGreen,
                         FallbackFg: ConsoleColor.Green)
                 }
             };
@@ -705,7 +705,7 @@ namespace SuperDownload.ConsoleApp.Ui
             List<ColoredSegment> rightSegments = BuildRightHealthAndHttpSegments(status);
             int rightWidth = MeasureSegments(rightSegments);
 
-            var sep = new ColoredSegment("  ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+            var sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
             int sepWidth = TextWidth.Measure(sep.Text);
 
             // Check if all left groups + gap + right segments fit on a single row
@@ -803,7 +803,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 segs.Add(new ColoredSegment(
                     _strings.StatusHealthy,
-                    Fg: UiColors.Green,
+                    Fg: UIColors.Green,
                     Bold: true,
                     FallbackFg: ConsoleColor.Green));
             }
@@ -813,7 +813,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     segs.Add(new ColoredSegment(
                         _strings.StatusWarningsCount(status.WarningCount),
-                        Fg: UiColors.Orange,
+                        Fg: UIColors.Orange,
                         Bold: true,
                         FallbackFg: ConsoleColor.DarkYellow));
                 }
@@ -822,18 +822,18 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     if (status.WarningCount > 0)
                     {
-                        segs.Add(new ColoredSegment(" ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                        segs.Add(new ColoredSegment(" ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                     }
 
                     segs.Add(new ColoredSegment(
                         _strings.StatusErrorsCount(status.ErrorCount),
-                        Fg: UiColors.Red,
+                        Fg: UIColors.Red,
                         Bold: true,
                         FallbackFg: ConsoleColor.Red));
                 }
             }
 
-            segs.Add(new ColoredSegment(" │ ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+            segs.Add(new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
 
             if (status.LastHttpStatusCode.HasValue)
             {
@@ -849,7 +849,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 segs.Add(new ColoredSegment(
                     "---",
-                    Fg: UiColors.DarkGray,
+                    Fg: UIColors.DarkGray,
                     Bold: false,
                     FallbackFg: ConsoleColor.DarkGray));
             }
@@ -861,20 +861,20 @@ namespace SuperDownload.ConsoleApp.Ui
         {
             if (statusCode >= 200 && statusCode <= 299)
             {
-                return (UiColors.Green, ConsoleColor.Green);
+                return (UIColors.Green, ConsoleColor.Green);
             }
 
             if (statusCode >= 300 && statusCode <= 399)
             {
-                return (UiColors.Cyan, ConsoleColor.Cyan);
+                return (UIColors.Cyan, ConsoleColor.Cyan);
             }
 
             if (IsRetryableHttpStatus(statusCode))
             {
-                return (UiColors.Orange, ConsoleColor.DarkYellow);
+                return (UIColors.Orange, ConsoleColor.DarkYellow);
             }
 
-            return (UiColors.Red, ConsoleColor.Red);
+            return (UIColors.Red, ConsoleColor.Red);
         }
 
         private static bool IsRetryableHttpStatus(int code)
@@ -888,25 +888,25 @@ namespace SuperDownload.ConsoleApp.Ui
         {
             if (string.IsNullOrWhiteSpace(stateText))
             {
-                return UiColors.Gray;
+                return UIColors.Gray;
             }
 
             if (stateText.Contains("下载中", StringComparison.Ordinal) ||
                 stateText.Contains("Downloading", StringComparison.OrdinalIgnoreCase))
             {
-                return UiColors.BrightGreen;
+                return UIColors.BrightGreen;
             }
 
             if (stateText.Contains("暂停", StringComparison.Ordinal) ||
                 stateText.Contains("Paus", StringComparison.OrdinalIgnoreCase))
             {
-                return UiColors.Yellow;
+                return UIColors.Yellow;
             }
 
             if (stateText.Contains("完成", StringComparison.Ordinal) ||
                 stateText.Contains("Completed", StringComparison.OrdinalIgnoreCase))
             {
-                return UiColors.Green;
+                return UIColors.Green;
             }
 
             if (stateText.Contains("失败", StringComparison.Ordinal) ||
@@ -914,10 +914,10 @@ namespace SuperDownload.ConsoleApp.Ui
                 stateText.Contains("Fail", StringComparison.OrdinalIgnoreCase) ||
                 stateText.Contains("Cancel", StringComparison.OrdinalIgnoreCase))
             {
-                return UiColors.Red;
+                return UIColors.Red;
             }
 
-            return UiColors.Cyan;
+            return UIColors.Cyan;
         }
 
         private IReadOnlyList<ColoredSegment>[] SnapshotRecentLogs(int maxCount)

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// 24-bit TrueColor RGB value for ANSI terminal rendering.
@@ -27,7 +27,7 @@ namespace SuperDownload.ConsoleApp.Ui
     /// Shared TrueColor palette constants for SuperDownload ConsoleApp UI.
     /// SuperDownload 控制台应用界面的共享真彩色调色板常量。
     /// </summary>
-    public static class UiColors
+    public static class UIColors
     {
         public static readonly Rgb HtopCyan = new(0, 175, 215);
         public static readonly Rgb HtopKeyFg = new(210, 210, 210);

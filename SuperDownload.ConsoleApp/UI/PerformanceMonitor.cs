@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using SuperDownload.ConsoleApp.Localization;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Point-in-time process resource utilization metrics for the download session screen.
@@ -148,16 +148,16 @@ namespace SuperDownload.ConsoleApp.Ui
             ConsoleStrings strings)
         {
             Rgb cpuFill = snap.CpuPercent >= 80.0
-                ? UiColors.Red
+                ? UIColors.Red
                 : snap.CpuPercent >= 50.0
-                    ? UiColors.Yellow
-                    : UiColors.Green;
+                    ? UIColors.Yellow
+                    : UIColors.Green;
 
             Rgb memFill = snap.MemoryPercent >= 85.0
-                ? UiColors.Red
+                ? UIColors.Red
                 : snap.MemoryPercent >= 60.0
-                    ? UiColors.Cyan
-                    : UiColors.Green;
+                    ? UIColors.Cyan
+                    : UIColors.Green;
 
             string cpuRight = string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.CpuPercent);
             string memRight = snap.TotalMemoryBytes > 0
@@ -190,7 +190,7 @@ namespace SuperDownload.ConsoleApp.Ui
             return WrapSegmentGroups(
                 groups,
                 width,
-                separator: new ColoredSegment("  ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                separator: new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
                 padBg: null);
         }
 
@@ -199,7 +199,7 @@ namespace SuperDownload.ConsoleApp.Ui
             int width,
             ConsoleStrings strings)
         {
-            Rgb bg = UiColors.PerfPurpleBg;
+            Rgb bg = UIColors.PerfPurpleBg;
 
             string memValue = snap.TotalMemoryBytes > 0
                 ? string.Format(
@@ -227,7 +227,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             var separator = new ColoredSegment(
                 " | ",
-                Fg: UiColors.Gray,
+                Fg: UIColors.Gray,
                 Bg: bg,
                 Bold: false,
                 FallbackFg: ConsoleColor.Gray,
@@ -235,7 +235,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             var leadingPad = new ColoredSegment(
                 " ",
-                Fg: UiColors.White,
+                Fg: UIColors.White,
                 Bg: bg,
                 Bold: false,
                 FallbackFg: ConsoleColor.White,
@@ -248,8 +248,8 @@ namespace SuperDownload.ConsoleApp.Ui
         {
             return
             [
-                new ColoredSegment($"{label}: ", Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-                new ColoredSegment(value, Fg: UiColors.White, Bold: false, FallbackFg: ConsoleColor.White)
+                new ColoredSegment($"{label}: ", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment(value, Fg: UIColors.White, Bold: false, FallbackFg: ConsoleColor.White)
             ];
         }
 
@@ -259,14 +259,14 @@ namespace SuperDownload.ConsoleApp.Ui
             [
                 new ColoredSegment(
                     $"{label}: ",
-                    Fg: UiColors.Cyan,
+                    Fg: UIColors.Cyan,
                     Bg: bg,
                     Bold: true,
                     FallbackFg: ConsoleColor.Cyan,
                     FallbackBg: ConsoleColor.DarkMagenta),
                 new ColoredSegment(
                     value,
-                    Fg: UiColors.White,
+                    Fg: UIColors.White,
                     Bg: bg,
                     Bold: false,
                     FallbackFg: ConsoleColor.White,
@@ -349,7 +349,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 row.Add(new ColoredSegment(
                     new string(' ', width - currentWidth),
-                    Fg: UiColors.White,
+                    Fg: UIColors.White,
                     Bg: padBg.Value,
                     Bold: false,
                     FallbackFg: ConsoleColor.White,

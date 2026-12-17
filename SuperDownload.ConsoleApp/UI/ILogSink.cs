@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Abstraction for receiving styled log lines from the logging pipeline.

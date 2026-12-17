@@ -4,7 +4,7 @@ using System.Text;
 using System.Threading;
 using SuperDownload.ConsoleApp.Localization;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Full-screen modal log viewer that displays untruncated wrapped log entries with keyboard and mouse scrolling
@@ -177,7 +177,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 ColoredSegment[] emptySegments =
                 [
-                    new ColoredSegment($" {_strings.LogViewerEmpty}", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+                    new ColoredSegment($" {_strings.LogViewerEmpty}", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
                 ];
                 WriteDiffRow(headerHeight, emptySegments, width, rowCache, padRight: true, padBg: null, ellipsize: true);
 

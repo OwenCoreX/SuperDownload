@@ -1,7 +1,7 @@
 using System;
 using Microsoft.Extensions.Logging;
 using SuperDownload.ConsoleApp.Logging;
-using SuperDownload.ConsoleApp.Ui;
+using SuperDownload.ConsoleApp.UI;
 
 namespace SuperDownload.ConsoleApp
 {
@@ -9,14 +9,14 @@ namespace SuperDownload.ConsoleApp
     /// Lightweight ILoggerFactory based on Microsoft.Extensions.Logging.Abstractions that routes colored structured logs into <see cref="ILogSink"/> and optionally mirrors them into an IDE-friendly ./Logs file.
     /// 基于 Microsoft.Extensions.Logging.Abstractions 的轻量级 ILoggerFactory，将彩色结构化日志路由至 <see cref="ILogSink"/>，并可同步写入支持 IDE 彩色解析的 ./Logs 文件。
     /// </summary>
-    public sealed class ConsoleUiLoggerFactory : ILoggerFactory
+    public sealed class ConsoleUILoggerFactory : ILoggerFactory
     {
         private readonly ILogSink _logSink;
         private readonly LogLevel _coreMinLevel;
         private readonly LogLevel _appMinLevel;
         private readonly DownloadFileLogger? _fileLogger;
 
-        public ConsoleUiLoggerFactory(
+        public ConsoleUILoggerFactory(
             ILogSink logSink,
             LogLevel coreMinLevel = LogLevel.Warning,
             LogLevel appMinLevel = LogLevel.Information,
@@ -77,21 +77,21 @@ namespace SuperDownload.ConsoleApp
 
                 (string levelTag, Rgb levelRgb, ConsoleColor levelFallback, Rgb bodyRgb, ConsoleColor bodyFallback) = logLevel switch
                 {
-                    LogLevel.Trace => ("TRC", UiColors.DarkGray, ConsoleColor.DarkGray, UiColors.DarkGray, ConsoleColor.DarkGray),
-                    LogLevel.Debug => ("DBG", UiColors.DarkGray, ConsoleColor.DarkGray, UiColors.Gray, ConsoleColor.Gray),
-                    LogLevel.Information => ("INF", UiColors.Green, ConsoleColor.Green, UiColors.White, ConsoleColor.White),
-                    LogLevel.Warning => ("WRN", UiColors.Orange, ConsoleColor.DarkYellow, UiColors.Yellow, ConsoleColor.Yellow),
-                    LogLevel.Error => ("ERR", UiColors.Red, ConsoleColor.Red, UiColors.Red, ConsoleColor.Red),
-                    LogLevel.Critical => ("CRT", UiColors.Red, ConsoleColor.Magenta, UiColors.Red, ConsoleColor.Red),
-                    _ => ("LOG", UiColors.Gray, ConsoleColor.Gray, UiColors.Gray, ConsoleColor.Gray)
+                    LogLevel.Trace => ("TRC", UIColors.DarkGray, ConsoleColor.DarkGray, UIColors.DarkGray, ConsoleColor.DarkGray),
+                    LogLevel.Debug => ("DBG", UIColors.DarkGray, ConsoleColor.DarkGray, UIColors.Gray, ConsoleColor.Gray),
+                    LogLevel.Information => ("INF", UIColors.Green, ConsoleColor.Green, UIColors.White, ConsoleColor.White),
+                    LogLevel.Warning => ("WRN", UIColors.Orange, ConsoleColor.DarkYellow, UIColors.Yellow, ConsoleColor.Yellow),
+                    LogLevel.Error => ("ERR", UIColors.Red, ConsoleColor.Red, UIColors.Red, ConsoleColor.Red),
+                    LogLevel.Critical => ("CRT", UIColors.Red, ConsoleColor.Magenta, UIColors.Red, ConsoleColor.Red),
+                    _ => ("LOG", UIColors.Gray, ConsoleColor.Gray, UIColors.Gray, ConsoleColor.Gray)
                 };
 
                 (Rgb catRgb, ConsoleColor catFallback) = categoryName switch
                 {
-                    "WorkSteal" => (UiColors.Yellow, ConsoleColor.Yellow),
-                    "State" => (UiColors.Cyan, ConsoleColor.Cyan),
-                    "Progress" => (UiColors.HtopCyan, ConsoleColor.DarkCyan),
-                    _ => (UiColors.HtopCyan, ConsoleColor.DarkCyan)
+                    "WorkSteal" => (UIColors.Yellow, ConsoleColor.Yellow),
+                    "State" => (UIColors.Cyan, ConsoleColor.Cyan),
+                    "Progress" => (UIColors.HtopCyan, ConsoleColor.DarkCyan),
+                    _ => (UIColors.HtopCyan, ConsoleColor.DarkCyan)
                 };
 
                 string body = exception != null && !message.Contains(exception.Message, StringComparison.Ordinal)
@@ -105,7 +105,7 @@ namespace SuperDownload.ConsoleApp
 
                 ColoredSegment[] segments =
                 [
-                    new ColoredSegment($"{timeStamp} ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment($"{timeStamp} ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
                     new ColoredSegment($"{levelTag} ", Fg: levelRgb, Bold: logLevel >= LogLevel.Warning, FallbackFg: levelFallback),
                     new ColoredSegment($"{shortCat} ", Fg: catRgb, FallbackFg: catFallback),
                     new ColoredSegment(body, Fg: bodyRgb, FallbackFg: bodyFallback)

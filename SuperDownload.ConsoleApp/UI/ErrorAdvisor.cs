@@ -9,7 +9,7 @@ using System.Text;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.Core.Models;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Structured bilingual error diagnosis containing human-readable title, causes, suggestions, and raw details.
@@ -202,7 +202,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 lines.Add(
                 [
-                    new ColoredSegment(wrapped, Fg: UiColors.Red, Bold: true, FallbackFg: ConsoleColor.Red)
+                    new ColoredSegment(wrapped, Fg: UIColors.Red, Bold: true, FallbackFg: ConsoleColor.Red)
                 ]);
             }
 
@@ -211,7 +211,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 lines.Add(
                 [
-                    new ColoredSegment(strings.ErrorSectionCauses, Fg: UiColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                    new ColoredSegment(strings.ErrorSectionCauses, Fg: UIColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
                 ]);
 
                 int itemWidth = Math.Max(16, safeWidth - 4);
@@ -223,8 +223,8 @@ namespace SuperDownload.ConsoleApp.Ui
                         string prefix = i == 0 ? "  • " : "    ";
                         lines.Add(
                         [
-                            new ColoredSegment(prefix, Fg: UiColors.Orange, FallbackFg: ConsoleColor.Yellow),
-                            new ColoredSegment(wrappedLines[i], Fg: UiColors.White, FallbackFg: ConsoleColor.White)
+                            new ColoredSegment(prefix, Fg: UIColors.Orange, FallbackFg: ConsoleColor.Yellow),
+                            new ColoredSegment(wrappedLines[i], Fg: UIColors.White, FallbackFg: ConsoleColor.White)
                         ]);
                     }
                 }
@@ -235,7 +235,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 lines.Add(
                 [
-                    new ColoredSegment(strings.ErrorSectionSuggestions, Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                    new ColoredSegment(strings.ErrorSectionSuggestions, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
                 ]);
 
                 int itemWidth = Math.Max(16, safeWidth - 4);
@@ -247,8 +247,8 @@ namespace SuperDownload.ConsoleApp.Ui
                         string prefix = i == 0 ? "  → " : "    ";
                         lines.Add(
                         [
-                            new ColoredSegment(prefix, Fg: UiColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-                            new ColoredSegment(wrappedLines[i], Fg: UiColors.White, FallbackFg: ConsoleColor.White)
+                            new ColoredSegment(prefix, Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                            new ColoredSegment(wrappedLines[i], Fg: UIColors.White, FallbackFg: ConsoleColor.White)
                         ]);
                     }
                 }
@@ -259,7 +259,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 lines.Add(
                 [
-                    new ColoredSegment(strings.ErrorSectionRawDetails, Fg: UiColors.Gray, Bold: true, FallbackFg: ConsoleColor.Gray)
+                    new ColoredSegment(strings.ErrorSectionRawDetails, Fg: UIColors.Gray, Bold: true, FallbackFg: ConsoleColor.Gray)
                 ]);
 
                 int detailWidth = Math.Max(16, safeWidth - 2);
@@ -267,8 +267,8 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     lines.Add(
                     [
-                        new ColoredSegment("  ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                        new ColoredSegment(wrapped, Fg: UiColors.Red, FallbackFg: ConsoleColor.Red)
+                        new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment(wrapped, Fg: UIColors.Red, FallbackFg: ConsoleColor.Red)
                     ]);
                 }
             }

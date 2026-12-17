@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Definition of an interactive item in an htop-style function bar.
@@ -73,7 +73,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     currentRow.Add(new ColoredSegment(
                         fittedKey,
-                        Fg: item.Enabled ? UiColors.HtopKeyFg : UiColors.DarkGray,
+                        Fg: item.Enabled ? UIColors.HtopKeyFg : UIColors.DarkGray,
                         Bg: null,
                         Bold: false,
                         FallbackFg: item.Enabled ? ConsoleColor.Gray : ConsoleColor.DarkGray,
@@ -92,8 +92,8 @@ namespace SuperDownload.ConsoleApp.Ui
                         {
                             currentRow.Add(new ColoredSegment(
                                 fittedLabel,
-                                Fg: UiColors.HtopBlack,
-                                Bg: UiColors.HtopCyan,
+                                Fg: UIColors.HtopBlack,
+                                Bg: UIColors.HtopCyan,
                                 Bold: false,
                                 FallbackFg: ConsoleColor.Black,
                                 FallbackBg: ConsoleColor.Cyan));
@@ -102,7 +102,7 @@ namespace SuperDownload.ConsoleApp.Ui
                         {
                             currentRow.Add(new ColoredSegment(
                                 fittedLabel,
-                                Fg: UiColors.DarkGray,
+                                Fg: UIColors.DarkGray,
                                 Bg: null,
                                 Bold: false,
                                 FallbackFg: ConsoleColor.DarkGray,
@@ -148,7 +148,7 @@ namespace SuperDownload.ConsoleApp.Ui
             [
                 new ColoredSegment(
                     padded,
-                    Fg: UiColors.White,
+                    Fg: UIColors.White,
                     Bg: TitleBarBg,
                     Bold: true,
                     FallbackFg: ConsoleColor.White,
@@ -173,7 +173,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 segments.Add(new ColoredSegment(
                     label,
-                    Fg: UiColors.HtopCyan,
+                    Fg: UIColors.HtopCyan,
                     Bg: null,
                     Bold: true,
                     FallbackFg: ConsoleColor.Cyan));
@@ -181,7 +181,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             segments.Add(new ColoredSegment(
                 "[",
-                Fg: UiColors.White,
+                Fg: UIColors.White,
                 Bg: null,
                 Bold: true,
                 FallbackFg: ConsoleColor.White));
@@ -213,7 +213,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 segments.Add(new ColoredSegment(
                     new string(' ', emptyCols),
-                    Fg: UiColors.DarkGray,
+                    Fg: UIColors.DarkGray,
                     Bg: null,
                     Bold: false,
                     FallbackFg: ConsoleColor.DarkGray));
@@ -223,7 +223,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 segments.Add(new ColoredSegment(
                     fittedRight,
-                    Fg: UiColors.Gray,
+                    Fg: UIColors.Gray,
                     Bg: null,
                     Bold: false,
                     FallbackFg: ConsoleColor.Gray));
@@ -231,7 +231,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             segments.Add(new ColoredSegment(
                 "]",
-                Fg: UiColors.White,
+                Fg: UIColors.White,
                 Bg: null,
                 Bold: true,
                 FallbackFg: ConsoleColor.White));

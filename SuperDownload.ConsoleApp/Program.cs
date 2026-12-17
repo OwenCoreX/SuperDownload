@@ -13,7 +13,7 @@ using SuperDownload.ConsoleApp;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.Logging;
-using SuperDownload.ConsoleApp.Ui;
+using SuperDownload.ConsoleApp.UI;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
@@ -892,7 +892,7 @@ public class Program
 
         using var fileLogger = DownloadFileLogger.Create(initialLogName, saveLogEnabled);
         using var screen = new DownloadSessionScreen(strings, settings.PerformanceBarStyle);
-        using var loggerFactory = new ConsoleUiLoggerFactory(
+        using var loggerFactory = new ConsoleUILoggerFactory(
             screen,
             coreMinLevel: LogLevel.Warning,
             appMinLevel: LogLevel.Information,
@@ -1038,9 +1038,9 @@ public class Program
             string ts = evt.Time.ToLocalTime().ToString("HH:mm:ss");
             (string tag, Rgb tagRgb, ConsoleColor tagFallback, Rgb msgRgb, ConsoleColor msgFallback) = evt.Severity switch
             {
-                DiagnosticSeverity.Error => ("ERR", UiColors.Red, ConsoleColor.Red, UiColors.Red, ConsoleColor.Red),
-                DiagnosticSeverity.Warning => ("WRN", UiColors.Orange, ConsoleColor.DarkYellow, UiColors.Yellow, ConsoleColor.Yellow),
-                _ => ("INF", UiColors.Green, ConsoleColor.Green, UiColors.White, ConsoleColor.White)
+                DiagnosticSeverity.Error => ("ERR", UIColors.Red, ConsoleColor.Red, UIColors.Red, ConsoleColor.Red),
+                DiagnosticSeverity.Warning => ("WRN", UIColors.Orange, ConsoleColor.DarkYellow, UIColors.Yellow, ConsoleColor.Yellow),
+                _ => ("INF", UIColors.Green, ConsoleColor.Green, UIColors.White, ConsoleColor.White)
             };
 
             string extra = string.Empty;
@@ -1066,9 +1066,9 @@ public class Program
 
             ColoredSegment[] segs =
             [
-                new ColoredSegment($"{ts} ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment($"{ts} ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
                 new ColoredSegment($"{tag} ", Fg: tagRgb, Bold: true, FallbackFg: tagFallback),
-                new ColoredSegment("Diag ", Fg: UiColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment("Diag ", Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
                 new ColoredSegment(body, Fg: msgRgb, FallbackFg: msgFallback)
             ];
             screen.AppendLog(segs, plain);
@@ -1568,19 +1568,19 @@ public class Program
 
         return
         [
-            new ColoredSegment("[", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(filledBar, Fg: UiColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
-            new ColoredSegment(emptyBar, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment("] ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment($"{clampedPct,5:F1}%", Fg: UiColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-            new ColoredSegment(" │ ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment($"{dlCompact}/{totCompact}", Fg: UiColors.White, FallbackFg: ConsoleColor.White),
-            new ColoredSegment(" │ ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment($"{speedCompact} ({bwCompact})", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
-            new ColoredSegment(" │ ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(elapsedStr, Fg: UiColors.HtopCyan, FallbackFg: ConsoleColor.DarkCyan),
-            new ColoredSegment($" │ {strings.ProgressEtaLabel} ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(etaStr, Fg: UiColors.HtopCyan, FallbackFg: ConsoleColor.DarkCyan)
+            new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment(filledBar, Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
+            new ColoredSegment(emptyBar, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment($"{clampedPct,5:F1}%", Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+            new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment($"{dlCompact}/{totCompact}", Fg: UIColors.White, FallbackFg: ConsoleColor.White),
+            new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment($"{speedCompact} ({bwCompact})", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
+            new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment(elapsedStr, Fg: UIColors.HtopCyan, FallbackFg: ConsoleColor.DarkCyan),
+            new ColoredSegment($" │ {strings.ProgressEtaLabel} ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment(etaStr, Fg: UIColors.HtopCyan, FallbackFg: ConsoleColor.DarkCyan)
         ];
     }
 
@@ -1598,14 +1598,14 @@ public class Program
 
         return
         [
-            new ColoredSegment(prefix, Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-            new ColoredSegment("[", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(filledBar, Fg: UiColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-            new ColoredSegment(emptyBar, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment("] ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment($"{clampedPct,5:F1}%", Fg: UiColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
-            new ColoredSegment(" │ ", Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(algorithmsLabel, Fg: UiColors.White, FallbackFg: ConsoleColor.White)
+            new ColoredSegment(prefix, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+            new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment(filledBar, Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+            new ColoredSegment(emptyBar, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment($"{clampedPct,5:F1}%", Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
+            new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+            new ColoredSegment(algorithmsLabel, Fg: UIColors.White, FallbackFg: ConsoleColor.White)
         ];
     }
 
@@ -1651,8 +1651,8 @@ public class Program
             : "Choose an action:  [K] Keep existing (auto-rename)   [O] Overwrite (move old to Recycle Bin)   [Esc] Cancel";
 
         AnsiWriter.WriteAt(0, 0, HtopBar.Title(title, width), width, padRight: true);
-        AnsiWriter.WriteAt(1, 2, [new ColoredSegment(prompt, Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)], width - 2, padRight: true, ellipsize: true);
-        AnsiWriter.WriteAt(1, 4, [new ColoredSegment(optionsText, Fg: UiColors.White, FallbackFg: ConsoleColor.White)], width - 2, padRight: true, ellipsize: true);
+        AnsiWriter.WriteAt(1, 2, [new ColoredSegment(prompt, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)], width - 2, padRight: true, ellipsize: true);
+        AnsiWriter.WriteAt(1, 4, [new ColoredSegment(optionsText, Fg: UIColors.White, FallbackFg: ConsoleColor.White)], width - 2, padRight: true, ellipsize: true);
 
         while (true)
         {

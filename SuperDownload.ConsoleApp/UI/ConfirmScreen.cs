@@ -8,7 +8,7 @@ using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.Core.Models;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// User decision returned by <see cref="ConfirmScreen"/>.
@@ -512,7 +512,7 @@ namespace SuperDownload.ConsoleApp.Ui
                         [
                             new ColoredSegment(
                                 isThumb ? "█" : "│",
-                                Fg: isThumb ? UiColors.HtopCyan : UiColors.DarkGray,
+                                Fg: isThumb ? UIColors.HtopCyan : UIColors.DarkGray,
                                 FallbackFg: isThumb ? ConsoleColor.Cyan : ConsoleColor.DarkGray)
                         ],
                         1);
@@ -603,7 +603,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
             if (state.Expanded)
             {
-                AddWrappedField(lines, strings.ConfirmLabelUrl, url, labelColWidth, valueWidth, UiColors.Cyan, ConsoleColor.Cyan, showExpandHint ? hint : null);
+                AddWrappedField(lines, strings.ConfirmLabelUrl, url, labelColWidth, valueWidth, UIColors.Cyan, ConsoleColor.Cyan, showExpandHint ? hint : null);
             }
             else
             {
@@ -612,11 +612,11 @@ namespace SuperDownload.ConsoleApp.Ui
                 var urlSegs = new List<ColoredSegment>
                 {
                     MakeLabel(strings.ConfirmLabelUrl, labelColWidth),
-                    new(displayedUrl, Fg: UiColors.Cyan, FallbackFg: ConsoleColor.Cyan)
+                    new(displayedUrl, Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan)
                 };
                 if (showExpandHint)
                 {
-                    urlSegs.Add(new ColoredSegment(" " + hint, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                    urlSegs.Add(new ColoredSegment(" " + hint, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                 }
 
                 lines.Add(urlSegs);
@@ -630,7 +630,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 var redirectSegs = new List<ColoredSegment>
                 {
                     MakeLabel(strings.ConfirmLabelRedirects, labelColWidth),
-                    new(TextWidth.Ellipsize(summary, valueWidth), Fg: UiColors.Yellow, FallbackFg: ConsoleColor.Yellow)
+                    new(TextWidth.Ellipsize(summary, valueWidth), Fg: UIColors.Yellow, FallbackFg: ConsoleColor.Yellow)
                 };
                 lines.Add(redirectSegs);
 
@@ -639,7 +639,7 @@ namespace SuperDownload.ConsoleApp.Ui
                     lines.Add(
                     [
                         new ColoredSegment(new string(' ', labelColWidth + 2)),
-                        new ColoredSegment(strings.ConfirmHttpsDowngradeWarning, Fg: UiColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                        new ColoredSegment(strings.ConfirmHttpsDowngradeWarning, Fg: UIColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
                     ]);
                 }
 
@@ -656,7 +656,7 @@ namespace SuperDownload.ConsoleApp.Ui
                             lines.Add(
                             [
                                 new ColoredSegment(new string(' ', labelColWidth + 4)),
-                                new ColoredSegment(wLine, Fg: UiColors.Gray, FallbackFg: ConsoleColor.Gray)
+                                new ColoredSegment(wLine, Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
                             ]);
                         }
                     }
@@ -666,14 +666,14 @@ namespace SuperDownload.ConsoleApp.Ui
                 {
                     if (state.Expanded)
                     {
-                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, probe.FinalUrl, labelColWidth, valueWidth, UiColors.Blue, ConsoleColor.Blue);
+                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, probe.FinalUrl, labelColWidth, valueWidth, UIColors.Blue, ConsoleColor.Blue);
                     }
                     else
                     {
                         lines.Add(
                         [
                             MakeLabel(strings.ConfirmLabelFinalUrl, labelColWidth),
-                            new ColoredSegment(TextWidth.Ellipsize(probe.FinalUrl, valueWidth), Fg: UiColors.Blue, FallbackFg: ConsoleColor.Blue)
+                            new ColoredSegment(TextWidth.Ellipsize(probe.FinalUrl, valueWidth), Fg: UIColors.Blue, FallbackFg: ConsoleColor.Blue)
                         ]);
                     }
                 }
@@ -690,12 +690,12 @@ namespace SuperDownload.ConsoleApp.Ui
                 var fnSegs = new List<ColoredSegment>
                 {
                     MakeLabel(strings.ConfirmLabelFileName, labelColWidth),
-                    new(TextWidth.Ellipsize(state.CurrentFileName, Math.Max(8, valueWidth - 3)), Fg: UiColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green)
+                    new(TextWidth.Ellipsize(state.CurrentFileName, Math.Max(8, valueWidth - 3)), Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green)
                 };
 
                 if (!readOnlyFileName && probe.IsSuccess)
                 {
-                    fnSegs.Add(new ColoredSegment(" ✎", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
+                    fnSegs.Add(new ColoredSegment(" ✎", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
                 }
 
                 lines.Add(fnSegs);
@@ -714,7 +714,7 @@ namespace SuperDownload.ConsoleApp.Ui
                     lines.Add(
                     [
                         new ColoredSegment(new string(' ', labelColWidth + 2)),
-                        new ColoredSegment(wLine, Fg: UiColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                        new ColoredSegment(wLine, Fg: UIColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
                     ]);
                 }
             }
@@ -735,7 +735,7 @@ namespace SuperDownload.ConsoleApp.Ui
                             lines.Add(
                             [
                                 new ColoredSegment(new string(' ', labelColWidth + 2)),
-                                new ColoredSegment(nLine, Fg: UiColors.Yellow, FallbackFg: ConsoleColor.Yellow)
+                                new ColoredSegment(nLine, Fg: UIColors.Yellow, FallbackFg: ConsoleColor.Yellow)
                             ]);
                         }
                     }
@@ -750,19 +750,19 @@ namespace SuperDownload.ConsoleApp.Ui
             string sizeText = probe.ContentLength.HasValue && probe.ContentLength.Value >= 0
                 ? $"{probe.FileSize} {strings.ConfirmBytesSuffix(probe.ContentLength.Value)}"
                 : strings.UnknownSize;
-            AddSimpleField(lines, strings.ConfirmLabelSize, sizeText, labelColWidth, valueWidth, UiColors.White, ConsoleColor.White, bold: true);
+            AddSimpleField(lines, strings.ConfirmLabelSize, sizeText, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
 
             // MIME
-            AddSimpleField(lines, strings.ConfirmLabelMime, string.IsNullOrWhiteSpace(probe.MimeType) ? "-" : probe.MimeType, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+            AddSimpleField(lines, strings.ConfirmLabelMime, string.IsNullOrWhiteSpace(probe.MimeType) ? "-" : probe.MimeType, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
 
             // ETag
-            AddSimpleField(lines, strings.ConfirmLabelETag, string.IsNullOrWhiteSpace(probe.ETag) ? "-" : probe.ETag, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+            AddSimpleField(lines, strings.ConfirmLabelETag, string.IsNullOrWhiteSpace(probe.ETag) ? "-" : probe.ETag, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
 
             // Last Modified (local time)
             string lastModText = probe.LastModified.HasValue
                 ? probe.LastModified.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss (zzz)")
                 : "-";
-            AddSimpleField(lines, strings.ConfirmLabelLastModified, lastModText, labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+            AddSimpleField(lines, strings.ConfirmLabelLastModified, lastModText, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
 
             // Downloadable
             AddSimpleField(
@@ -771,7 +771,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 probe.IsDownloadable ? strings.ConfirmYes : strings.ConfirmNo,
                 labelColWidth,
                 valueWidth,
-                probe.IsDownloadable ? UiColors.Green : UiColors.Orange,
+                probe.IsDownloadable ? UIColors.Green : UIColors.Orange,
                 probe.IsDownloadable ? ConsoleColor.Green : ConsoleColor.Yellow,
                 bold: true);
 
@@ -782,7 +782,7 @@ namespace SuperDownload.ConsoleApp.Ui
                 probe.SupportsRange ? strings.ConfirmRangeSupported(estimatedChunkCount) : strings.ConfirmRangeNotSupported,
                 labelColWidth,
                 valueWidth,
-                probe.SupportsRange ? UiColors.Green : UiColors.Yellow,
+                probe.SupportsRange ? UIColors.Green : UIColors.Yellow,
                 probe.SupportsRange ? ConsoleColor.Green : ConsoleColor.Yellow);
 
             // Resume progress (if resuming)
@@ -794,16 +794,16 @@ namespace SuperDownload.ConsoleApp.Ui
                     $"{Math.Clamp(resumeProgressPercent.Value, 0.0, 100.0):F2}%",
                     labelColWidth,
                     valueWidth,
-                    UiColors.Cyan,
+                    UIColors.Cyan,
                     ConsoleColor.Cyan,
                     bold: true);
             }
 
             // Save Directory
-            AddSimpleField(lines, strings.ConfirmLabelSaveDir, saveDirectory ?? string.Empty, labelColWidth, valueWidth, UiColors.White, ConsoleColor.White);
+            AddSimpleField(lines, strings.ConfirmLabelSaveDir, saveDirectory ?? string.Empty, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
 
             // Proxy Mode
-            AddSimpleField(lines, strings.ConfirmLabelProxyMode, settings.DescribeProxyMode(strings.IsZhCn), labelColWidth, valueWidth, UiColors.Gray, ConsoleColor.Gray);
+            AddSimpleField(lines, strings.ConfirmLabelProxyMode, settings.DescribeProxyMode(strings.IsZhCn), labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
 
             // HTTP Status
             string httpVersion = probe.HttpVersion != null ? $" (HTTP/{FormatHttpVersion(probe.HttpVersion)})" : string.Empty;
@@ -811,10 +811,10 @@ namespace SuperDownload.ConsoleApp.Ui
                 ? $"{probe.HttpStatusCodeInt} {probe.HttpStatusCode}{httpVersion}"
                 : $"0{httpVersion}";
             Rgb statusColor = probe.HttpStatusCodeInt is >= 200 and < 300
-                ? UiColors.Green
+                ? UIColors.Green
                 : probe.HttpStatusCodeInt is >= 300 and < 400
-                    ? UiColors.Yellow
-                    : UiColors.Red;
+                    ? UIColors.Yellow
+                    : UIColors.Red;
             ConsoleColor statusFallback = probe.HttpStatusCodeInt is >= 200 and < 300
                 ? ConsoleColor.Green
                 : probe.HttpStatusCodeInt is >= 300 and < 400
@@ -880,17 +880,17 @@ namespace SuperDownload.ConsoleApp.Ui
             var segs = new List<ColoredSegment>
             {
                 MakeLabel(label, labelColWidth),
-                new("[", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                new("[", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
             };
 
             if (cursor == buf.Length || cursorOffsetInVisible < 0)
             {
                 if (visible.Length > 0)
                 {
-                    segs.Add(new ColoredSegment(visible, Fg: UiColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
+                    segs.Add(new ColoredSegment(visible, Fg: UIColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
                 }
 
-                segs.Add(new ColoredSegment(" ", Fg: UiColors.HtopBlack, Bg: UiColors.White, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.White));
+                segs.Add(new ColoredSegment(" ", Fg: UIColors.HtopBlack, Bg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.White));
             }
             else
             {
@@ -900,19 +900,19 @@ namespace SuperDownload.ConsoleApp.Ui
 
                 if (before.Length > 0)
                 {
-                    segs.Add(new ColoredSegment(before, Fg: UiColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
+                    segs.Add(new ColoredSegment(before, Fg: UIColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
                 }
 
-                segs.Add(new ColoredSegment(atCursor, Fg: UiColors.HtopBlack, Bg: UiColors.White, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.White));
+                segs.Add(new ColoredSegment(atCursor, Fg: UIColors.HtopBlack, Bg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.White));
 
                 if (after.Length > 0)
                 {
-                    segs.Add(new ColoredSegment(after, Fg: UiColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
+                    segs.Add(new ColoredSegment(after, Fg: UIColors.White, Bg: new Rgb(30, 41, 59), FallbackFg: ConsoleColor.White, FallbackBg: ConsoleColor.DarkBlue));
                 }
             }
 
-            segs.Add(new ColoredSegment("]", Fg: UiColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
-            segs.Add(new ColoredSegment(hint, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+            segs.Add(new ColoredSegment("]", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
+            segs.Add(new ColoredSegment(hint, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
 
             return segs;
         }
@@ -920,7 +920,7 @@ namespace SuperDownload.ConsoleApp.Ui
         private static ColoredSegment MakeLabel(string label, int labelColWidth)
         {
             string padded = TextWidth.Fit(label, labelColWidth, padRight: true) + ": ";
-            return new ColoredSegment(padded, Fg: UiColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan);
+            return new ColoredSegment(padded, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan);
         }
 
         private static void AddSimpleField(
@@ -969,7 +969,7 @@ namespace SuperDownload.ConsoleApp.Ui
 
                 if (i == 0 && !string.IsNullOrEmpty(trailingHint))
                 {
-                    segs.Add(new ColoredSegment(" " + trailingHint, Fg: UiColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                    segs.Add(new ColoredSegment(" " + trailingHint, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                 }
 
                 lines.Add(segs);

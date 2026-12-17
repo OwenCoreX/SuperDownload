@@ -3,7 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace SuperDownload.ConsoleApp.Ui
+namespace SuperDownload.ConsoleApp.UI
 {
     /// <summary>
     /// Cross-platform helper that moves files to the OS Recycle Bin on Windows via <c>SHFileOperationW</c>,
@@ -16,7 +16,7 @@ namespace SuperDownload.ConsoleApp.Ui
         private const ushort FofSilent = 0x0004;
         private const ushort FofNoConfirmation = 0x0010;
         private const ushort FofAllowUndo = 0x0040;
-        private const ushort FofNoErrorUi = 0x0400;
+        private const ushort FofNoErrorUI = 0x0400;
 
         /// <summary>
         /// Attempts to move <paramref name="filePath"/> to the Recycle Bin (Windows) or delete it (non-Windows).
@@ -69,7 +69,7 @@ namespace SuperDownload.ConsoleApp.Ui
             {
                 Marshal.Copy(pathBytes, 0, pFrom, pathBytes.Length);
 
-                const ushort flags = FofAllowUndo | FofNoConfirmation | FofSilent | FofNoErrorUi;
+                const ushort flags = FofAllowUndo | FofNoConfirmation | FofSilent | FofNoErrorUI;
 
                 int result;
                 bool aborted;
