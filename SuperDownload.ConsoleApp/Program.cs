@@ -943,13 +943,36 @@ public class Program
         // Start full-frame session screen (clears Home / ConfirmScreen completely).
         // 启动全帧下载会话屏幕（彻底清空主界面 / 确认界面）。
         screen.Start();
-        screen.SetHeader(new SessionHeaderInfo(
-            FileName: task.FileName,
-            FileSize: task.FileSize,
-            SupportsRange: task.SupportsRange,
-            MultiThread: task.UsedMultiThread,
-            ChunkCount: task.Chunks?.Count ?? 0,
-            ProxyLabel: proxyLabel));
+
+        var headerLock = new object();
+        SessionHeaderInfo? lastHeader = null;
+        void RefreshHeader(bool? multiThreadOverride = null)
+        {
+            bool multiThread = multiThreadOverride ?? task.UsedMultiThread;
+            var nextHeader = new SessionHeaderInfo(
+                FileName: task.FileName,
+                FileSize: task.FileSize,
+                SupportsRange: task.SupportsRange,
+                MultiThread: multiThread,
+                ChunkCount: multiThread ? task.GetChunksSnapshot().Count : 0,
+                ProxyLabel: proxyLabel);
+
+            lock (headerLock)
+            {
+                if (Equals(nextHeader, lastHeader))
+                {
+                    return;
+                }
+
+                lastHeader = nextHeader;
+            }
+
+            screen.SetHeader(nextHeader);
+        }
+
+        bool willUseMultiThread = task.UsedMultiThread ||
+                                  (task.SupportsRange && task.ContentLength is > 0 && (task.Chunks?.Count ?? 0) > 0);
+        RefreshHeader(willUseMultiThread);
 
         if (renamedFrom != null)
         {
@@ -1049,6 +1072,10 @@ public class Program
                 new ColoredSegment(body, Fg: msgRgb, FallbackFg: msgFallback)
             ];
             screen.AppendLog(segs, plain);
+            if (evt.Kind == DiagnosticKind.SingleStreamFallback)
+            {
+                RefreshHeader(multiThreadOverride: false);
+            }
             RefreshStatusBar();
         };
 
@@ -1085,6 +1112,11 @@ public class Program
             if (stateEvent.NewState == DownloadState.Paused)
             {
                 transferStopwatch.Stop();
+            }
+
+            if (stateEvent.NewState != DownloadState.Preparing)
+            {
+                RefreshHeader();
             }
 
             RefreshStatusBar();
@@ -1333,7 +1365,8 @@ public class Program
                     hashStopwatch.Start();
                     var hashProgress = new Progress<double>(pct =>
                     {
-                        screen.SetProgress(BuildHashingProgressSegments(pct, algoSummary, strings));
+                        double percent = Math.Clamp(pct * 100.0, 0.0, 100.0);
+                        screen.SetProgress(BuildHashingProgressSegments(percent, algoSummary, strings));
                     });
 
                     hashResults = await downloadService.ComputeHashesAsync(
