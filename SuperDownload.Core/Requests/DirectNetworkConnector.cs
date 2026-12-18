@@ -63,6 +63,35 @@ namespace SuperDownload.Core.Requests
             _happyEyeballs = new HappyEyeballsConnector(logger);
         }
 
+        public void ReportSlowIp(string? host, string? ipText, double observedBps = 0)
+        {
+            _happyEyeballs.ReportSlowIp(host, ipText, observedBps);
+        }
+
+        /// <summary>
+        /// Resolves a real public IPv4 address for <paramref name="host"/> directly via the physical NIC's DNS,
+        /// bypassing Clash/TUN Fake-IP DNS hijacking when needed for GeoIP lookup under proxy mode.
+        /// 通过物理网卡直连 DNS 解析目标域名的真实公网 IPv4（用于在代理/Fake-IP 模式下准确查询目标服务器归属地）。
+        /// </summary>
+        internal static async Task<IPAddress?> TryResolvePublicIpOverPhysicalNicAsync(
+            string host,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(host) || !OperatingSystem.IsWindows())
+            {
+                return null;
+            }
+
+            PhysicalNicInfo? nic = FindPhysicalInterface();
+            if (nic == null)
+            {
+                return null;
+            }
+
+            IPAddress[] ips = await QueryDnsARecordsOverPhysicalNicAsync(host.Trim(), nic, cancellationToken).ConfigureAwait(false);
+            return ips.FirstOrDefault(ip => !IsFakeIp(ip) && !IPAddress.IsLoopback(ip) && !IsLinkLocalIPv4(ip));
+        }
+
         public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
         {
             string host = context.DnsEndPoint.Host;

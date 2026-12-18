@@ -30,6 +30,7 @@ namespace SuperDownload.Core.Requests
         private const double FailureSpeedDecayFactor = 0.6;
         private const long MinFlushBytes = 256 * 1024;
         private const double MinFlushSeconds = 1.0;
+        private const double MaxFlushIntervalSeconds = 3.0;
 
         private readonly ILogger _logger;
         private readonly ConcurrentDictionary<string, HostIpPool> _hostPools = new(StringComparer.OrdinalIgnoreCase);
@@ -129,8 +130,9 @@ namespace SuperDownload.Core.Requests
         /// <summary>
         /// Records a soft throughput penalty against a remote IP (used when relative straggler eviction
         /// detects an unusually slow socket so subsequent connections favor healthier edges).
+        /// 对被相对慢速淘汰的远端 IP 施加软降权与短时冷却，促使重连与后续新线程优先转向高速边缘 IP。
         /// </summary>
-        public void ReportSlowIp(string? host, IPAddress? ip, double observedBps)
+        public void ReportSlowIp(string? host, IPAddress? ip, double observedBps = 0)
         {
             if (string.IsNullOrWhiteSpace(host) || ip == null)
             {
@@ -140,6 +142,18 @@ namespace SuperDownload.Core.Requests
             if (_hostPools.TryGetValue(host, out HostIpPool? pool))
             {
                 pool.RecordSlowPenalty(ip, observedBps);
+            }
+        }
+
+        /// <summary>
+        /// Overload accepting a string IP address for straggler eviction feedback.
+        /// 接受字符串形式 IP 的慢节点降权回调重载。
+        /// </summary>
+        public void ReportSlowIp(string? host, string? ipText, double observedBps = 0)
+        {
+            if (!string.IsNullOrWhiteSpace(ipText) && IPAddress.TryParse(ipText.Trim(), out IPAddress? parsed))
+            {
+                ReportSlowIp(host, parsed, observedBps);
             }
         }
 
@@ -800,16 +814,20 @@ namespace SuperDownload.Core.Requests
             private void RecordBytes(int bytesRead)
             {
                 long total = Interlocked.Add(ref _windowBytesRead, bytesRead);
-                if (total < MinFlushBytes)
+                long start = Interlocked.Read(ref _windowStartTimestamp);
+                long now = Stopwatch.GetTimestamp();
+                double elapsedSec = Stopwatch.GetElapsedTime(start, now).TotalSeconds;
+
+                // Flush either when >= 256 KiB arrived over >= 1s (high-speed path)
+                // OR when >= 3.0s elapsed regardless of byte count (exposes slow 10 KB/s edges within 3s instead of 20+s).
+                bool shouldFlush = (total >= MinFlushBytes && elapsedSec >= MinFlushSeconds) ||
+                                   elapsedSec >= MaxFlushIntervalSeconds;
+                if (!shouldFlush)
                 {
                     return;
                 }
 
-                long start = Interlocked.Read(ref _windowStartTimestamp);
-                long now = Stopwatch.GetTimestamp();
-                double elapsedSec = Stopwatch.GetElapsedTime(start, now).TotalSeconds;
-                if (elapsedSec >= MinFlushSeconds &&
-                    Interlocked.CompareExchange(ref _windowStartTimestamp, now, start) == start)
+                if (Interlocked.CompareExchange(ref _windowStartTimestamp, now, start) == start)
                 {
                     long flushed = Interlocked.Exchange(ref _windowBytesRead, 0);
                     _pool.RecordThroughputSample(_stats, flushed, elapsedSec);

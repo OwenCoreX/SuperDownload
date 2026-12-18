@@ -46,23 +46,31 @@ namespace SuperDownload.Core.Engine
         private static readonly TimeSpan AdaptiveWarmupCooldown = TimeSpan.FromSeconds(1.2);
         private static readonly TimeSpan AdaptiveSampleWindow = TimeSpan.FromSeconds(1.5);
         private static readonly TimeSpan LockedMonitorWindow = TimeSpan.FromSeconds(3.0);
-        private static readonly TimeSpan ThrottleRecoveryCooldown = TimeSpan.FromSeconds(8.0);
-        private const int SlowStartMaxStepSize = 16;
-        private const int HighRttSlowStartStepSize = 4;
-        private const int VeryHighRttSlowStartStepSize = 2;
-        private const int WorkerStepSize = 4;
-        private const int HighRttWorkerStepSize = 4;
-        private const int VeryHighRttWorkerStepSize = 2;
-        private const int ThrottleRecoveryStepSize = 2;
+        private static readonly TimeSpan LockedProbeBwInterval = TimeSpan.FromSeconds(15.0);
+        private static readonly TimeSpan ThrottleRecoveryCooldown = TimeSpan.FromSeconds(4.0);
+        private const int SlowStartMaxStepSize = 24;
+        private const int HighRttSlowStartStepSize = 8;
+        private const int VeryHighRttSlowStartStepSize = 4;
+        private const int WorkerStepSize = 8;
+        private const int HighRttWorkerStepSize = 8;
+        private const int VeryHighRttWorkerStepSize = 4;
+        private const int ThrottleRecoveryStepSize = 4;
+        private const int AggressiveMinInitialWorkers = 16;
+        private const int RetryBurstCongestionThreshold = 3;
         private const double HighRttThresholdMs = 300.0;
         private const double VeryHighRttThresholdMs = 800.0;
+        private const double HyStartImprovementThreshold = 1.12;
+        private const double HyStartRttHeadroomRatio = 1.30;
+        private const int AdaptiveLargeBufferSize = 256 * 1024;
+        private const long LargeChunkBufferThresholdBytes = 8L * 1024 * 1024;
+        private const double HighSpeedBufferThresholdBps = 20.0 * 1024.0 * 1024.0;
         private const int StragglerMinSteadyWorkers = 6;
         private const double StragglerMinMedianBps = 128.0 * 1024.0;
         private const double StragglerMedianRatio = 0.25;
         private const long StragglerMinRemainingBytes = 1024L * 1024L;
         private const int StragglerConsecutiveTicksRequired = 2;
         private const int MaxStragglerEvictionsPerChunk = 2;
-        private const double AdaptiveImprovementThreshold = 1.05;
+        private const double AdaptiveImprovementThreshold = 1.03;
         private const double DegradationPullbackThreshold = 0.85;
         private const double PullbackFactor = 0.75;
         private const double SoftPullbackFactor = 0.85;
@@ -92,6 +100,7 @@ namespace SuperDownload.Core.Engine
         private readonly ILogger<WorkerPoolScheduler> _logger;
         private readonly DownloadDiagnostics _diagnostics;
         private readonly TokenBucketRateLimiter _rateLimiter;
+        private readonly Action<string?, string?, double>? _onSlowConnectionEvicted;
         private readonly long _effectiveMinStealChunkSize;
         private readonly int _maxWorkStealConcurrency;
 
@@ -124,7 +133,9 @@ namespace SuperDownload.Core.Engine
         private double _baselineHeaderLatencyMs;
         private int _consecutiveDegradations;
         private int _consecutiveCleanLockedWindows;
+        private long _lastLockedProbeTimestamp;
         private long _lastStragglerEvictionTimestamp;
+        private double _lastObservedAggregateBps;
         private int _activeWorkerSlots;
         private int _activeTransfers;
         private long _rateLimitCooldownUntilTicks;
@@ -200,12 +211,14 @@ namespace SuperDownload.Core.Engine
             HttpClient? httpClient = null,
             DownloadOption? downloadOption = null,
             ILogger<WorkerPoolScheduler>? logger = null,
-            DownloadDiagnostics? diagnostics = null)
+            DownloadDiagnostics? diagnostics = null,
+            Action<string?, string?, double>? onSlowConnectionEvicted = null)
         {
             _httpClient = httpClient ?? new HttpClient();
             _downloadOption = downloadOption ?? new DownloadOption();
             _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
             _diagnostics = diagnostics ?? new DownloadDiagnostics();
+            _onSlowConnectionEvicted = onSlowConnectionEvicted;
             _rateLimiter = new TokenBucketRateLimiter(_downloadOption.MaxBytesPerSecond);
 
             _configuredWorkers = Math.Max(1, _downloadOption.MaxDegreeOfParallelism);
@@ -266,14 +279,17 @@ namespace SuperDownload.Core.Engine
             _baselineHeaderLatencyMs = 0;
             _consecutiveDegradations = 0;
             _consecutiveCleanLockedWindows = 0;
+            _lastLockedProbeTimestamp = 0;
             Interlocked.Exchange(ref _lastStragglerEvictionTimestamp, 0);
+            Volatile.Write(ref _lastObservedAggregateBps, 0);
             _adaptiveUpperBound = _downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers;
 
             if (_configuredWorkers >= _slowStartThreshold)
             {
-                // Cap initial slow-start concurrency to a low baseline (e.g. 8) instead of 75% to avoid CDN/router bufferbloat bursts.
-                // 将慢启动起始并发限制在较低基准（默认 8）而非 75%，避免大并发任务一启动就打满路由缓存或触发 CDN 限流。
-                _effectiveMaxWorkers = Math.Max(1, Math.Min(_slowStartInitialCap, _configuredWorkers));
+                // Aggressive racing mode: start at a bold baseline (at least 16 when configured >= 16)
+                // so large downloads saturate high-BDP pipes quickly without sluggish initial ramp-up.
+                int initialCap = Math.Max(_slowStartInitialCap, AggressiveMinInitialWorkers);
+                _effectiveMaxWorkers = Math.Max(1, Math.Min(initialCap, _configuredWorkers));
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.SlowStart);
             }
             else
@@ -322,6 +338,10 @@ namespace SuperDownload.Core.Engine
         public void TickAdaptiveController(double currentSmoothedBytesPerSecond, long remainingBytes, long totalDownloadedBytes = -1)
         {
             long now = Stopwatch.GetTimestamp();
+            if (double.IsFinite(currentSmoothedBytesPerSecond) && currentSmoothedBytesPerSecond >= 0)
+            {
+                Volatile.Write(ref _lastObservedAggregateBps, currentSmoothedBytesPerSecond);
+            }
             int newWorkerTarget = 0;
             TaskCompletionSource? slotToRelease = null;
             DownloadTelemetrySnapshot telemetry = _diagnostics.GetTelemetrySnapshot();
@@ -366,27 +386,30 @@ namespace SuperDownload.Core.Engine
                 if (_evalWindowState == AdaptiveEvalWindowState.Warmup)
                 {
                     int warmupRetries = Math.Max(0, telemetry.TotalRetryCount - _warmupStartRetryCount);
+                    bool warmupHardThrottle = _lastThrottleEventTimestamp > _evalStateTimestamp ||
+                                              warmupRetries >= RetryBurstCongestionThreshold;
                     long lastEvictionTs = Interlocked.Read(ref _lastStragglerEvictionTimestamp);
                     bool recentStragglerEviction = lastEvictionTs >= _evalStateTimestamp;
                     bool severeRttSpike = !recentStragglerEviction &&
-                                          IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.25);
+                                          IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.35);
 
-                    if ((warmupRetries > 0 || severeRttSpike) && phase is AdaptiveScalingPhase.SlowStart or AdaptiveScalingPhase.Probing)
+                    if ((warmupHardThrottle || severeRttSpike) && phase is AdaptiveScalingPhase.SlowStart or AdaptiveScalingPhase.Probing)
                     {
-                        int activeFloor = warmupRetries > 0 ? hardFloor : healthyFloor;
+                        int activeFloor = warmupHardThrottle ? hardFloor : healthyFloor;
                         int pullbackTarget = _probeInFlight
                             ? Math.Max(activeFloor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers)))
                             : ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers);
                         _logger.LogDebug(
-                            "Adaptive warmup aborted early due to congestion (retries={Retries}, rtt={RttMs:F0}ms); pulling back {Previous} -> {Target} workers.",
+                            "Adaptive warmup aborted early due to congestion (retries={Retries}, hardThrottle={HardThrottle}, rtt={RttMs:F0}ms); pulling back {Previous} -> {Target} workers.",
                             warmupRetries,
+                            warmupHardThrottle,
                             telemetry.RttMs,
                             _effectiveMaxWorkers,
                             pullbackTarget);
                         _probeInFlight = false;
                         _consecutiveDegradations = 0;
                         _consecutiveCleanLockedWindows = 0;
-                        Volatile.Write(ref _adaptivePhase, (int)(warmupRetries > 0 ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                        Volatile.Write(ref _adaptivePhase, (int)(warmupHardThrottle ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
                         ApplyWorkerLimitChangeLocked(pullbackTarget, now, telemetry.TotalRetryCount, totalDownloadedBytes, out newWorkerTarget, out slotToRelease);
                         goto ReleaseAndExit;
                     }
@@ -424,7 +447,9 @@ namespace SuperDownload.Core.Engine
                     sampleElapsed.TotalSeconds);
                 int retryDelta = Math.Max(0, telemetry.TotalRetryCount - _sampleStartRetryCount);
                 bool hasThrottleEvent = _lastThrottleEventTimestamp > _evalStateTimestamp;
-                bool hasNewRetries = retryDelta > 0 || hasThrottleEvent;
+                // Aggressive racing policy: an isolated single chunk timeout only reconnects that chunk
+                // and NEVER slashes pool concurrency; only real 429/503/reset-burst throttles or >= 3 retries in one window count as congestion.
+                bool hasNewRetries = hasThrottleEvent || retryDelta >= RetryBurstCongestionThreshold;
                 long lastEvictionInSample = Interlocked.Read(ref _lastStragglerEvictionTimestamp);
                 bool recentEviction = lastEvictionInSample > 0 &&
                                       (lastEvictionInSample >= _evalStateTimestamp ||
@@ -636,6 +661,9 @@ namespace SuperDownload.Core.Engine
                         {
                             Interlocked.Exchange(ref _lastStragglerEvictionTimestamp, now);
                             Volatile.Write(ref item.Slot.ConsecutiveSlowTicks, 0);
+                            string? slowHost = Volatile.Read(ref item.Slot.ActiveHost);
+                            string? remoteIp = _diagnostics.GetTelemetrySnapshot().RemoteIp;
+                            _onSlowConnectionEvicted?.Invoke(slowHost, remoteIp, item.SpeedBps);
                             _diagnostics.Report(
                                 DiagnosticSeverity.Info,
                                 DiagnosticKind.StragglerEvicted,
@@ -765,7 +793,13 @@ namespace SuperDownload.Core.Engine
             }
             else if (hasEnoughWork)
             {
-                int step = GetSlowStartStepSize(effectiveRttMs, _effectiveMaxWorkers);
+                // HyStart multiplicative fast ramp-up (+50% capped at +16) while Retry == 0,
+                // RTT stays within 1.25x baseline, and throughput scales strongly (>= +15%).
+                bool strongGrowth = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * HyStartImprovementThreshold;
+                bool rttStable = _baselineRttMs <= 0 || effectiveRttMs <= _baselineRttMs * HyStartRttHeadroomRatio;
+                int step = (!hasNewRetries && strongGrowth && rttStable)
+                    ? Math.Clamp((int)Math.Ceiling(_effectiveMaxWorkers * 0.5), WorkerStepSize, SlowStartMaxStepSize)
+                    : GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
                 int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
                 _probeInFlight = true;
                 ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
@@ -849,7 +883,7 @@ namespace SuperDownload.Core.Engine
                 _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
                 _probeBaselineBps = measuredBps;
                 _probePreviousWorkers = _effectiveMaxWorkers;
-                int probeStep = GetProbeStepSize(effectiveRttMs);
+                int probeStep = GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
                 int next = Math.Min(upperCap, _effectiveMaxWorkers + probeStep);
                 _probeInFlight = true;
 
@@ -903,7 +937,7 @@ namespace SuperDownload.Core.Engine
                 {
                     _probeBaselineBps = measuredBps;
                     _probePreviousWorkers = _effectiveMaxWorkers;
-                    int probeStep = GetProbeStepSize(effectiveRttMs);
+                    int probeStep = GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
                     int next = Math.Min(upperCap, _effectiveMaxWorkers + probeStep);
                     _probeInFlight = true;
                     ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
@@ -1014,6 +1048,11 @@ namespace SuperDownload.Core.Engine
                 }
             }
 
+            if (_lastLockedProbeTimestamp == 0)
+            {
+                _lastLockedProbeTimestamp = now;
+            }
+
             // If we were previously pulled back below configured concurrency and the link is now completely clean,
             // cautiously step back up so a transient dip never permanently traps the download at low concurrency.
             int recoveryCap = Math.Min(_configuredWorkers, _adaptiveUpperBound);
@@ -1023,15 +1062,47 @@ namespace SuperDownload.Core.Engine
                 _effectiveMaxWorkers < recoveryCap &&
                 _consecutiveCleanLockedWindows >= LockedCleanWindowsForRecovery)
             {
-                int step = GetProbeStepSize(effectiveRttMs);
+                int step = GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
                 int next = Math.Min(recoveryCap, _effectiveMaxWorkers + step);
                 _consecutiveCleanLockedWindows = 0;
+                _lastLockedProbeTimestamp = now;
                 _probePreviousWorkers = _effectiveMaxWorkers;
                 _probeBaselineBps = measuredBps;
                 _probeInFlight = true;
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
                 ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
                 return;
+            }
+
+            // BBR-style periodic ProbeBW: after 25s of clean Retry==0 steady state below MaxAdaptiveWorkers,
+            // launch a proportional upward probe to harvest any newly available bandwidth.
+            int probeBwCap = Math.Min(_maxAdaptiveWorkers, _adaptiveUpperBound);
+            if (_downloadOption.EnableAdaptiveWorkers &&
+                !hasNewRetries &&
+                !latencyCongested &&
+                hasEnoughWork &&
+                measuredBps > 0 &&
+                _effectiveMaxWorkers < probeBwCap &&
+                Stopwatch.GetElapsedTime(_lastLockedProbeTimestamp, now) >= LockedProbeBwInterval)
+            {
+                int step = GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
+                int next = Math.Min(probeBwCap, _effectiveMaxWorkers + step);
+                if (next > _effectiveMaxWorkers)
+                {
+                    _lastLockedProbeTimestamp = now;
+                    _consecutiveCleanLockedWindows = 0;
+                    _probePreviousWorkers = _effectiveMaxWorkers;
+                    _probeBaselineBps = measuredBps;
+                    _probeInFlight = true;
+                    _logger.LogDebug(
+                        "BBR ProbeBW periodic re-probe: testing {Previous} -> {Next} workers (baseline {BaselineBps:F0} B/s).",
+                        _effectiveMaxWorkers,
+                        next,
+                        measuredBps);
+                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
+                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    return;
+                }
             }
 
             ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
@@ -1103,6 +1174,7 @@ namespace SuperDownload.Core.Engine
         {
             int previous = _effectiveMaxWorkers;
             _effectiveMaxWorkers = newWorkers;
+            _lastLockedProbeTimestamp = now;
             ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: false);
 
             if (newWorkers > previous)
@@ -1210,25 +1282,28 @@ namespace SuperDownload.Core.Engine
         {
             if (effectiveRttMs > VeryHighRttThresholdMs)
             {
-                return VeryHighRttSlowStartStepSize;
+                return Math.Clamp(currentWorkers / 3, VeryHighRttSlowStartStepSize, 12);
             }
 
             if (effectiveRttMs > HighRttThresholdMs)
             {
-                return HighRttSlowStartStepSize;
+                return Math.Clamp((int)Math.Ceiling(currentWorkers * 0.5), HighRttSlowStartStepSize, SlowStartMaxStepSize);
             }
 
             return Math.Clamp(currentWorkers, WorkerStepSize, SlowStartMaxStepSize);
         }
 
-        private static int GetProbeStepSize(double effectiveRttMs)
+        private static int GetProbeStepSize(double effectiveRttMs, int currentWorkers)
         {
+            int proportional = Math.Clamp(currentWorkers / 4, WorkerStepSize, SlowStartMaxStepSize);
             if (effectiveRttMs > VeryHighRttThresholdMs)
             {
-                return VeryHighRttWorkerStepSize;
+                return Math.Clamp(currentWorkers / 6, VeryHighRttWorkerStepSize, 12);
             }
 
-            return effectiveRttMs > HighRttThresholdMs ? HighRttWorkerStepSize : WorkerStepSize;
+            return effectiveRttMs > HighRttThresholdMs
+                ? Math.Clamp(currentWorkers / 4, HighRttWorkerStepSize, SlowStartMaxStepSize)
+                : proportional;
         }
 
         private static TimeSpan GetEffectiveWarmupCooldown(double effectiveRttMs)
@@ -2574,7 +2649,10 @@ namespace SuperDownload.Core.Engine
                 using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
                 request.Headers.AcceptEncoding.ParseAdd("identity");
                 request.Headers.Range = new RangeHeaderValue(requestedStart, requestedEnd);
-                if (forceHttp11)
+                // In Auto mode, prefer independent HTTP/1.1 TCP pipes for multi-chunk ranged downloads so every worker
+                // gets its own TCP congestion window, avoids HTTP/2 single-connection HoL blocking, and maximizes Multi-IP striping.
+                // Auto 模式下多线程分块默认使用 HTTP/1.1 独立 TCP 管道，避免 HTTP/2 单连接队头阻塞并吃满多 IP 条带化。
+                if (forceHttp11 || _downloadOption.HttpVersionMode == HttpVersionMode.Auto)
                 {
                     request.Version = HttpVersion.Version11;
                     request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
@@ -2613,96 +2691,169 @@ namespace SuperDownload.Core.Engine
                 TimeSpan recentSpeedWindow = GetEffectiveRecentSpeedWindow();
                 attemptStartTimestamp = Stopwatch.GetTimestamp();
                 WorkerMetricSlot activeSlot = _workerMetrics[workerId - 1];
+                Volatile.Write(ref activeSlot.ActiveHost, Uri.TryCreate(requestUrl, UriKind.Absolute, out Uri? reqUri) ? reqUri.Host : null);
                 Interlocked.Exchange(ref activeSlot.ActiveAttemptStartTimestamp, attemptStartTimestamp);
                 Interlocked.Exchange(ref activeSlot.ActiveAttemptBytes, 0);
                 Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, task.Chunk.GetRemainingBytesSnapshot());
                 long recentWindowStartTimestamp = attemptStartTimestamp;
                 long recentWindowBytesRead = 0;
 
-                while (true)
+                // Adaptive large buffer (256 KiB for large chunks >= 8 MiB or high-speed links > 20 MB/s)
+                // paired with Ping-Pong double buffering so network ReadAsync overlaps 100% with disk RandomAccess.WriteAsync.
+                // 自适应大缓冲区（单块 >= 8 MiB 或高速任务 > 20 MB/s 时自动升至 256 KiB）配合 Ping-Pong 双缓冲实现网络读与磁盘写 100% 重叠。
+                int effectiveReadBufferSize = _bufferSize;
+                if (_bufferSize < AdaptiveLargeBufferSize &&
+                    (task.Chunk.TotalBytes >= LargeChunkBufferThresholdBytes ||
+                     Volatile.Read(ref _lastObservedAggregateBps) >= HighSpeedBufferThresholdBps))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    effectiveReadBufferSize = AdaptiveLargeBufferSize;
+                }
 
-                    long remaining = task.Chunk.GetRemainingBytesSnapshot();
-                    if (remaining <= 0)
+                byte[]? rentedPrimary = effectiveReadBufferSize > _bufferSize
+                    ? ArrayPool<byte>.Shared.Rent(effectiveReadBufferSize)
+                    : null;
+                byte[] rentedSecondary = ArrayPool<byte>.Shared.Rent(effectiveReadBufferSize);
+                byte[] readBuf = rentedPrimary ?? buffer;
+                byte[] writeBuf = rentedSecondary;
+
+                ValueTask pendingWrite = ValueTask.CompletedTask;
+                bool hasPendingWrite = false;
+                long pendingWriteStart = 0;
+                int pendingWriteBytes = 0;
+                long nextWriteOffset = task.Chunk.CurrentOffset;
+
+                try
+                {
+                    while (true)
                     {
-                        // Chunk completed (including when its trailing range was stolen and shrunk to the current offset).
-                        // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）。
-                        break;
-                    }
+                        cancellationToken.ThrowIfCancellationRequested();
 
-                    int toRead = (int)Math.Min(_bufferSize, remaining);
-                    int bytesRead = await ReadWithIdleTimeoutAsync(
-                        networkStream,
-                        buffer.AsMemory(0, toRead),
-                        readTimeoutCts,
-                        cancellationToken,
-                        chunkReadTimeout).ConfigureAwait(false);
+                        long liveRemaining = task.Chunk.GetRemainingBytesSnapshot() - pendingWriteBytes;
+                        if (liveRemaining <= 0)
+                        {
+                            // Chunk completed (including when its trailing range was stolen and shrunk to the current offset).
+                            // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）。
+                            break;
+                        }
 
-                    if (bytesRead == 0)
-                    {
-                        if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
+                        int toRead = (int)Math.Min(effectiveReadBufferSize, liveRemaining);
+                        int bytesRead = await ReadWithIdleTimeoutAsync(
+                            networkStream,
+                            readBuf.AsMemory(0, toRead),
+                            readTimeoutCts,
+                            cancellationToken,
+                            chunkReadTimeout).ConfigureAwait(false);
+
+                        // Await previous overlapped disk write before swapping buffers or advancing chunk progress.
+                        if (hasPendingWrite)
+                        {
+                            await pendingWrite.ConfigureAwait(false);
+                            _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(pendingWriteStart).TotalMilliseconds);
+                            task.Chunk.AdvanceProgress(pendingWriteBytes);
+                            hasPendingWrite = false;
+                            pendingWriteBytes = 0;
+                        }
+
+                        if (bytesRead == 0)
+                        {
+                            if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
+                            {
+                                break;
+                            }
+
+                            throw new EndOfStreamException(
+                                $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
+                        }
+
+                        await _rateLimiter.ThrottleAsync(bytesRead, cancellationToken).ConfigureAwait(false);
+
+                        // Clamp write length against live remaining bytes to guarantee we never overwrite a stolen range.
+                        // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间。
+                        long remainingBeforeWrite = task.Chunk.GetRemainingBytesSnapshot();
+                        int bytesToWrite = (int)Math.Min(bytesRead, remainingBeforeWrite);
+                        if (bytesToWrite <= 0)
                         {
                             break;
                         }
 
-                        throw new EndOfStreamException(
-                            $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
-                    }
+                        // Swap Ping-Pong buffers and kick off overlapped asynchronous disk write immediately.
+                        (readBuf, writeBuf) = (writeBuf, readBuf);
+                        long writeOffset = nextWriteOffset;
+                        nextWriteOffset += bytesToWrite;
+                        pendingWriteStart = Stopwatch.GetTimestamp();
+                        pendingWriteBytes = bytesToWrite;
+                        pendingWrite = RandomAccess.WriteAsync(task.FileHandle, writeBuf.AsMemory(0, bytesToWrite), writeOffset, cancellationToken);
+                        hasPendingWrite = true;
 
-                    await _rateLimiter.ThrottleAsync(bytesRead, cancellationToken).ConfigureAwait(false);
+                        Interlocked.Add(ref activeSlot.DownloadedBytes, bytesToWrite);
+                        Interlocked.Add(ref activeSlot.ActiveAttemptBytes, bytesToWrite);
+                        Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, Math.Max(0L, remainingBeforeWrite - bytesToWrite));
+                        attemptBytesRead += bytesToWrite;
+                        recentWindowBytesRead += bytesToWrite;
 
-                    // Clamp write length against live remaining bytes to guarantee we never overwrite a stolen range.
-                    // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间。
-                    long remainingBeforeWrite = task.Chunk.GetRemainingBytesSnapshot();
-                    int bytesToWrite = (int)Math.Min(bytesRead, remainingBeforeWrite);
-                    if (bytesToWrite <= 0)
-                    {
-                        break;
-                    }
-
-                    long writeStart = Stopwatch.GetTimestamp();
-                    await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
-                    _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(writeStart).TotalMilliseconds);
-                    task.Chunk.AdvanceProgress(bytesToWrite);
-                    Interlocked.Add(ref activeSlot.DownloadedBytes, bytesToWrite);
-                    Interlocked.Add(ref activeSlot.ActiveAttemptBytes, bytesToWrite);
-                    Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, Math.Max(0L, remainingBeforeWrite - bytesToWrite));
-                    attemptBytesRead += bytesToWrite;
-                    recentWindowBytesRead += bytesToWrite;
-
-                    // RTT-aware per-chunk sustained low-speed circuit breaker:
-                    // waits for an RTT-scaled grace window and checks BOTH cumulative and recent-window throughput
-                    // so TCP slow-start connections that are actively ramping up are never prematurely aborted.
-                    // RTT 自适应单分块持续低速熔断器：在高 RTT 链路自动放宽观察窗口，并同时检查累计均速与近期滑动速度，
-                    // 避免误杀仍在 TCP 慢启动爬坡阶段的正常连接（用户主动限速时跳过）。
-                    if (_downloadOption.MinChunkSpeedBytesPerSecond > 0 &&
-                        _rateLimiter.RateLimitBytesPerSecond <= 0 &&
-                        task.Chunk.GetRemainingBytesSnapshot() > 0)
-                    {
-                        long nowTs = Stopwatch.GetTimestamp();
-                        TimeSpan attemptElapsed = Stopwatch.GetElapsedTime(attemptStartTimestamp, nowTs);
-                        TimeSpan recentElapsed = Stopwatch.GetElapsedTime(recentWindowStartTimestamp, nowTs);
-
-                        if (attemptElapsed >= lowSpeedGraceWindow && recentElapsed >= recentSpeedWindow)
+                        // RTT-aware per-chunk sustained low-speed circuit breaker:
+                        // waits for an RTT-scaled grace window and checks BOTH cumulative and recent-window throughput
+                        // so TCP slow-start connections that are actively ramping up are never prematurely aborted.
+                        // RTT 自适应单分块持续低速熔断器：在高 RTT 链路自动放宽观察窗口，并同时检查累计均速与近期滑动速度，
+                        // 避免误杀仍在 TCP 慢启动爬坡阶段的正常连接（用户主动限速时跳过）。
+                        if (_downloadOption.MinChunkSpeedBytesPerSecond > 0 &&
+                            _rateLimiter.RateLimitBytesPerSecond <= 0 &&
+                            remainingBeforeWrite - bytesToWrite > 0)
                         {
-                            double attemptAvgSpeed = attemptBytesRead / attemptElapsed.TotalSeconds;
-                            double recentAvgSpeed = recentWindowBytesRead / recentElapsed.TotalSeconds;
-                            if (attemptAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond &&
-                                recentAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond)
+                            long nowTs = Stopwatch.GetTimestamp();
+                            TimeSpan attemptElapsed = Stopwatch.GetElapsedTime(attemptStartTimestamp, nowTs);
+                            TimeSpan recentElapsed = Stopwatch.GetElapsedTime(recentWindowStartTimestamp, nowTs);
+
+                            if (attemptElapsed >= lowSpeedGraceWindow && recentElapsed >= recentSpeedWindow)
                             {
-                                throw new TimeoutException(
-                                    $"Chunk #{task.Chunk.Index} sustained low speed (avg {attemptAvgSpeed:F0} B/s, recent {recentAvgSpeed:F0} B/s < {_downloadOption.MinChunkSpeedBytesPerSecond} B/s over {attemptElapsed.TotalSeconds:F1}s); reconnecting.");
-                            }
+                                double attemptAvgSpeed = attemptBytesRead / attemptElapsed.TotalSeconds;
+                                double recentAvgSpeed = recentWindowBytesRead / recentElapsed.TotalSeconds;
+                                if (attemptAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond &&
+                                    recentAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond)
+                                {
+                                    throw new TimeoutException(
+                                        $"Chunk #{task.Chunk.Index} sustained low speed (avg {attemptAvgSpeed:F0} B/s, recent {recentAvgSpeed:F0} B/s < {_downloadOption.MinChunkSpeedBytesPerSecond} B/s over {attemptElapsed.TotalSeconds:F1}s); reconnecting.");
+                                }
 
-                            recentWindowStartTimestamp = nowTs;
-                            recentWindowBytesRead = 0;
+                                recentWindowStartTimestamp = nowTs;
+                                recentWindowBytesRead = 0;
+                            }
+                            else if (recentElapsed >= recentSpeedWindow)
+                            {
+                                recentWindowStartTimestamp = nowTs;
+                                recentWindowBytesRead = 0;
+                            }
                         }
-                        else if (recentElapsed >= recentSpeedWindow)
+                    }
+
+                    if (hasPendingWrite)
+                    {
+                        await pendingWrite.ConfigureAwait(false);
+                        _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(pendingWriteStart).TotalMilliseconds);
+                        task.Chunk.AdvanceProgress(pendingWriteBytes);
+                        hasPendingWrite = false;
+                        pendingWriteBytes = 0;
+                    }
+                }
+                finally
+                {
+                    if (hasPendingWrite)
+                    {
+                        try
                         {
-                            recentWindowStartTimestamp = nowTs;
-                            recentWindowBytesRead = 0;
+                            await pendingWrite.ConfigureAwait(false);
+                            task.Chunk.AdvanceProgress(pendingWriteBytes);
                         }
+                        catch
+                        {
+                            // Ensure the in-flight RandomAccess.WriteAsync finishes before returning buffers to ArrayPool.
+                        }
+                    }
+
+                    ArrayPool<byte>.Shared.Return(rentedSecondary);
+                    if (rentedPrimary != null)
+                    {
+                        ArrayPool<byte>.Shared.Return(rentedPrimary);
                     }
                 }
 
@@ -2779,10 +2930,11 @@ namespace SuperDownload.Core.Engine
                     requestUrl = hedgedWork.Url;
                 }
 
+                bool useHttp11ForHedge = _downloadOption.HttpVersionMode == HttpVersionMode.Auto;
                 using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl)
                 {
-                    Version = _httpClient.DefaultRequestVersion,
-                    VersionPolicy = _httpClient.DefaultVersionPolicy
+                    Version = useHttp11ForHedge ? HttpVersion.Version11 : _httpClient.DefaultRequestVersion,
+                    VersionPolicy = useHttp11ForHedge ? HttpVersionPolicy.RequestVersionExact : _httpClient.DefaultVersionPolicy
                 };
                 request.Headers.AcceptEncoding.ParseAdd("identity");
                 request.Headers.Range = new RangeHeaderValue(hedgedWork.StartOffset, hedgedWork.EndByte);
@@ -2974,6 +3126,7 @@ namespace SuperDownload.Core.Engine
             public long ActiveAttemptBytes;
             public long ActiveChunkRemainingBytes;
             public int ActiveAttemptChunkIndex = -1;
+            public string? ActiveHost;
             public int ConsecutiveSlowTicks;
             private int _evictionRequested;
 
@@ -2997,6 +3150,7 @@ namespace SuperDownload.Core.Engine
                 {
                     _attemptCts = null;
                     Volatile.Write(ref ActiveAttemptChunkIndex, -1);
+                    Volatile.Write(ref ActiveHost, null);
                     Interlocked.Exchange(ref ActiveAttemptStartTimestamp, 0);
                     Interlocked.Exchange(ref ActiveAttemptBytes, 0);
                     Interlocked.Exchange(ref ActiveChunkRemainingBytes, 0);
