@@ -614,7 +614,7 @@ namespace SuperDownload.ConsoleApp.UI
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = geekMode
                     ? BuildGeekStatusRows(status, width)
                     : BuildStatusRows(status, width);
-                int maxStatusRows = geekMode ? 3 : 2;
+                int maxStatusRows = geekMode ? 4 : 3;
                 int statusRowCount = Math.Min(Math.Max(1, statusRows.Count), maxStatusRows);
 
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> perfRows;
@@ -704,17 +704,25 @@ namespace SuperDownload.ConsoleApp.UI
                     WriteDiffRow(headerRowCount, separatorSegments, width, padRight: true, padBg: null, ellipsize: false);
                 }
 
-                // Render Region 2: Middle Event Log Region (strictly single-line, ellipsized)
+                // Render Region 2: Middle Event Log Region (supports multi-line wrapping so long log entries aren't clipped)
                 if (logHeight > 0)
                 {
                     IReadOnlyList<ColoredSegment>[] recentLogs = SnapshotRecentLogs(logHeight);
+                    var visualRows = new List<IReadOnlyList<ColoredSegment>>(logHeight * 2);
+                    for (int i = 0; i < recentLogs.Length; i++)
+                    {
+                        visualRows.AddRange(WrapLogSegments(recentLogs[i], width, maxLinesPerEntry: 3));
+                    }
+
+                    int startIdx = Math.Max(0, visualRows.Count - logHeight);
                     for (int i = 0; i < logHeight; i++)
                     {
                         int row = logStartRow + i;
-                        IReadOnlyList<ColoredSegment> line = i < recentLogs.Length
-                            ? recentLogs[i]
+                        int srcIdx = startIdx + i;
+                        IReadOnlyList<ColoredSegment> line = srcIdx < visualRows.Count
+                            ? visualRows[srcIdx]
                             : Array.Empty<ColoredSegment>();
-                        WriteDiffRow(row, line, width, padRight: true, padBg: null, ellipsize: true);
+                        WriteDiffRow(row, line, width, padRight: true, padBg: null, ellipsize: false);
                     }
                 }
 
@@ -1526,12 +1534,165 @@ namespace SuperDownload.ConsoleApp.UI
             };
             row3.AddRange(BuildRightHealthAndHttpSegments(status));
 
-            return
-            [
+            var rows = new List<IReadOnlyList<ColoredSegment>>(4)
+            {
                 FitGroupsToSingleRow(row1Groups, width, row1Sep),
                 FitGroupsToSingleRow(row2Groups, width, row2Sep),
                 row3
-            ];
+            };
+
+            // Row 4: Dedicated Server Physical Location line directly under the health/HTTP/TLS row.
+            if (dt != null)
+            {
+                string unknownLabel = _strings.IsZhCn ? "未知(Unknown)" : "Unknown";
+                string locText = !string.IsNullOrWhiteSpace(dt.ServerLocation)
+                    ? dt.ServerLocation.Trim()
+                    : unknownLabel;
+                Rgb locFg = !string.IsNullOrWhiteSpace(dt.ServerLocation)
+                    ? UIColors.White
+                    : UIColors.Gray;
+                ConsoleColor locFallback = !string.IsNullOrWhiteSpace(dt.ServerLocation)
+                    ? ConsoleColor.White
+                    : ConsoleColor.Gray;
+                rows.Add(
+                [
+                    new ColoredSegment(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White),
+                    new ColoredSegment($"{_strings.StatusLocationLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(locText, Fg: locFg, FallbackFg: locFallback)
+                ]);
+            }
+
+            return rows;
+        }
+
+        private static List<IReadOnlyList<ColoredSegment>> WrapLogSegments(
+            IReadOnlyList<ColoredSegment> segments,
+            int maxWidth,
+            int maxLinesPerEntry = 3)
+        {
+            var lines = new List<IReadOnlyList<ColoredSegment>>(2);
+            if (segments == null || segments.Count == 0 || maxWidth <= 0)
+            {
+                lines.Add(Array.Empty<ColoredSegment>());
+                return lines;
+            }
+
+            const string continuationIndent = "  ";
+            int indentWidth = TextWidth.Measure(continuationIndent);
+            var currentLine = new List<ColoredSegment>(segments.Count);
+            int currentWidth = 0;
+
+            void FlushLine()
+            {
+                lines.Add(currentLine.ToArray());
+                currentLine.Clear();
+                currentLine.Add(new ColoredSegment(continuationIndent, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                currentWidth = indentWidth;
+            }
+
+            for (int s = 0; s < segments.Count; s++)
+            {
+                ColoredSegment seg = segments[s];
+                string text = seg.Text ?? string.Empty;
+                if (text.Length == 0)
+                {
+                    continue;
+                }
+
+                int idx = 0;
+                while (idx < text.Length)
+                {
+                    int remainingWidth = maxWidth - currentWidth;
+                    if (remainingWidth <= 0)
+                    {
+                        if (lines.Count + 1 >= maxLinesPerEntry)
+                        {
+                            goto DoneWrapping;
+                        }
+
+                        FlushLine();
+                        remainingWidth = maxWidth - currentWidth;
+                    }
+
+                    // Consume as many characters as fit into remainingWidth, preferring a space break when wrapping.
+                    int takeWidth = 0;
+                    int end = idx;
+                    int lastSpaceEnd = -1;
+
+                    while (end < text.Length)
+                    {
+                        char ch = text[end];
+                        if (ch is '\r' or '\n' or '\0')
+                        {
+                            end++;
+                            continue;
+                        }
+
+                        int cw = TextWidth.IsWide(ch) ? 2 : 1;
+                        if (takeWidth + cw > remainingWidth)
+                        {
+                            break;
+                        }
+
+                        takeWidth += cw;
+                        end++;
+                        if (ch == ' ')
+                        {
+                            lastSpaceEnd = end;
+                        }
+                    }
+
+                    bool wrappedMidSegment = end < text.Length;
+                    if (wrappedMidSegment && lastSpaceEnd > idx && lines.Count + 1 < maxLinesPerEntry)
+                    {
+                        end = lastSpaceEnd;
+                    }
+                    else if (end == idx)
+                    {
+                        if (lines.Count + 1 >= maxLinesPerEntry)
+                        {
+                            goto DoneWrapping;
+                        }
+
+                        FlushLine();
+                        continue;
+                    }
+
+                    string slice = text[idx..end];
+                    if (wrappedMidSegment && lines.Count + 1 >= maxLinesPerEntry)
+                    {
+                        slice = TextWidth.Ellipsize(slice, remainingWidth);
+                        currentLine.Add(seg with { Text = slice });
+                        goto DoneWrapping;
+                    }
+
+                    currentLine.Add(seg with { Text = slice });
+                    currentWidth += TextWidth.Measure(slice);
+                    idx = end;
+
+                    if (wrappedMidSegment)
+                    {
+                        if (lines.Count + 1 >= maxLinesPerEntry)
+                        {
+                            goto DoneWrapping;
+                        }
+
+                        FlushLine();
+                        while (idx < text.Length && text[idx] == ' ')
+                        {
+                            idx++;
+                        }
+                    }
+                }
+            }
+
+        DoneWrapping:
+            if (currentLine.Count > 0)
+            {
+                lines.Add(currentLine.ToArray());
+            }
+
+            return lines;
         }
 
         private static string FormatEndpointRoute(DownloadTelemetrySnapshot dt)

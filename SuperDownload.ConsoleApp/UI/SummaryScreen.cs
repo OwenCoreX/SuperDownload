@@ -47,7 +47,8 @@ namespace SuperDownload.ConsoleApp.UI
         IReadOnlyList<DiagnosticEvent> Diagnostics,
         bool IsSuccess = true,
         ErrorAdvice? FailureAdvice = null,
-        HashVerificationResult? HashVerification = null);
+        HashVerificationResult? HashVerification = null,
+        string? ServerLocation = null);
 
     /// <summary>
     /// Interactive post-download summary screen supporting a side-by-side dual-column layout
@@ -828,8 +829,11 @@ namespace SuperDownload.ConsoleApp.UI
             bool leftFocused = state.FocusedColumn == 0;
             bool rightFocused = state.FocusedColumn == 1;
 
+            bool hasIssues = HasDiagnosticIssues(data);
             string leftHeaderTitle = (leftFocused ? "▸ " : "  ") + $"{strings.SummarySectionGeneral} & {strings.SummarySectionHashes}";
-            string rightHeaderTitle = (rightFocused ? "▸ " : "  ") + $"{strings.SummarySectionWorkers} & {strings.SummarySectionDiagnostics}";
+            string rightHeaderTitle = (rightFocused ? "▸ " : "  ") + (hasIssues
+                ? $"{strings.SummarySectionWorkers} & {strings.SummarySectionDiagnostics}"
+                : strings.SummarySectionWorkers);
             string focusHint = $" {strings.SummaryFocusHint} ";
 
             AnsiWriter.WriteAt(
@@ -1038,6 +1042,19 @@ namespace SuperDownload.ConsoleApp.UI
                 : strings.UnknownSize;
             AddField(lines, strings.SummaryLabelFileSize, sizeStr, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
 
+            string summaryUnknownLoc = strings.IsZhCn ? "未知(Unknown)" : "Unknown";
+            string summaryLocText = !string.IsNullOrWhiteSpace(data.ServerLocation)
+                ? data.ServerLocation.Trim()
+                : summaryUnknownLoc;
+            AddField(
+                lines,
+                strings.SummaryLabelServerLocation,
+                summaryLocText,
+                labelColWidth,
+                valueWidth,
+                !string.IsNullOrWhiteSpace(data.ServerLocation) ? UIColors.Cyan : UIColors.Gray,
+                !string.IsNullOrWhiteSpace(data.ServerLocation) ? ConsoleColor.Cyan : ConsoleColor.Gray);
+
             if (!data.IsSuccess)
             {
                 long downloaded = Math.Max(0, data.Task.DownloadBytes);
@@ -1087,29 +1104,33 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (verification is { HasExpected: true } ver && ver.Expected != null)
             {
-                if (ver.IsMatch)
+                AddField(
+                    lines,
+                    strings.SummaryLabelExpectedHash,
+                    ver.IsMatch ? strings.SummaryHashMatchYes : strings.SummaryHashMatchNo,
+                    labelColWidth,
+                    valueWidth,
+                    ver.IsMatch ? UIColors.BrightGreen : UIColors.Red,
+                    ver.IsMatch ? ConsoleColor.Green : ConsoleColor.Red,
+                    bold: true);
+                AddField(
+                    lines,
+                    strings.SummaryLabelExpectedHashValue,
+                    $"{ver.Expected.Algorithm}: {ver.Expected.HexValue}",
+                    labelColWidth,
+                    valueWidth,
+                    UIColors.Cyan,
+                    ConsoleColor.Cyan);
+                if (!string.IsNullOrWhiteSpace(ver.Expected.Source))
                 {
                     AddField(
                         lines,
-                        strings.SummaryLabelExpectedHash,
-                        strings.SummaryHashVerifyMatch(ver.Expected.Algorithm, ver.Expected.Source),
+                        strings.SummaryLabelExpectedHashSource,
+                        ver.Expected.Source,
                         labelColWidth,
                         valueWidth,
-                        UIColors.BrightGreen,
-                        ConsoleColor.Green,
-                        bold: true);
-                }
-                else
-                {
-                    AddField(
-                        lines,
-                        strings.SummaryLabelExpectedHash,
-                        strings.SummaryHashVerifyMismatch(ver.Expected.Algorithm, ver.Expected.HexValue, ver.Actual?.Hex ?? "-"),
-                        labelColWidth,
-                        valueWidth,
-                        UIColors.Red,
-                        ConsoleColor.Red,
-                        bold: true);
+                        UIColors.Gray,
+                        ConsoleColor.Gray);
                 }
             }
 
@@ -1152,10 +1173,17 @@ namespace SuperDownload.ConsoleApp.UI
         {
             var lines = new List<IReadOnlyList<ColoredSegment>>();
             lines.AddRange(BuildWorkerLines(data, strings, width));
-            lines.Add(Array.Empty<ColoredSegment>());
-            lines.AddRange(BuildDiagnosticsLines(data, strings, width));
+            if (HasDiagnosticIssues(data))
+            {
+                lines.Add(Array.Empty<ColoredSegment>());
+                lines.AddRange(BuildDiagnosticsLines(data, strings, width));
+            }
             return lines;
         }
+
+        private static bool HasDiagnosticIssues(SummaryData data) =>
+            data.Diagnostics != null &&
+            data.Diagnostics.Any(d => d.Severity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error);
 
         private static List<IReadOnlyList<ColoredSegment>> BuildWorkerLines(
             SummaryData data,
@@ -1234,7 +1262,7 @@ namespace SuperDownload.ConsoleApp.UI
             return lines;
         }
 
-        private static int ResolveWorkerBarScale(double maxSharePercentage)
+        internal static int ResolveWorkerBarScale(double maxSharePercentage)
         {
             if (maxSharePercentage <= 5.0) return 10;
             if (maxSharePercentage <= 10.0) return 15;

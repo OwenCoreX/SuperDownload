@@ -1764,6 +1764,9 @@ public class Program
         string fullFolderPath = Path.GetDirectoryName(fullFilePath) ?? saveDirectory;
         IReadOnlyList<WorkerStatistics> workers = downloadService.GetWorkerStatistics();
         IReadOnlyList<DiagnosticEvent> diagnostics = downloadService.Diagnostics.Snapshot();
+        string? finalServerLocation = downloadService.GetTelemetrySnapshot().ServerLocation
+            ?? task.ServerLocation
+            ?? probe?.ServerLocation;
 
         // Release worker pool and HTTP connections before entering the interactive summary screen
         // so exiting or returning home is instantaneous and never blocks on lingering network teardown.
@@ -1800,7 +1803,8 @@ public class Program
             Diagnostics: diagnostics,
             IsSuccess: !isFailure,
             FailureAdvice: failureAdvice,
-            HashVerification: hashVerification);
+            HashVerification: hashVerification,
+            ServerLocation: finalServerLocation);
 
         // Record completed or failed download in persistent history store.
         // 将已完成或失败的下载任务写入持久化历史记录。
@@ -2112,9 +2116,23 @@ public class Program
         fileLogger.WriteBlock("Hashes", hashLines);
 
         // Full worker summary (always logged regardless of UI settings).
+        double maxWorkerShare = 0.0;
+        foreach (WorkerStatistics w in data.Workers)
+        {
+            if (w.DidWork && w.SharePercentage > maxWorkerShare)
+            {
+                maxWorkerShare = w.SharePercentage;
+            }
+        }
+
+        int barScalePercent = SummaryScreen.ResolveWorkerBarScale(maxWorkerShare);
+        string workerHeaderWithScale = strings.IsZhCn
+            ? $"{strings.WorkerSummaryTitle} (进度条满格 = {barScalePercent}%)"
+            : $"{strings.WorkerSummaryTitle} (Bar Full = {barScalePercent}%)";
+
         var workerLines = new List<string>
         {
-            strings.WorkerSummaryTitle,
+            workerHeaderWithScale,
             strings.WorkerSummaryFileLine(task.FileName, FileHelper.ToReadableFileSize(task.ContentLength ?? task.DownloadBytes))
         };
         const int barWidth = 16;
@@ -2127,7 +2145,11 @@ public class Program
                 continue;
             }
 
-            int filled = (int)Math.Clamp(worker.SharePercentage / 100.0 * barWidth, 0, barWidth);
+            int filled = (int)Math.Clamp(Math.Round(worker.SharePercentage / barScalePercent * barWidth), 0, barWidth);
+            if (worker.SharePercentage > 0 && filled == 0)
+            {
+                filled = 1;
+            }
             string bar = $"{new string('=', filled)}{new string('-', Math.Max(0, barWidth - filled))}";
             string durationStr = worker.ActiveDuration.TotalHours >= 1
                 ? worker.ActiveDuration.ToString(@"hh\:mm\:ss\.fff")

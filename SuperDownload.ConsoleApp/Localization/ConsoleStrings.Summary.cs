@@ -22,6 +22,7 @@ namespace SuperDownload.ConsoleApp.Localization
 
         public string SummaryLabelFileName => IsZhCn ? "文件名" : "File Name";
         public string SummaryLabelFileSize => IsZhCn ? "文件大小" : "File Size";
+        public string SummaryLabelServerLocation => IsZhCn ? "服务器位置" : "Server Location";
         public string SummaryLabelPartialProgress => IsZhCn ? "已下载进度" : "Downloaded";
         public string SummaryLabelMultiThread => IsZhCn ? "多线程下载" : "Multi-threaded";
         public string SummaryLabelChunks => IsZhCn ? "分块与窃取" : "Chunks & Steals";
@@ -43,8 +44,8 @@ namespace SuperDownload.ConsoleApp.Localization
 
         public string SummaryHashesDisabled => IsZhCn ? "已禁用哈希校验" : "Hash verification disabled";
         public string SummaryHashUnsupported(string reason) => IsZhCn
-            ? $"⚠ 不支持 ({reason})"
-            : $"⚠ Unsupported ({reason})";
+            ? $"[!]: 不支持 ({reason})"
+            : $"[!]: Unsupported ({reason})";
 
         public string SummaryNoWorkers => IsZhCn ? "无工人统计数据" : "No worker statistics available";
         public string SummaryWorkerChunksShort(int chunks) => IsZhCn ? $"块:{chunks,3}" : $"C:{chunks,3}";
@@ -65,30 +66,30 @@ namespace SuperDownload.ConsoleApp.Localization
                 string where = isDualColumn ? "请查看右侧错误/警告总结" : "请查看下方错误/警告总结";
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"⚠ 本次下载过程中出现 {warnings} 个警告、{errors} 个错误，{where}";
+                    return $"[!]: 本次下载过程中出现 {warnings} 个警告、{errors} 个错误，{where}";
                 }
 
                 if (errors > 0)
                 {
-                    return $"⚠ 本次下载过程中出现 {errors} 个错误，{where}";
+                    return $"[!]: 本次下载过程中出现 {errors} 个错误，{where}";
                 }
 
-                return $"⚠ 本次下载过程中出现 {warnings} 个警告，{where}";
+                return $"[!]: 本次下载过程中出现 {warnings} 个警告，{where}";
             }
             else
             {
                 string where = isDualColumn ? "see Errors & Warnings on the right" : "see Errors & Warnings below";
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"⚠ {warnings} warning(s) and {errors} error(s) occurred during download — {where}";
+                    return $"[!]: {warnings} warning(s) and {errors} error(s) occurred during download — {where}";
                 }
 
                 if (errors > 0)
                 {
-                    return $"⚠ {errors} error(s) occurred during download — {where}";
+                    return $"[!]: {errors} error(s) occurred during download — {where}";
                 }
 
-                return $"⚠ {warnings} warning(s) occurred during download — {where}";
+                return $"[!]: {warnings} warning(s) occurred during download — {where}";
             }
         }
 
@@ -116,33 +117,37 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SummaryBarCancelRedownload => IsZhCn ? "取消" : "Cancel";
 
         // Expected hash verification & clipboard paste-verify
-        public string SummaryLabelExpectedHash => IsZhCn ? "预期哈希校验" : "Expected Hash";
+        public string SummaryLabelExpectedHash => IsZhCn ? "预期哈希一致" : "Hash Match";
+        public string SummaryLabelExpectedHashValue => IsZhCn ? "预期哈希值" : "Expected Hash";
+        public string SummaryLabelExpectedHashSource => IsZhCn ? "哈希来源" : "Hash Source";
+        public string SummaryHashMatchYes => IsZhCn ? "是" : "Yes";
+        public string SummaryHashMatchNo => IsZhCn ? "否" : "No";
 
         public string SummaryHashVerifyMatch(string algorithm, string source) => IsZhCn
-            ? $"✓ 校验通过 MATCH ({algorithm}，来源: {source})"
-            : $"✓ MATCH ({algorithm}, source: {source})";
+            ? $"是 ({algorithm}，来源: {source})"
+            : $"Yes ({algorithm}, source: {source})";
 
         public string SummaryHashVerifyMismatch(string algorithm, string expectedHex, string actualHex) => IsZhCn
-            ? $"✗ 校验不匹配 MISMATCH ({algorithm}) 预期: {expectedHex} | 实际: {actualHex}"
-            : $"✗ MISMATCH ({algorithm}) Expected: {expectedHex} | Actual: {actualHex}";
+            ? $"否 ({algorithm}) 预期: {expectedHex} | 实际: {actualHex}"
+            : $"No ({algorithm}) Expected: {expectedHex} | Actual: {actualHex}";
 
         public string SummaryHashVerifyBannerMatch(string algorithm) => IsZhCn
-            ? $"✓ 完整性校验通过：{algorithm} 与预期哈希完全一致！"
-            : $"✓ Integrity Verified: {algorithm} matches expected checksum!";
+            ? $"完整性校验通过：{algorithm} 与预期哈希完全一致！"
+            : $"Integrity Verified: {algorithm} matches expected checksum!";
 
         public string SummaryHashVerifyBannerMismatch(string algorithm) => IsZhCn
-            ? $"✗ 严重警告：{algorithm} 与预期哈希不匹配，文件可能已损坏或被篡改！"
-            : $"✗ INTEGRITY MISMATCH: {algorithm} does NOT match expected checksum — file may be corrupted or tampered!";
+            ? $"[!]: 严重警告：{algorithm} 与预期哈希不匹配，文件可能已损坏或被篡改！"
+            : $"[!]: INTEGRITY MISMATCH: {algorithm} does NOT match expected checksum — file may be corrupted or tampered!";
 
         public string SummaryBarVerifyPaste => IsZhCn ? "粘贴校验" : "Verify Hash";
 
         public string SummaryVerifyPasteMatched(string algorithm) => IsZhCn
-            ? $"✓ 剪贴板哈希校验通过 ({algorithm} MATCH)"
-            : $"✓ Clipboard hash verified ({algorithm} MATCH)";
+            ? $"剪贴板哈希校验通过 ({algorithm}: 是)"
+            : $"Clipboard hash verified ({algorithm}: Yes)";
 
         public string SummaryVerifyPasteMismatched(string algorithm) => IsZhCn
-            ? $"✗ 剪贴板哈希不匹配 ({algorithm} MISMATCH)"
-            : $"✗ Clipboard hash mismatch ({algorithm} MISMATCH)";
+            ? $"[!]: 剪贴板哈希不匹配 ({algorithm}: 否)"
+            : $"[!]: Clipboard hash mismatch ({algorithm}: No)";
 
         public string SummaryVerifyPasteInvalid => IsZhCn
             ? "剪贴板中未检测到有效哈希值（支持 MD5/SHA1/SHA256/SHA384/SHA512/CRC32）"

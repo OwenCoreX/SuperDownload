@@ -137,8 +137,9 @@ namespace SuperDownload.ConsoleApp.UI
 
         /// <summary>
         /// Wraps <paramref name="text"/> into lines whose display width does not exceed <paramref name="maxColumns"/>,
-        /// preserving explicit <c>\n</c> line breaks.
-        /// 按显示列宽将文本自动换行为多行，并保留显式 <c>\n</c> 换行符。
+        /// preserving explicit <c>\n</c> line breaks and preferring whole parenthetical groups / words on the next line
+        /// so dangling closing parentheses or split suffixes are avoided.
+        /// 按显示列宽将文本自动换行为多行，保留显式 <c>\n</c> 换行符，并优先将完整括号短语或单词整体移至下一行，避免孤立右括号或断词。
         /// </summary>
         public static IReadOnlyList<string> Wrap(string? text, int maxColumns)
         {
@@ -151,8 +152,6 @@ namespace SuperDownload.ConsoleApp.UI
             string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
             string[] paragraphs = normalized.Split('\n');
 
-            var lineBuilder = new StringBuilder();
-
             foreach (string paragraph in paragraphs)
             {
                 if (paragraph.Length == 0)
@@ -161,42 +160,174 @@ namespace SuperDownload.ConsoleApp.UI
                     continue;
                 }
 
-                lineBuilder.Clear();
-                int currentWidth = 0;
-
-                foreach (char ch in paragraph)
-                {
-                    if (ch == '\0')
-                    {
-                        continue;
-                    }
-
-                    int charWidth = IsWide(ch) ? 2 : 1;
-                    if (currentWidth > 0 && currentWidth + charWidth > maxColumns)
-                    {
-                        result.Add(lineBuilder.ToString());
-                        lineBuilder.Clear();
-                        currentWidth = 0;
-                    }
-
-                    lineBuilder.Append(ch);
-                    currentWidth += charWidth;
-
-                    if (currentWidth >= maxColumns)
-                    {
-                        result.Add(lineBuilder.ToString());
-                        lineBuilder.Clear();
-                        currentWidth = 0;
-                    }
-                }
-
-                if (lineBuilder.Length > 0)
-                {
-                    result.Add(lineBuilder.ToString());
-                }
+                WrapParagraphTokenAware(paragraph, maxColumns, result);
             }
 
             return result;
+        }
+
+        private static void WrapParagraphTokenAware(string paragraph, int maxColumns, List<string> result)
+        {
+            List<string> tokens = TokenizeForWrap(paragraph);
+            var lineBuilder = new StringBuilder();
+            int currentWidth = 0;
+
+            foreach (string token in tokens)
+            {
+                int tokenWidth = Measure(token);
+
+                // Drop leading spaces at the start of a wrapped continuation line.
+                if (currentWidth == 0 && string.IsNullOrWhiteSpace(token))
+                {
+                    continue;
+                }
+
+                if (currentWidth > 0 && currentWidth + tokenWidth > maxColumns)
+                {
+                    // If the token fits cleanly on a new line by itself, move the whole token to the next line.
+                    if (tokenWidth <= maxColumns)
+                    {
+                        result.Add(lineBuilder.ToString().TrimEnd());
+                        lineBuilder.Clear();
+                        currentWidth = 0;
+
+                        if (string.IsNullOrWhiteSpace(token))
+                        {
+                            continue;
+                        }
+
+                        lineBuilder.Append(token);
+                        currentWidth = tokenWidth;
+                        continue;
+                    }
+
+                    // Token itself exceeds maxColumns: flush current non-empty line first if it already has content,
+                    // then hard-wrap the oversized token (e.g. long hash or file path).
+                    if (lineBuilder.Length > 0)
+                    {
+                        result.Add(lineBuilder.ToString().TrimEnd());
+                        lineBuilder.Clear();
+                        currentWidth = 0;
+                    }
+                }
+
+                if (tokenWidth > maxColumns)
+                {
+                    HardWrapInto(token, maxColumns, result, lineBuilder, out currentWidth);
+                }
+                else
+                {
+                    lineBuilder.Append(token);
+                    currentWidth += tokenWidth;
+                }
+            }
+
+            if (lineBuilder.Length > 0)
+            {
+                result.Add(lineBuilder.ToString().TrimEnd());
+            }
+        }
+
+        private static List<string> TokenizeForWrap(string text)
+        {
+            var tokens = new List<string>();
+            int i = 0;
+            int n = text.Length;
+
+            while (i < n)
+            {
+                char ch = text[i];
+                if (ch == '\0')
+                {
+                    i++;
+                    continue;
+                }
+
+                // Keep balanced parenthetical groups like "(来源: Companion (SHA256SUMS))" together as one unit.
+                if (ch is '(' or '（')
+                {
+                    int start = i;
+                    int depth = 0;
+                    while (i < n)
+                    {
+                        char c = text[i];
+                        if (c is '(' or '（') depth++;
+                        else if (c is ')' or '）')
+                        {
+                            depth--;
+                            i++;
+                            if (depth <= 0)
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+
+                        i++;
+                    }
+
+                    tokens.Add(text[start..i]);
+                    continue;
+                }
+
+                if (ch == ' ')
+                {
+                    int start = i;
+                    while (i < n && text[i] == ' ')
+                    {
+                        i++;
+                    }
+
+                    tokens.Add(text[start..i]);
+                    continue;
+                }
+
+                // Regular non-space, non-open-paren run.
+                int wordStart = i;
+                while (i < n && text[i] != ' ' && text[i] != '(' && text[i] != '（' && text[i] != '\0')
+                {
+                    i++;
+                }
+
+                tokens.Add(text[wordStart..i]);
+            }
+
+            return tokens;
+        }
+
+        private static void HardWrapInto(
+            string text,
+            int maxColumns,
+            List<string> result,
+            StringBuilder lineBuilder,
+            out int currentWidth)
+        {
+            currentWidth = Measure(lineBuilder.ToString());
+            foreach (char ch in text)
+            {
+                if (ch == '\0')
+                {
+                    continue;
+                }
+
+                int charWidth = IsWide(ch) ? 2 : 1;
+                if (currentWidth > 0 && currentWidth + charWidth > maxColumns)
+                {
+                    result.Add(lineBuilder.ToString());
+                    lineBuilder.Clear();
+                    currentWidth = 0;
+                }
+
+                lineBuilder.Append(ch);
+                currentWidth += charWidth;
+
+                if (currentWidth >= maxColumns)
+                {
+                    result.Add(lineBuilder.ToString());
+                    lineBuilder.Clear();
+                    currentWidth = 0;
+                }
+            }
         }
     }
 }
