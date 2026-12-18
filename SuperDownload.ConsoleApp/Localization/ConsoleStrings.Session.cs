@@ -39,18 +39,18 @@ namespace SuperDownload.ConsoleApp.Localization
         public string PerfGcLabel => "GC";
 
         // Session Status Bar / 会话状态栏
-        public string StatusThreadsActive => IsZhCn ? "线程(活跃)" : "Thr(Act)";
+        public string StatusThreadsActive => IsZhCn ? "线程(活跃, 原始)" : "Thr(Act, Init)";
         public string StatusIdleShort => IsZhCn ? "空闲" : "Idle";
         public string StatusStealsShort => IsZhCn ? "窃取" : "Steals";
         public string StatusChunks => IsZhCn ? "分块" : "Chunks";
         public string StatusHealthy => IsZhCn ? "正常" : "OK";
 
         public string StatusWarningsCount(int count) => IsZhCn
-            ? $"{count}警告"
+            ? $"{count} 警告"
             : $"{count}W";
 
         public string StatusErrorsCount(int count) => IsZhCn
-            ? $"{count}错误"
+            ? $"{count} 错误"
             : $"{count}E";
 
         // Session Action Bar / 会话底部功能栏
@@ -61,16 +61,16 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ActionExpandLog => IsZhCn ? "展开日志" : "Expand Logs";
         public string ActionSpeedLimitLabel => IsZhCn ? "限速" : "Limit";
         public string ActionTelemetryLabel => IsZhCn ? "遥测" : "Telemetry";
-        public string TelemetryModeGeek => IsZhCn ? "极客" : "Geek";
+        public string TelemetryModeGeek => IsZhCn ? "详细" : "Detailed";
         public string TelemetryModeCompact => IsZhCn ? "紧凑" : "Compact";
 
         public string ActionTelemetryModeLabel(bool isGeek) => IsZhCn
-            ? (isGeek ? "遥测:极客" : "遥测:紧凑")
-            : (isGeek ? "Telemetry:Geek" : "Telemetry:Compact");
+            ? (isGeek ? "遥测:详细" : "遥测:紧凑")
+            : (isGeek ? "Telemetry:Detailed" : "Telemetry:Compact");
 
         public string SessionTelemetryModeChangedNotice(bool isGeek) => IsZhCn
-            ? (isGeek ? "已切换至极客遥测视图" : "已切换至紧凑遥测视图")
-            : (isGeek ? "Switched to Geek telemetry view" : "Switched to Compact telemetry view");
+            ? (isGeek ? "已切换至详细遥测视图" : "已切换至紧凑遥测视图")
+            : (isGeek ? "Switched to Detailed telemetry view" : "Switched to Compact telemetry view");
 
         public string SpeedLimitPromptLabel => IsZhCn
             ? "限速 (如 10M, 500K, 100Mbps, 0=不限): "

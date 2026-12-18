@@ -224,7 +224,7 @@ namespace SuperDownload.ConsoleApp.UI
             int width,
             ConsoleStrings strings)
         {
-            string title = strings.IsZhCn ? "速率曲线" : "Speed";
+            string title = strings.IsZhCn ? "速度曲线" : "Speed";
             string nowLabel = strings.IsZhCn ? "当前" : "Now";
             string avgLabel = strings.IsZhCn ? "均速" : "Avg";
             string peakLabel = strings.IsZhCn ? "峰值" : "Peak";

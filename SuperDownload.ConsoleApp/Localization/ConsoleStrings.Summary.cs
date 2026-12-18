@@ -110,6 +110,11 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SummaryBarConfirmDelete => IsZhCn ? "确认移入回收站" : "Confirm Recycle";
         public string SummaryBarCancelDelete => IsZhCn ? "取消" : "Cancel";
 
+        // Redownload conflict confirmation bar
+        public string SummaryBarRedownloadKeep => IsZhCn ? "保留旧文件(重命名)" : "Keep Old (Rename)";
+        public string SummaryBarRedownloadOverwrite => IsZhCn ? "覆盖旧文件(回收站)" : "Overwrite (Recycle)";
+        public string SummaryBarCancelRedownload => IsZhCn ? "取消" : "Cancel";
+
         // Expected hash verification & clipboard paste-verify
         public string SummaryLabelExpectedHash => IsZhCn ? "预期哈希校验" : "Expected Hash";
 

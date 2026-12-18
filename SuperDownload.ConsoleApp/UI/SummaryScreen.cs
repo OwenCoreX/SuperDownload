@@ -21,7 +21,8 @@ namespace SuperDownload.ConsoleApp.UI
         OpenFile,
         OpenFolder,
         DeleteFile,
-        Redownload,
+        RedownloadKeep,
+        RedownloadOverwrite,
         ShowLog,
         Quit
     }
@@ -73,6 +74,7 @@ namespace SuperDownload.ConsoleApp.UI
         private sealed class RenderState
         {
             public bool ConfirmingDelete { get; set; }
+            public bool ConfirmingRedownload { get; set; }
             public HashVerificationResult? CurrentVerification { get; set; }
             public string? StatusNotice { get; set; }
             public bool StatusNoticeIsError { get; set; }
@@ -177,7 +179,7 @@ namespace SuperDownload.ConsoleApp.UI
 
                     if (ev is MouseScreenEvent mouseEv)
                     {
-                        SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, isClassic, workerMode, strings, state);
+                        SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, settings, isClassic, workerMode, strings, state);
                         if (mouseAction.HasValue)
                         {
                             return mouseAction.Value;
@@ -190,7 +192,7 @@ namespace SuperDownload.ConsoleApp.UI
                     if (ev is KeyScreenEvent keyEv)
                     {
                         state.DraggingScrollbar = -1;
-                        SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, isClassic, workerMode, strings, state);
+                        SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, settings, isClassic, workerMode, strings, state);
                         if (keyAction.HasValue)
                         {
                             return keyAction.Value;
@@ -217,6 +219,7 @@ namespace SuperDownload.ConsoleApp.UI
         private static SummaryAction? HandleMouseClick(
             ConsoleMouseClick click,
             SummaryData data,
+            ConsoleAppSettings settings,
             bool isClassic,
             string workerMode,
             ConsoleStrings strings,
@@ -236,7 +239,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
                     {
-                        return ExecuteAction(hb.ActionId, data, isClassic, workerMode, strings, state);
+                        return ExecuteAction(hb.ActionId, data, settings, isClassic, workerMode, strings, state);
                     }
                 }
             }
@@ -367,6 +370,7 @@ namespace SuperDownload.ConsoleApp.UI
         private static SummaryAction? HandleKeyPress(
             ConsoleKeyEvent key,
             SummaryData data,
+            ConsoleAppSettings settings,
             bool isClassic,
             string workerMode,
             ConsoleStrings strings,
@@ -382,6 +386,31 @@ namespace SuperDownload.ConsoleApp.UI
                     case ConsoleKey.N:
                     case ConsoleKey.Escape:
                         state.ConfirmingDelete = false;
+                        return null;
+
+                    default:
+                        return null;
+                }
+            }
+
+            if (state.ConfirmingRedownload)
+            {
+                if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
+                {
+                    state.ConfirmingRedownload = false;
+                    return null;
+                }
+
+                switch (key.ConsoleKey)
+                {
+                    case ConsoleKey.K:
+                        return SummaryAction.RedownloadKeep;
+
+                    case ConsoleKey.O:
+                        return SummaryAction.RedownloadOverwrite;
+
+                    case ConsoleKey.Escape:
+                        state.ConfirmingRedownload = false;
                         return null;
 
                     default:
@@ -421,7 +450,7 @@ namespace SuperDownload.ConsoleApp.UI
                     return null;
 
                 case ConsoleKey.R:
-                    return SummaryAction.Redownload;
+                    return TriggerRedownload(data, settings, state);
 
                 case ConsoleKey.L:
                     return FileExistsSafe(data.LogFilePath) ? SummaryAction.ShowLog : null;
@@ -486,6 +515,7 @@ namespace SuperDownload.ConsoleApp.UI
         private static SummaryAction? ExecuteAction(
             string actionId,
             SummaryData data,
+            ConsoleAppSettings settings,
             bool isClassic,
             string workerMode,
             ConsoleStrings strings,
@@ -499,7 +529,10 @@ namespace SuperDownload.ConsoleApp.UI
                 "delete" => TriggerDeleteConfirmation(data, state),
                 "confirm_delete" => SummaryAction.DeleteFile,
                 "cancel_delete" => CancelDeleteConfirmation(state),
-                "redownload" => SummaryAction.Redownload,
+                "redownload" => TriggerRedownload(data, settings, state),
+                "redownload_keep" => SummaryAction.RedownloadKeep,
+                "redownload_overwrite" => SummaryAction.RedownloadOverwrite,
+                "cancel_redownload" => CancelRedownloadConfirmation(state),
                 "show_log" => FileExistsSafe(data.LogFilePath) ? SummaryAction.ShowLog : null,
                 "verify_paste" => TriggerVerifyClipboardHash(data, strings, state),
                 "toggle_workers" => ToggleClassicWorkers(isClassic, workerMode, state),
@@ -564,6 +597,34 @@ namespace SuperDownload.ConsoleApp.UI
         private static SummaryAction? CancelDeleteConfirmation(RenderState state)
         {
             state.ConfirmingDelete = false;
+            return null;
+        }
+
+        private static SummaryAction? TriggerRedownload(SummaryData data, ConsoleAppSettings settings, RenderState state)
+        {
+            if (!FileExistsSafe(data.FullFilePath))
+            {
+                return SummaryAction.RedownloadKeep;
+            }
+
+            string mode = settings.RedownloadConflict?.Trim().ToLowerInvariant() ?? "ask";
+            if (mode == "keep")
+            {
+                return SummaryAction.RedownloadKeep;
+            }
+
+            if (mode == "overwrite")
+            {
+                return SummaryAction.RedownloadOverwrite;
+            }
+
+            state.ConfirmingRedownload = true;
+            return null;
+        }
+
+        private static SummaryAction? CancelRedownloadConfirmation(RenderState state)
+        {
+            state.ConfirmingRedownload = false;
             return null;
         }
 
@@ -1279,6 +1340,16 @@ namespace SuperDownload.ConsoleApp.UI
                 [
                     new HtopItem("Y", strings.SummaryBarConfirmDelete, "confirm_delete", Enabled: true),
                     new HtopItem("N", strings.SummaryBarCancelDelete, "cancel_delete", Enabled: true)
+                ];
+            }
+
+            if (state.ConfirmingRedownload)
+            {
+                return
+                [
+                    new HtopItem("K", strings.SummaryBarRedownloadKeep, "redownload_keep", Enabled: true),
+                    new HtopItem("O", strings.SummaryBarRedownloadOverwrite, "redownload_overwrite", Enabled: true),
+                    new HtopItem("Esc", strings.SummaryBarCancelRedownload, "cancel_redownload", Enabled: true)
                 ];
             }
 

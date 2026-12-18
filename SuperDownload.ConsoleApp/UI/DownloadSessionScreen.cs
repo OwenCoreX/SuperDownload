@@ -614,7 +614,8 @@ namespace SuperDownload.ConsoleApp.UI
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = geekMode
                     ? BuildGeekStatusRows(status, width)
                     : BuildStatusRows(status, width);
-                int statusRowCount = Math.Min(Math.Max(1, statusRows.Count), 2);
+                int maxStatusRows = geekMode ? 3 : 2;
+                int statusRowCount = Math.Min(Math.Max(1, statusRows.Count), maxStatusRows);
 
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> perfRows;
                 if (geekMode)
@@ -681,8 +682,10 @@ namespace SuperDownload.ConsoleApp.UI
                 int middleEndRowExclusive = showProgressSep ? progressSepRow : progressStartRow;
                 int middleHeight = Math.Max(0, middleEndRowExclusive - logStartRow);
                 int chartRowCount = ComputeChartRowCount(middleHeight, width);
+                bool showChartSep = chartRowCount > 0 && (middleHeight - chartRowCount) >= 1;
                 int chartStartRow = middleEndRowExclusive - chartRowCount;
-                int logEndRowExclusive = chartStartRow;
+                int chartSepRow = showChartSep ? chartStartRow - 1 : -1;
+                int logEndRowExclusive = showChartSep ? chartSepRow : chartStartRow;
                 int logHeight = Math.Max(0, logEndRowExclusive - logStartRow);
 
                 // Render Region 1: Header + Top Separator
@@ -716,6 +719,11 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 // Render Region 2b: Docked Live Speed Chart (directly above progressSepRow)
+                if (showChartSep && chartSepRow >= 0 && chartSepRow < height)
+                {
+                    WriteDiffRow(chartSepRow, separatorSegments, width, padRight: true, padBg: null, ellipsize: false);
+                }
+
                 if (chartRowCount > 0)
                 {
                     IReadOnlyList<IReadOnlyList<ColoredSegment>> chartRows = _speedChart.RenderChart(width, chartRowCount, _strings);
@@ -935,7 +943,12 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     new($"{_strings.StatusThreadsActive}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
                     new(
-                        string.Format(CultureInfo.InvariantCulture, "{0}({1})", status.TotalWorkers, status.ActiveWorkers),
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "{0}({1}, {2})",
+                            status.TotalWorkers,
+                            status.ActiveWorkers,
+                            status.SchedulerTelemetry is { ConfiguredWorkers: > 0 } st ? st.ConfiguredWorkers : status.TotalWorkers),
                         Fg: UIColors.White,
                         FallbackFg: ConsoleColor.White)
                 },
@@ -1340,11 +1353,12 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             };
 
+            int configuredWorkers = sched is { ConfiguredWorkers: > 0 } ? sched.ConfiguredWorkers : status.TotalWorkers;
             var thrGroup = new List<ColoredSegment>(4)
             {
                 new($"{_strings.StatusThreadsActive}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
                 new(
-                    string.Format(CultureInfo.InvariantCulture, "{0}({1})", status.TotalWorkers, status.ActiveWorkers),
+                    string.Format(CultureInfo.InvariantCulture, "{0}({1}, {2})", status.TotalWorkers, status.ActiveWorkers, configuredWorkers),
                     Fg: UIColors.White,
                     FallbackFg: ConsoleColor.White)
             };
@@ -1503,42 +1517,20 @@ namespace SuperDownload.ConsoleApp.UI
                 ]);
             }
 
-            if (status.LastHttpStatusCode.HasValue)
-            {
-                int code = status.LastHttpStatusCode.Value;
-                (Rgb fg, ConsoleColor fallback) = ResolveHttpStatusColor(code);
-                string httpText = status.HttpVersion != null
-                    ? $"{FormatHttpStatus(code)} {FormatHttpVersion(status.HttpVersion)}"
-                    : FormatHttpStatus(code);
-                row2Groups.Add(
-                [
-                    new ColoredSegment(httpText, Fg: fg, Bold: true, FallbackFg: fallback)
-                ]);
-            }
-            else if (status.HttpVersion != null)
-            {
-                row2Groups.Add(
-                [
-                    new ColoredSegment(FormatHttpVersion(status.HttpVersion), Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)
-                ]);
-            }
-
-            string? tlsLabel = FormatTlsInfo(status.TlsInfo, status.HttpVersion, out Rgb tlsColor, out ConsoleColor tlsFallback);
-            if (!string.IsNullOrEmpty(tlsLabel))
-            {
-                row2Groups.Add(
-                [
-                    new ColoredSegment(tlsLabel, Fg: tlsColor, Bold: false, FallbackFg: tlsFallback)
-                ]);
-            }
-
             var row1Sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
             var row2Sep = new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+
+            var row3 = new List<ColoredSegment>(12)
+            {
+                new(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White)
+            };
+            row3.AddRange(BuildRightHealthAndHttpSegments(status));
 
             return
             [
                 FitGroupsToSingleRow(row1Groups, width, row1Sep),
-                FitGroupsToSingleRow(row2Groups, width, row2Sep)
+                FitGroupsToSingleRow(row2Groups, width, row2Sep),
+                row3
             ];
         }
 

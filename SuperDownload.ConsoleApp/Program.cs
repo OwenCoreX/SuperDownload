@@ -32,13 +32,6 @@ public class Program
         QuitApp
     }
 
-    private enum RedownloadChoice
-    {
-        Cancel,
-        Keep,
-        Overwrite
-    }
-
     public static async Task Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
@@ -1886,24 +1879,14 @@ public class Program
                     ClearConsoleSafe();
                     return SessionFlowOutcome.QuitApp;
 
-                case SummaryAction.Redownload:
-                {
-                    RedownloadChoice choice = ResolveRedownloadChoice(fullFilePath, settings.RedownloadConflict, strings);
-                    if (choice == RedownloadChoice.Cancel)
-                    {
-                        break;
-                    }
+                case SummaryAction.RedownloadOverwrite:
+                    TryRemoveFileForOverwrite(fullFilePath);
+                    ClearConsoleSafe();
+                    return SessionFlowOutcome.RedownloadOverwrite;
 
-                    if (choice == RedownloadChoice.Overwrite)
-                    {
-                        TryRemoveFileForOverwrite(fullFilePath);
-                        ClearConsoleSafe();
-                        return SessionFlowOutcome.RedownloadOverwrite;
-                    }
-
+                case SummaryAction.RedownloadKeep:
                     ClearConsoleSafe();
                     return SessionFlowOutcome.RedownloadKeep;
-                }
             }
         }
     }
@@ -1947,71 +1930,6 @@ public class Program
             new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
             new ColoredSegment(algorithmsLabel, Fg: UIColors.White, FallbackFg: ConsoleColor.White)
         ];
-    }
-
-    private static RedownloadChoice ResolveRedownloadChoice(
-        string fullFilePath,
-        string? configuredPolicy,
-        ConsoleStrings strings)
-    {
-        if (!File.Exists(fullFilePath))
-        {
-            return RedownloadChoice.Keep;
-        }
-
-        string mode = configuredPolicy?.Trim().ToLowerInvariant() ?? "ask";
-        if (mode == "keep")
-        {
-            return RedownloadChoice.Keep;
-        }
-
-        if (mode == "overwrite")
-        {
-            return RedownloadChoice.Overwrite;
-        }
-
-        return PromptRedownloadConflict(fullFilePath, strings);
-    }
-
-    private static RedownloadChoice PromptRedownloadConflict(string fullFilePath, ConsoleStrings strings)
-    {
-        ClearConsoleSafe();
-
-        int width = 80;
-        try { width = Math.Max(40, Console.WindowWidth); } catch { }
-
-        string title = strings.IsZhCn
-            ? "重新下载 ─ 已存在同名文件"
-            : "Redownload ─ File Already Exists";
-        string prompt = strings.IsZhCn
-            ? $"目标文件已存在: {fullFilePath}"
-            : $"Target file already exists: {fullFilePath}";
-        string optionsText = strings.IsZhCn
-            ? "请选择处理方式:  [K] 保留旧文件（新文件自动重命名）   [O] 覆盖旧文件（移入回收站）   [Esc] 取消"
-            : "Choose an action:  [K] Keep existing (auto-rename)   [O] Overwrite (move old to Recycle Bin)   [Esc] Cancel";
-
-        AnsiWriter.WriteAt(0, 0, HtopBar.Title(title, width), width, padRight: true);
-        AnsiWriter.WriteAt(1, 2, [new ColoredSegment(prompt, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)], width - 2, padRight: true, ellipsize: true);
-        AnsiWriter.WriteAt(1, 4, [new ColoredSegment(optionsText, Fg: UIColors.White, FallbackFg: ConsoleColor.White)], width - 2, padRight: true, ellipsize: true);
-
-        while (true)
-        {
-            ConsoleKeyInfo key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.K)
-            {
-                return RedownloadChoice.Keep;
-            }
-
-            if (key.Key == ConsoleKey.O)
-            {
-                return RedownloadChoice.Overwrite;
-            }
-
-            if (key.Key == ConsoleKey.Escape || (key.Modifiers.HasFlag(ConsoleModifiers.Control) && key.Key == ConsoleKey.C))
-            {
-                return RedownloadChoice.Cancel;
-            }
-        }
     }
 
     private static void TryRemoveFileForOverwrite(string fullFilePath)

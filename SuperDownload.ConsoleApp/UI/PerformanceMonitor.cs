@@ -26,7 +26,8 @@ namespace SuperDownload.ConsoleApp.UI
         int GcGen1 = 0,
         int GcGen2 = 0,
         double AllocBytesPerSecond = 0.0,
-        long? FreeDiskBytes = null);
+        long? FreeDiskBytes = null,
+        long SystemUsedMemoryBytes = 0);
 
     /// <summary>
     /// Cross-platform process performance sampler and dual-style renderer (<c>htop</c> meters and purple <c>text</c> bar).
@@ -75,11 +76,10 @@ namespace SuperDownload.ConsoleApp.UI
                 long workingSet = 0;
                 try { workingSet = Math.Max(0L, _currentProcess.WorkingSet64); } catch { }
 
-                long totalMemory = 0;
-                try { totalMemory = Math.Max(0L, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes); } catch { }
+                (long totalMemory, long systemUsedMemory) = ReadSystemMemory();
 
                 double memoryPercent = totalMemory > 0
-                    ? Math.Clamp((double)workingSet / totalMemory * 100.0, 0.0, 100.0)
+                    ? Math.Clamp((double)(systemUsedMemory > 0 ? systemUsedMemory : workingSet) / totalMemory * 100.0, 0.0, 100.0)
                     : 0.0;
 
                 int threadCount = 0;
@@ -142,7 +142,8 @@ namespace SuperDownload.ConsoleApp.UI
                     GcGen1: gcGen1,
                     GcGen2: gcGen2,
                     AllocBytesPerSecond: allocBytesPerSecond,
-                    FreeDiskBytes: freeDiskBytes);
+                    FreeDiskBytes: freeDiskBytes,
+                    SystemUsedMemoryBytes: systemUsedMemory);
             }
         }
 
@@ -201,9 +202,10 @@ namespace SuperDownload.ConsoleApp.UI
                 string memValue = snap.TotalMemoryBytes > 0
                     ? string.Format(
                         CultureInfo.InvariantCulture,
-                        "{0} ({1:F1}%)",
+                        "{0}/{1}/{2}",
                         FormatCompactBytes(snap.WorkingSetBytes),
-                        snap.MemoryPercent)
+                        FormatCompactBytes(snap.SystemUsedMemoryBytes),
+                        FormatCompactBytes(snap.TotalMemoryBytes))
                     : FormatCompactBytes(snap.WorkingSetBytes);
 
                 row1Groups.Add(BuildPurpleMetric(strings.PerfCpuLabel, string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.CpuPercent), UIColors.PerfPurpleBg));
@@ -234,14 +236,14 @@ namespace SuperDownload.ConsoleApp.UI
                 string memRight = snap.TotalMemoryBytes > 0
                     ? string.Format(
                         CultureInfo.InvariantCulture,
-                        "{0}/{1} {2:F0}%",
+                        "{0}/{1}/{2}",
                         FormatCompactBytes(snap.WorkingSetBytes),
-                        FormatCompactBytes(snap.TotalMemoryBytes),
-                        snap.MemoryPercent)
+                        FormatCompactBytes(snap.SystemUsedMemoryBytes),
+                        FormatCompactBytes(snap.TotalMemoryBytes))
                     : FormatCompactBytes(snap.WorkingSetBytes);
 
                 int cpuBarWidth = Math.Clamp(width >= 120 ? 12 : 8, Math.Max(6, cpuRight.Length + 1), 16);
-                int memBarWidth = Math.Clamp(width >= 120 ? 20 : 15, Math.Max(10, memRight.Length + 1), 24);
+                int memBarWidth = Math.Clamp(width >= 120 ? 24 : 20, Math.Max(10, memRight.Length + 1), 30);
 
                 row1Groups.Add(HtopBar.Meter(strings.PerfCpuLabel, snap.CpuPercent, cpuRight, cpuBarWidth, cpuFill));
                 row1Groups.Add(HtopBar.Meter(strings.PerfMemLabel, snap.MemoryPercent, memRight, memBarWidth, memFill));
@@ -392,15 +394,15 @@ namespace SuperDownload.ConsoleApp.UI
             string memRight = snap.TotalMemoryBytes > 0
                 ? string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0}/{1} {2:F1}%",
+                    "{0}/{1}/{2}",
                     FormatCompactBytes(snap.WorkingSetBytes),
-                    FormatCompactBytes(snap.TotalMemoryBytes),
-                    snap.MemoryPercent)
+                    FormatCompactBytes(snap.SystemUsedMemoryBytes),
+                    FormatCompactBytes(snap.TotalMemoryBytes))
                 : FormatCompactBytes(snap.WorkingSetBytes);
 
             // Size meter bars adaptively so they stay compact on narrow widths and roomy on wide terminals.
             int cpuBarWidth = Math.Clamp(width >= 110 ? 14 : 10, Math.Max(6, cpuRight.Length + 2), 18);
-            int memBarWidth = Math.Clamp(width >= 110 ? 22 : 18, Math.Max(10, memRight.Length + 2), 26);
+            int memBarWidth = Math.Clamp(width >= 110 ? 24 : 20, Math.Max(10, memRight.Length + 2), 30);
 
             var groups = new List<IReadOnlyList<ColoredSegment>>(6)
             {
@@ -610,23 +612,23 @@ namespace SuperDownload.ConsoleApp.UI
             value /= 1024.0;
             if (value < 1024.0)
             {
-                return FormatCompactNumber(value, "K");
+                return FormatCompactNumber(value, "KB");
             }
 
             value /= 1024.0;
             if (value < 1024.0)
             {
-                return FormatCompactNumber(value, "M");
+                return FormatCompactNumber(value, "MB");
             }
 
             value /= 1024.0;
             if (value < 1024.0)
             {
-                return FormatCompactNumber(value, "G");
+                return FormatCompactNumber(value, "GB");
             }
 
             value /= 1024.0;
-            return FormatCompactNumber(value, "T");
+            return FormatCompactNumber(value, "TB");
         }
 
         internal static string FormatCompactRate(double bytesPerSecond)
@@ -767,5 +769,56 @@ namespace SuperDownload.ConsoleApp.UI
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetProcessIoCounters(IntPtr hProcess, out IoCounters lpIoCounters);
+
+        private static (long TotalBytes, long UsedBytes) ReadSystemMemory()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    var memStatus = new MemoryStatusEx { DwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+                    if (GlobalMemoryStatusEx(ref memStatus) && memStatus.UllTotalPhys > 0)
+                    {
+                        long total = (long)Math.Min(memStatus.UllTotalPhys, (ulong)long.MaxValue);
+                        long avail = (long)Math.Min(memStatus.UllAvailPhys, (ulong)long.MaxValue);
+                        return (total, Math.Max(0L, total - avail));
+                    }
+                }
+                catch
+                {
+                    // Fall through to GC memory info.
+                }
+            }
+
+            try
+            {
+                GCMemoryInfo gcInfo = GC.GetGCMemoryInfo();
+                long total = Math.Max(0L, gcInfo.TotalAvailableMemoryBytes);
+                long used = Math.Max(0L, gcInfo.MemoryLoadBytes);
+                return (total, used);
+            }
+            catch
+            {
+                return (0L, 0L);
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MemoryStatusEx
+        {
+            public uint DwLength;
+            public uint DwMemoryLoad;
+            public ulong UllTotalPhys;
+            public ulong UllAvailPhys;
+            public ulong UllTotalPageFile;
+            public ulong UllAvailPageFile;
+            public ulong UllTotalVirtual;
+            public ulong UllAvailVirtual;
+            public ulong UllAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
     }
 }
