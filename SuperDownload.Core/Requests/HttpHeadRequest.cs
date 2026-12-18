@@ -837,15 +837,15 @@ namespace SuperDownload.Core.Requests
             return result;
         }
 
-        private bool IsDownloadableBinaryFile(HttpResponseMessage? response)
+        internal static bool IsDownloadableBinaryFile(HttpResponseMessage? response)
         {
             if (response == null || !response.IsSuccessStatusCode)
             {
                 return false;
             }
 
-            // 1. Check the Content-Disposition header.
-            // 1. 检查 Content-Disposition 标头。
+            // 1. Check the Content-Disposition header (typed + raw fallback for non-standard headers).
+            // 1. 检查 Content-Disposition 标头（强类型解析 + 原始标头回退，兼容不规范格式）。
             ContentDispositionHeaderValue? contentDisposition = response.Content.Headers.ContentDisposition;
             if (contentDisposition != null)
             {
@@ -858,19 +858,23 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            // 2. Check the URL file extension as a fallback.
-            // 2. 检查 URL 扩展名（补漏极佳手段）。
-            Uri? requestUri = response.RequestMessage?.RequestUri;
-            if (requestUri != null)
+            string? rawContentDisposition = TryGetHeaderValue(response, "Content-Disposition");
+            if (!string.IsNullOrWhiteSpace(rawContentDisposition) &&
+                (rawContentDisposition.Contains("attachment", StringComparison.OrdinalIgnoreCase) ||
+                 rawContentDisposition.Contains("filename", StringComparison.OrdinalIgnoreCase)))
             {
-                string absolutePath = requestUri.AbsolutePath;
-                string extension = Path.GetExtension(absolutePath).ToLowerInvariant();
+                return true;
+            }
 
-                // Check whether the URL ends with a common binary or archive file extension.
-                // 如果 URL 包含明显的二进制/可执行文件扩展名。
-                string[] binaryExtensions = new[]
-                    { ".exe", ".msi", ".zip", ".tar", ".gz", ".7z", ".rar", ".dmg", ".pkg", ".iso", ".bin" };
-                if (binaryExtensions.Contains(extension))
+            // 2. Check presigned URL query parameters (e.g. S3/CAS response-content-disposition).
+            // 2. 检查预签名 URL 中的下载声明参数（如 S3/CAS 的 response-content-disposition）。
+            Uri? requestUri = response.RequestMessage?.RequestUri;
+            if (requestUri != null && !string.IsNullOrEmpty(requestUri.Query))
+            {
+                string decodedQuery = Uri.UnescapeDataString(requestUri.Query);
+                if (decodedQuery.Contains("response-content-disposition=", StringComparison.OrdinalIgnoreCase) &&
+                    (decodedQuery.Contains("attachment", StringComparison.OrdinalIgnoreCase) ||
+                     decodedQuery.Contains("filename", StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
                 }
@@ -878,55 +882,35 @@ namespace SuperDownload.Core.Requests
 
             // 3. Check the Content-Type (MIME Type) header.
             // 3. 检查 Content-Type 标头 (MIME Type)。
-            MediaTypeHeaderValue? contentType = response.Content.Headers.ContentType;
-            if (contentType?.MediaType == null)
+            string? mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (string.IsNullOrWhiteSpace(mediaType))
             {
-                return false;
+                string? rawContentType = TryGetHeaderValue(response, "Content-Type");
+                if (!string.IsNullOrWhiteSpace(rawContentType))
+                {
+                    int semicolonIndex = rawContentType.IndexOf(';');
+                    mediaType = (semicolonIndex >= 0 ? rawContentType[..semicolonIndex] : rawContentType).Trim();
+                }
             }
 
-            string mediaType = contentType.MediaType.ToLowerInvariant();
-
-            // Exclude explicit non-binary text media types.
-            // 排除明确的非二进制文本类型。
-            string[] nonBinaryMediaTypes = new[]
-            {
-                "text/html",
-                "text/plain",
-                "application/json",
-                "text/json",
-                "application/xml",
-                "text/xml",
-                "application/javascript",
-                "text/javascript",
-                "text/css"
-            };
-
-            if (nonBinaryMediaTypes.Contains(mediaType))
-            {
-                return false;
-            }
-
-            // Explicitly allow generic binary stream types.
-            // 显式支持通用的二进制流类型。
-            if (mediaType == "application/octet-stream" || mediaType == "binary/octet-stream")
+            // Many object storage / CDN / CAS endpoints omit Content-Type on HEAD/GET responses.
+            // Per RFC 9110, a 2xx response without Content-Type can be treated as downloadable binary data.
+            // 许多对象存储 / CDN / CAS 接口在 HEAD/GET 响应中不返回 Content-Type；
+            // 对于 2xx 成功响应，缺失 Content-Type 时默认视为可下载资源。
+            if (string.IsNullOrWhiteSpace(mediaType))
             {
                 return true;
             }
 
-            // Match common binary media types (including binary/* prefix).
-            // 匹配常见的二进制类型（包含 binary/ 通用匹配）。
-            if (mediaType.StartsWith("image/") ||
-                mediaType.StartsWith("audio/") ||
-                mediaType.StartsWith("video/") ||
-                mediaType.StartsWith("font/") ||
-                mediaType.StartsWith("binary/") ||
-                mediaType.EndsWith("+zip") ||
-                (!mediaType.EndsWith("+xml") && mediaType.StartsWith("application/")))
+            // Exclude HTML pages (likely login/error/anti-hotlink/directory pages) when not marked as attachment.
+            // 排除未声明为 attachment 的 HTML 页面（通常是网页、登录页、错误页或防盗链劫持页）。
+            if (string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return false;
             }
 
-            return false;
+            return true;
         }
     }
 
