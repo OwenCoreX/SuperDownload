@@ -63,8 +63,8 @@ namespace SuperDownload.ConsoleApp.Localization
             : $"Invalid value: {reason}";
 
         public string SettingsEditorToggleHint => IsZhCn
-            ? "(点击或 Enter/Space 切换)"
-            : "(Click or Enter/Space to toggle)";
+            ? "(点击或 Space/←→ 切换)"
+            : "(Click or Space/←→ to toggle)";
 
         public string SettingsEditorEditHint => IsZhCn
             ? "(点击或 Enter 编辑)"
@@ -125,5 +125,21 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SettingsDescAuthorization => IsZhCn
             ? "默认 HTTP Authorization 认证请求头"
             : "Default HTTP Authorization request header";
+
+        public string SettingsDescTelemetryMode => IsZhCn
+            ? "下载会话底部遥测面板模式 (geek / compact)"
+            : "Session telemetry footer display mode (geek / compact)";
+
+        public string SettingsDescEnableAdaptiveWorkers => IsZhCn
+            ? "启用自适应并发探测，吞吐提升时自动递增 Worker 数量"
+            : "Enable adaptive worker probing to scale concurrency when throughput improves";
+
+        public string SettingsDescMaxAdaptiveWorkers => IsZhCn
+            ? "自适应 Worker 扩容硬上限（默认 128）"
+            : "Hard upper cap for adaptive worker scaling (default: 128)";
+
+        public string SettingsDescSlowStartWorkerThreshold => IsZhCn
+            ? "启用 75% 慢启动的并发配置阈值（默认 16）"
+            : "Configured worker count threshold for 75% slow-start (default: 16)";
     }
 }

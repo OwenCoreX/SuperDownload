@@ -35,6 +35,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         public string PerformanceBarStyle { get; set; } = "htop";
 
         /// <summary>
+        /// Controls the session telemetry footer verbosity ("geek" default: 4-category detailed telemetry | "compact": classic 2-row footer).
+        /// 控制下载会话底部遥测面板模式（默认 "geek"：四类详细极客遥测 | "compact"：经典双行紧凑底部栏）。
+        /// </summary>
+        public string TelemetryMode { get; set; } = "geek";
+
+        /// <summary>
         /// Controls the post-download summary layout ("dual" default | "classic").
         /// 控制下载完成后的总结界面布局（默认 "dual" 双栏布局 | "classic" 经典布局）。
         /// </summary>
@@ -65,6 +71,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             WorkerSummaryMode = WorkerSummaryMode,
             SaveDownloadLog = SaveDownloadLog,
             PerformanceBarStyle = PerformanceBarStyle,
+            TelemetryMode = TelemetryMode,
             SummaryLayout = SummaryLayout,
             HashAlgorithms = HashAlgorithms != null ? [.. HashAlgorithms] : ["SHA256"],
             RedownloadConflict = RedownloadConflict,
@@ -86,6 +93,13 @@ namespace SuperDownload.ConsoleApp.Configuration
                 MaxDegreeOfParallelism = d.MaxDegreeOfParallelism > 0
                     ? d.MaxDegreeOfParallelism
                     : defaults.MaxDegreeOfParallelism,
+                EnableAdaptiveWorkers = d.EnableAdaptiveWorkers,
+                MaxAdaptiveWorkers = d.MaxAdaptiveWorkers > 0
+                    ? Math.Clamp(d.MaxAdaptiveWorkers, 1, 256)
+                    : defaults.MaxAdaptiveWorkers,
+                SlowStartWorkerThreshold = d.SlowStartWorkerThreshold > 0
+                    ? Math.Clamp(d.SlowStartWorkerThreshold, 1, 256)
+                    : defaults.SlowStartWorkerThreshold,
                 HeaderTimeout = d.HeaderTimeoutSeconds > 0
                     ? TimeSpan.FromSeconds(d.HeaderTimeoutSeconds)
                     : defaults.HeaderTimeout,
@@ -258,6 +272,24 @@ namespace SuperDownload.ConsoleApp.Configuration
     {
         public int MaxDegreeOfParallelism { get; set; } = 32;
 
+        /// <summary>
+        /// Whether to dynamically probe and scale active workers up to <see cref="MaxAdaptiveWorkers"/> when throughput improves.
+        /// 是否启用自适应并发探测，在吞吐量持续提升时动态扩展活跃 Worker 至 <see cref="MaxAdaptiveWorkers"/>。
+        /// </summary>
+        public bool EnableAdaptiveWorkers { get; set; } = true;
+
+        /// <summary>
+        /// Hard upper bound for adaptive worker scaling (default: 128).
+        /// 自适应 Worker 扩容的硬上限（默认 128）。
+        /// </summary>
+        public int MaxAdaptiveWorkers { get; set; } = 128;
+
+        /// <summary>
+        /// Configured worker count threshold at or above which 75% slow-start is applied before adaptive probing (default: 16).
+        /// 触发 75% 慢启动的并发配置阈值，当配置并发数大于等于该值时生效（默认 16）。
+        /// </summary>
+        public int SlowStartWorkerThreshold { get; set; } = 16;
+
         public int HeaderTimeoutSeconds { get; set; } = 30;
 
         public int ReadIdleTimeoutSeconds { get; set; } = 60;
@@ -330,6 +362,9 @@ namespace SuperDownload.ConsoleApp.Configuration
         public DownloadSettings Clone() => new()
         {
             MaxDegreeOfParallelism = MaxDegreeOfParallelism,
+            EnableAdaptiveWorkers = EnableAdaptiveWorkers,
+            MaxAdaptiveWorkers = MaxAdaptiveWorkers,
+            SlowStartWorkerThreshold = SlowStartWorkerThreshold,
             HeaderTimeoutSeconds = HeaderTimeoutSeconds,
             ReadIdleTimeoutSeconds = ReadIdleTimeoutSeconds,
             MaxConsecutiveRetries = MaxConsecutiveRetries,

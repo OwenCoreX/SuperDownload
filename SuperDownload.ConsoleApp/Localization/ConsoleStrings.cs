@@ -111,9 +111,11 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "提示: 没有可恢复的有效未完成任务。"
             : "Notice: No valid resumable tasks available.";
 
-        public string PressEnterToContinue => IsZhCn
-            ? "按 Enter 键继续并清屏..."
-            : "Press Enter to continue and clear screen...";
+        public string PressAnyKeyToContinue => IsZhCn
+            ? "按任意键继续..."
+            : "Press any key to continue...";
+
+        public string PressEnterToContinue => PressAnyKeyToContinue;
 
         public string PromptShowWorkerSummary => IsZhCn
             ? "是否显示工人工作总结？(Y/N)"

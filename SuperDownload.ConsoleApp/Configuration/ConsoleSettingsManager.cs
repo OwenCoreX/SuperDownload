@@ -87,6 +87,10 @@ namespace SuperDownload.ConsoleApp.Configuration
                     ? new Dictionary<string, string>(loaded.Download.CustomHeaders, StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 loaded.HashAlgorithms ??= ["SHA256"];
+                if (string.IsNullOrWhiteSpace(loaded.TelemetryMode))
+                {
+                    loaded.TelemetryMode = "geek";
+                }
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -110,6 +114,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             settings.Download ??= new DownloadSettings();
             settings.Download.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             settings.HashAlgorithms ??= ["SHA256"];
+            if (string.IsNullOrWhiteSpace(settings.TelemetryMode))
+            {
+                settings.TelemetryMode = "geek";
+            }
 
             string targetPath = string.IsNullOrWhiteSpace(filePath)
                 ? GetConfigFilePath()
@@ -232,6 +240,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // 下载期间顶部系统性能栏风格。可选值：\"htop\"（默认，原生 htop 仪表条风格）、\"text\"（紫色背景紧凑文本风格）。");
             sb.AppendLine($"  \"performanceBarStyle\": {SerializeString(settings.PerformanceBarStyle)},");
             sb.AppendLine();
+            sb.AppendLine("  // Session telemetry footer display mode. Supported values: \"geek\" (default 4-category detailed telemetry), \"compact\" (classic 2-row footer).");
+            sb.AppendLine("  // 下载会话底部遥测面板模式。可选值：\"geek\"（默认，四类详细极客遥测）、\"compact\"（经典双行紧凑底部栏）。");
+            sb.AppendLine($"  \"telemetryMode\": {SerializeString(settings.TelemetryMode)},");
+            sb.AppendLine();
             sb.AppendLine("  // Post-download summary layout style. Supported values: \"dual\" (default two-column view), \"classic\" (single-column view).");
             sb.AppendLine("  // 下载完成后总结界面的排版布局。可选值：\"dual\"（默认，双栏布局）、\"classic\"（经典单栏布局）。");
             sb.AppendLine($"  \"summaryLayout\": {SerializeString(settings.SummaryLayout)},");
@@ -252,6 +264,18 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // Maximum number of concurrent workers (recommended: 16-32, suggested cap: 64 to avoid server throttling).");
             sb.AppendLine("    // 最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64 以防被服务端限流封锁）。");
             sb.AppendLine($"    \"maxDegreeOfParallelism\": {d.MaxDegreeOfParallelism},");
+            sb.AppendLine();
+            sb.AppendLine("    // Whether to dynamically probe and scale active workers upward when throughput keeps improving (default: true).");
+            sb.AppendLine("    // 是否启用自适应 Worker 并发探测：当吞吐持续提升时自动递增并发，遇瓶颈或 429/503 自动回退锁定（默认 true）。");
+            sb.AppendLine($"    \"enableAdaptiveWorkers\": {SerializeBool(d.EnableAdaptiveWorkers)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Hard upper cap for adaptive worker scaling (default: 128).");
+            sb.AppendLine("    // 自适应 Worker 扩容的硬上限（默认 128）。");
+            sb.AppendLine($"    \"maxAdaptiveWorkers\": {d.MaxAdaptiveWorkers},");
+            sb.AppendLine();
+            sb.AppendLine("    // Minimum configured worker count to activate 75% slow-start ramp-up before probing (default: 16).");
+            sb.AppendLine("    // 启用 75% 慢启动的并发配置阈值：当配置并发数 >= 该值时生效（默认 16）。");
+            sb.AppendLine($"    \"slowStartWorkerThreshold\": {d.SlowStartWorkerThreshold},");
             sb.AppendLine();
             sb.AppendLine("    // Timeout in seconds for HTTP probing and response header handshake (Header Timeout).");
             sb.AppendLine("    // HTTP 探测与响应头握手超时时限（单位：秒）。");

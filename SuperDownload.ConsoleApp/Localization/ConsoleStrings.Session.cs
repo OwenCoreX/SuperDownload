@@ -60,6 +60,25 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ActionCancelLabel => IsZhCn ? "取消" : "Cancel";
         public string ActionExpandLog => IsZhCn ? "展开日志" : "Expand Logs";
         public string ActionSpeedLimitLabel => IsZhCn ? "限速" : "Limit";
+        public string ActionTelemetryLabel => IsZhCn ? "遥测" : "Telemetry";
+        public string TelemetryModeGeek => IsZhCn ? "极客" : "Geek";
+        public string TelemetryModeCompact => IsZhCn ? "紧凑" : "Compact";
+
+        public string ActionTelemetryModeLabel(bool isGeek) => IsZhCn
+            ? (isGeek ? "遥测:极客" : "遥测:紧凑")
+            : (isGeek ? "Telemetry:Geek" : "Telemetry:Compact");
+
+        public string SessionTelemetryModeChangedNotice(bool isGeek) => IsZhCn
+            ? (isGeek ? "已切换至极客遥测视图" : "已切换至紧凑遥测视图")
+            : (isGeek ? "Switched to Geek telemetry view" : "Switched to Compact telemetry view");
+
+        public string SpeedLimitPromptLabel => IsZhCn
+            ? "限速 (如 10M, 500K, 100Mbps, 0=不限): "
+            : "Limit (10M, 500K, 100Mbps, 0=off): ";
+
+        public string SpeedLimitInvalidInput(string reason) => IsZhCn
+            ? $"无效限速: {reason}"
+            : $"Invalid limit: {reason}";
 
         public string StatusSpeedLimitTag(string formattedLimit) => IsZhCn
             ? $"限速:{formattedLimit}"
