@@ -1253,8 +1253,8 @@ namespace SuperDownload.ConsoleApp.UI
 
                 MakeLongEntry(
                     "minStealChunkSize", 2, 1024,
-                    "Minimum byte size per chunk after a work-stealing split (default: 65536 = 64 KiB).",
-                    "工作窃取拆分后每个分块的最小字节数（默认 65536 = 64 KiB）。",
+                    "Minimum byte size per chunk after a work-stealing split (default: 524288 = 512 KiB).",
+                    "工作窃取拆分后每个分块的最小字节数（默认 524288 = 512 KiB）。",
                     s => s.Download.MinStealChunkSize, (s, v) => s.Download.MinStealChunkSize = v),
 
                 MakeBoolEntry(

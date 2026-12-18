@@ -1,3 +1,5 @@
+using System.Security.Authentication;
+
 namespace SuperDownload.Core.Engine;
 
 public enum DiagnosticSeverity
@@ -38,6 +40,11 @@ public sealed record ChunkResponseInfo(
     string? ContentRange,
     Version Version);
 
+public sealed record TlsConnectionInfo(
+    bool IsTls,
+    SslProtocols Protocol,
+    string? CipherSuiteName);
+
 public sealed class DownloadDiagnostics
 {
     private readonly object _lock = new();
@@ -45,6 +52,8 @@ public sealed class DownloadDiagnostics
     private int _warningCount;
     private int _errorCount;
     private int _lastHttpStatusCode = -1;
+    private Version? _lastHttpVersion;
+    private TlsConnectionInfo? _lastTlsInfo;
 
     public int WarningCount => Volatile.Read(ref _warningCount);
     public int ErrorCount => Volatile.Read(ref _errorCount);
@@ -56,6 +65,9 @@ public sealed class DownloadDiagnostics
             return code >= 0 ? code : null;
         }
     }
+
+    public Version? LastHttpVersion => Volatile.Read(ref _lastHttpVersion);
+    public TlsConnectionInfo? LastTlsInfo => Volatile.Read(ref _lastTlsInfo);
 
     public event EventHandler<DiagnosticEvent>? Raised;
     public event EventHandler<ChunkResponseInfo>? ChunkFirstResponse;
@@ -112,6 +124,25 @@ public sealed class DownloadDiagnostics
         Interlocked.Exchange(ref _lastHttpStatusCode, statusCode);
     }
 
+    public void ObserveResponse(int statusCode, Version? httpVersion)
+    {
+        Interlocked.Exchange(ref _lastHttpStatusCode, statusCode);
+        if (httpVersion != null)
+        {
+            Volatile.Write(ref _lastHttpVersion, httpVersion);
+        }
+    }
+
+    public void ObserveTls(SslProtocols protocol, string? cipherSuiteName)
+    {
+        Volatile.Write(ref _lastTlsInfo, new TlsConnectionInfo(true, protocol, cipherSuiteName));
+    }
+
+    public void ObservePlaintext()
+    {
+        Volatile.Write(ref _lastTlsInfo, new TlsConnectionInfo(false, SslProtocols.None, null));
+    }
+
     public void ReportChunkFirstResponse(int chunkIndex, int statusCode, string? contentRange, Version version)
     {
         var info = new ChunkResponseInfo(chunkIndex, statusCode, contentRange, version);
@@ -128,5 +159,7 @@ public sealed class DownloadDiagnostics
         Interlocked.Exchange(ref _warningCount, 0);
         Interlocked.Exchange(ref _errorCount, 0);
         Interlocked.Exchange(ref _lastHttpStatusCode, -1);
+        Volatile.Write(ref _lastHttpVersion, null);
+        Volatile.Write(ref _lastTlsInfo, null);
     }
 }

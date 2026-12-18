@@ -29,6 +29,7 @@ namespace SuperDownload.Core.Engine
     public sealed class DownloadJobTracker
     {
         private const long MaxHedgeChunkBytes = 4L * 1024 * 1024;
+        private static readonly TimeSpan MinVictimAgeBeforeSteal = TimeSpan.FromMilliseconds(250);
 
         private readonly ConcurrentDictionary<string, ActiveChunkEntry> _activeChunks = new();
         private readonly TaskCompletionSource _completionTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -229,13 +230,16 @@ namespace SuperDownload.Core.Engine
             long minThreshold = minRemainingPerChunk * 2;
 
             // Sort candidate victim chunks by remaining bytes descending to prioritize helping the slowest/largest chunk.
-            // Skip chunks currently participating in a hedged race so EndByte never mutates mid-race.
-            // 按剩余字节数从大到小筛选候选受害分块，优先帮最慢 / 剩余最多的分块分担；跳过正在进行对冲竞速的分块以确保右边界稳定。
+            // Skip chunks currently participating in a hedged race so EndByte never mutates mid-race,
+            // and skip freshly registered chunks with 0 downloaded bytes (under grace period) to prevent recursive split storms.
+            // 按剩余字节数从大到小筛选候选受害分块，优先帮最慢 / 剩余最多的分块分担；跳过正在进行对冲竞速的分块以确保右边界稳定，
+            // 并跳过刚启动且尚未收到首字节的新分块，避免空闲线程在同一毫秒内连续递归切片引发请求风暴。
             var candidates = _activeChunks.Values
                 .Where(entry =>
                     !entry.IsUnregistered &&
                     Volatile.Read(ref entry.ActiveHedgeCount) == 0 &&
-                    Volatile.Read(ref entry.WinnerClaimed) == 0)
+                    Volatile.Read(ref entry.WinnerClaimed) == 0 &&
+                    (entry.Chunk.DownloadedBytes > 0 || Stopwatch.GetElapsedTime(entry.StartedTimestamp) >= MinVictimAgeBeforeSteal))
                 .Select(entry => (Entry: entry, Remaining: entry.Chunk.GetRemainingBytesSnapshot()))
                 .Where(x => x.Remaining >= minThreshold)
                 .OrderByDescending(x => x.Remaining);

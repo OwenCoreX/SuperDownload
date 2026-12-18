@@ -115,10 +115,16 @@ namespace SuperDownload.Core.Models
         public bool EnableWorkStealing { get; init; } = true;
 
         /// <summary>
-        /// Minimum byte size per chunk after a work-stealing split (stealing requires remaining bytes >= 2x this value).
-        /// 工作窃取拆分后每个分块的最小字节数（仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。
+        /// Minimum byte size per chunk after a work-stealing split (default: 512 KiB; stealing requires remaining bytes >= 2x this value).
+        /// 工作窃取拆分后每个分块的最小字节数（默认 512 KiB；仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。
         /// </summary>
-        public long MinStealChunkSize { get; init; } = 64 * 1024;
+        public long MinStealChunkSize { get; init; } = 512 * 1024;
+
+        /// <summary>
+        /// Maximum number of concurrently active workers allowed to expand via work stealing during the tail phase (default: 32; 0 disables cap).
+        /// 收尾阶段通过工作窃取并发扩张的最大活跃 Worker 上限（默认 32；设为 0 表示不限制），防止高并发下触发小分块窃取风暴。
+        /// </summary>
+        public int MaxWorkStealConcurrency { get; init; } = 32;
 
         /// <summary>
         /// Whether to apply Exponential Moving Average (EMA) speed smoothing; false reports raw instantaneous speed.

@@ -298,8 +298,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 是否启用工作窃取 (Work Stealing)：空闲 Worker 自动从慢速分块拆分并接管一半剩余区间。");
             sb.AppendLine($"    \"enableWorkStealing\": {SerializeBool(d.EnableWorkStealing)},");
             sb.AppendLine();
-            sb.AppendLine("    // Minimum byte size per chunk after a work-stealing split (default: 65536 = 64 KiB; stealing requires remaining bytes >= 2x this value).");
-            sb.AppendLine("    // 工作窃取拆分后每个分块的最小字节数（默认 65536 = 64 KiB；仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。");
+            sb.AppendLine("    // Minimum byte size per chunk after a work-stealing split (default: 524288 = 512 KiB; stealing requires remaining bytes >= 2x this value).");
+            sb.AppendLine("    // 工作窃取拆分后每个分块的最小字节数（默认 524288 = 512 KiB；仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。");
             sb.AppendLine($"    \"minStealChunkSize\": {d.MinStealChunkSize},");
             sb.AppendLine();
             sb.AppendLine("    // Whether to apply Exponential Moving Average (EMA) smoothing to reported download speed.");

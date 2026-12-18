@@ -280,7 +280,7 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public bool EnableWorkStealing { get; set; } = true;
 
-        public long MinStealChunkSize { get; set; } = 64 * 1024;
+        public long MinStealChunkSize { get; set; } = 512 * 1024;
 
         public bool EnableSpeedSmoothing { get; set; } = true;
 

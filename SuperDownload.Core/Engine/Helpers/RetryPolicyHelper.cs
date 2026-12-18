@@ -104,10 +104,33 @@ namespace SuperDownload.Core.Engine.Helpers
             exception is DownloadException downloadEx ? downloadEx.RetryAfter : null;
 
         /// <summary>
-        /// Calculates retry delay, honoring server Retry-After when present, or falling back to exponential backoff with half-jitter.
-        /// 计算重试延迟：优先遵循服务端 Retry-After 指示，否则使用带随机半抖动的指数退避。
+        /// Detects transient connection-abort / HTTP/2 stream reset errors that commonly occur in bursts when a shared
+        /// HTTP/2 connection receives GOAWAY or RST_STREAM under high concurrency.
+        /// 检测共享 HTTP/2 连接收到 GOAWAY / RST_STREAM 时常集中爆发的连接中止或流重置类异常。
         /// </summary>
-        public static TimeSpan CalculateDelay(int retryCount, DownloadOption options, TimeSpan? retryAfter = null)
+        public static bool IsConnectionResetOrAbort(Exception exception) => exception switch
+        {
+            HttpProtocolException => true,
+            HttpIOException { HttpRequestError: HttpRequestError.HttpProtocolError or HttpRequestError.ResponseEnded } => true,
+            HttpRequestException
+            {
+                StatusCode: null,
+                HttpRequestError: HttpRequestError.HttpProtocolError
+                    or HttpRequestError.ConnectionError
+                    or HttpRequestError.ResponseEnded
+                    or HttpRequestError.Unknown
+            } => true,
+            IOException => true,
+            _ => false
+        };
+
+        /// <summary>
+        /// Calculates retry delay, honoring server Retry-After when present, or falling back to exponential backoff with half-jitter.
+        /// When a burst of simultaneous connection resets is detected, spreads retries across a wider jitter window to avoid thundering-herd reconnects.
+        /// 计算重试延迟：优先遵循服务端 Retry-After 指示，否则使用带随机半抖动的指数退避；
+        /// 当检测到同批次集中断连风暴时，会按爆发规模拉宽随机退避窗口以避免百个分块同时重连。
+        /// </summary>
+        public static TimeSpan CalculateDelay(int retryCount, DownloadOption options, TimeSpan? retryAfter = null, int burstCount = 0)
         {
             if (retryAfter is TimeSpan serverDelay && serverDelay > TimeSpan.Zero)
             {
@@ -127,6 +150,16 @@ namespace SuperDownload.Core.Engine.Helpers
             // Half-jitter: sample uniformly in [0.5 * delay, delay] to spread out reconnect spikes.
             // 半抖动：在 [0.5 * delay, delay] 区间内取随机值以分散重连峰值。
             double jitteredSeconds = cappedSeconds * (0.5 + Random.Shared.NextDouble() * 0.5);
+
+            // During a connection-reset burst (e.g. HTTP/2 GOAWAY hitting dozens of streams at once),
+            // spread retries across a broader random window so workers stagger reconnects instead of colliding again.
+            // 发生集中断连风暴（如 HTTP/2 GOAWAY 同时击中数十条流）时，额外叠加分散抖动以避免再次同时冲击同一连接。
+            if (burstCount >= 4)
+            {
+                double maxExtraSpread = Math.Min(3.5, 0.5 + burstCount * 0.04);
+                double extraSeconds = Random.Shared.NextDouble() * maxExtraSpread;
+                jitteredSeconds = Math.Min(jitteredSeconds + extraSeconds, options.MaxRetryDelay.TotalSeconds);
+            }
 
             return TimeSpan.FromSeconds(jitteredSeconds);
         }

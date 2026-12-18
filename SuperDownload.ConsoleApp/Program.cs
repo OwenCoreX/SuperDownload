@@ -1175,7 +1175,9 @@ public class Program
                 WarningCount: downloadService.Diagnostics.WarningCount,
                 ErrorCount: downloadService.Diagnostics.ErrorCount,
                 LastHttpStatusCode: downloadService.Diagnostics.LastHttpStatusCode,
-                SpeedLimitBytesPerSecond: downloadService.CurrentSpeedLimitBytesPerSecond));
+                SpeedLimitBytesPerSecond: downloadService.CurrentSpeedLimitBytesPerSecond,
+                HttpVersion: downloadService.Diagnostics.LastHttpVersion,
+                TlsInfo: downloadService.Diagnostics.LastTlsInfo));
         }
 
         void SetDownloadingActions()

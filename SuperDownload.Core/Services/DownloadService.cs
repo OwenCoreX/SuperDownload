@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Security;
+using System.Security.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SuperDownload.Core.Chunking;
@@ -75,6 +77,7 @@ namespace SuperDownload.Core.Services
             var effectiveLoggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
 
             _logger = effectiveLoggerFactory.CreateLogger<DownloadService>();
+            _diagnostics = new DownloadDiagnostics();
 
             if (httpClient != null)
             {
@@ -83,15 +86,14 @@ namespace SuperDownload.Core.Services
             }
             else
             {
-                _httpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: true, _logger);
+                _httpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: true, _logger, _diagnostics);
                 _ownsHttpClient = true;
             }
 
             // Dedicated HttpClient with AllowAutoRedirect = false for manual redirect tracing during probes.
             // 专用于探测阶段的 HttpClient（禁用自动重定向，以便手动追踪每一跳重定向与完整请求/响应头）。
-            _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger);
+            _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger, _diagnostics);
 
-            _diagnostics = new DownloadDiagnostics();
             _chunkingStrategy = chunkingStrategy ?? new AdaptiveMicroChunkingStrategy(
                 effectiveOption.MinChunkSize,
                 Math.Max(effectiveOption.MinChunkSize, effectiveOption.MaxChunkSize));
@@ -536,17 +538,40 @@ namespace SuperDownload.Core.Services
         private static HttpClient CreateHttpClient(
             DownloadOption effectiveOption,
             bool allowAutoRedirect,
-            ILogger logger)
+            ILogger logger,
+            DownloadDiagnostics? diagnostics = null)
         {
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = allowAutoRedirect,
                 MaxAutomaticRedirections = effectiveOption.MaxAutomaticRedirections,
                 ConnectTimeout = effectiveOption.HeaderTimeout,
+                // Open additional HTTP/2 connections when concurrent streams approach server MAX_CONCURRENT_STREAMS
+                // instead of multiplexing all workers onto a single TCP connection (prevents GOAWAY / RST_STREAM storms).
+                // 当并发流逼近服务端单连接上限时自动建立多条 HTTP/2 连接，避免所有线程挤在同一条连接上触发 GOAWAY / RST_STREAM 风暴。
+                EnableMultipleHttp2Connections = true,
+                MaxConnectionsPerServer = Math.Max(effectiveOption.MaxDegreeOfParallelism, 64),
                 // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
                 // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
                 AutomaticDecompression = DecompressionMethods.None
             };
+
+            if (diagnostics != null)
+            {
+                handler.PlaintextStreamFilter = (context, _) =>
+                {
+                    if (context.PlaintextStream is SslStream sslStream)
+                    {
+                        diagnostics.ObserveTls(sslStream.SslProtocol, TryGetCipherSuiteDisplayName(sslStream));
+                    }
+                    else
+                    {
+                        diagnostics.ObservePlaintext();
+                    }
+
+                    return ValueTask.FromResult(context.PlaintextStream);
+                };
+            }
 
             ConfigureHandlerProxy(handler, effectiveOption, logger);
 
@@ -578,6 +603,24 @@ namespace SuperDownload.Core.Services
             ApplyDefaultHeaders(client, effectiveOption);
 
             return client;
+        }
+
+        private static string? TryGetCipherSuiteDisplayName(SslStream sslStream)
+        {
+            try
+            {
+                TlsCipherSuite suite = sslStream.NegotiatedCipherSuite;
+                if (suite != 0)
+                {
+                    return suite.ToString();
+                }
+            }
+            catch
+            {
+                // Ignore TLS cipher suite inspection errors on unsupported platforms.
+            }
+
+            return null;
         }
 
         private static void ApplyHttpVersionMode(HttpClient client, HttpVersionMode mode)
@@ -675,6 +718,7 @@ namespace SuperDownload.Core.Services
                 MaxRetryDelay = raw.MaxRetryDelay > TimeSpan.Zero ? raw.MaxRetryDelay : defaults.MaxRetryDelay,
                 BufferSize = raw.BufferSize >= 4096 ? raw.BufferSize : defaults.BufferSize,
                 MinStealChunkSize = raw.MinStealChunkSize > 0 ? raw.MinStealChunkSize : defaults.MinStealChunkSize,
+                MaxWorkStealConcurrency = raw.MaxWorkStealConcurrency >= 0 ? raw.MaxWorkStealConcurrency : defaults.MaxWorkStealConcurrency,
                 SpeedSmoothingAlpha = double.IsFinite(raw.SpeedSmoothingAlpha)
                     ? Math.Clamp(raw.SpeedSmoothingAlpha, 0.05, 1.0)
                     : defaults.SpeedSmoothingAlpha,

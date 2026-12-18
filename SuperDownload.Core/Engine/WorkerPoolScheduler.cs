@@ -27,6 +27,7 @@ namespace SuperDownload.Core.Engine
         private readonly DownloadDiagnostics _diagnostics;
         private readonly TokenBucketRateLimiter _rateLimiter;
         private readonly long _effectiveMinStealChunkSize;
+        private readonly int _maxWorkStealConcurrency;
 
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
         private readonly ConcurrentDictionary<int, byte> _reportedFirstResponses = new();
@@ -34,6 +35,9 @@ namespace SuperDownload.Core.Engine
         private TaskCompletionSource _workSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly object _throttleLock = new();
         private TaskCompletionSource _slotSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Queue<long> _recentResetTimestamps = new();
+        private long _lastBurstThrottleTimestamp;
+        private int _successesSinceThrottle;
         private int _effectiveMaxWorkers;
         private int _activeTransfers;
         private long _rateLimitCooldownUntilTicks;
@@ -100,6 +104,9 @@ namespace SuperDownload.Core.Engine
             // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
             // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠。
             _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _bufferSize);
+            _maxWorkStealConcurrency = _downloadOption.MaxWorkStealConcurrency > 0
+                ? Math.Min(_maxWorkers, _downloadOption.MaxWorkStealConcurrency)
+                : _maxWorkers;
 
             _channel = Channel.CreateUnbounded<DownloadChunkTask>(new UnboundedChannelOptions
             {
@@ -126,6 +133,14 @@ namespace SuperDownload.Core.Engine
         public void ResetWorkerMetrics()
         {
             _reportedFirstResponses.Clear();
+            lock (_throttleLock)
+            {
+                _effectiveMaxWorkers = _maxWorkers;
+                _recentResetTimestamps.Clear();
+                _lastBurstThrottleTimestamp = 0;
+                _successesSinceThrottle = 0;
+                _rateLimitCooldownUntilTicks = 0;
+            }
             for (int i = 0; i < _workerMetrics.Length; i++)
             {
                 _workerMetrics[i].Reset();
@@ -245,6 +260,12 @@ namespace SuperDownload.Core.Engine
             stolenTask = null;
             stealEvent = null;
 
+            int stealCap = Math.Min(EffectiveMaxWorkers, _maxWorkStealConcurrency);
+            if (ActiveWorkers >= stealCap)
+            {
+                return false;
+            }
+
             foreach (var job in _activeJobs.Values)
             {
                 if (job.TryStealChunk(thiefWorkerId, _effectiveMinStealChunkSize, out stolenTask, out stealEvent))
@@ -326,6 +347,90 @@ namespace SuperDownload.Core.Engine
             }
         }
 
+        private int RecordConnectionResetAndMaybeThrottle()
+        {
+            long now = Stopwatch.GetTimestamp();
+            int burstCount;
+            int previousLimit = 0;
+            int newLimit = 0;
+            bool throttled = false;
+
+            lock (_throttleLock)
+            {
+                _recentResetTimestamps.Enqueue(now);
+                while (_recentResetTimestamps.Count > 0 &&
+                       Stopwatch.GetElapsedTime(_recentResetTimestamps.Peek(), now) > TimeSpan.FromSeconds(2))
+                {
+                    _recentResetTimestamps.Dequeue();
+                }
+
+                burstCount = _recentResetTimestamps.Count;
+                _successesSinceThrottle = 0;
+
+                if (burstCount >= 4 &&
+                    (_lastBurstThrottleTimestamp == 0 ||
+                     Stopwatch.GetElapsedTime(_lastBurstThrottleTimestamp, now) >= TimeSpan.FromSeconds(2)))
+                {
+                    int floor = Math.Min(16, _maxWorkers);
+                    previousLimit = _effectiveMaxWorkers;
+                    newLimit = Math.Max(floor, previousLimit / 2);
+                    if (newLimit < previousLimit)
+                    {
+                        _effectiveMaxWorkers = newLimit;
+                        _lastBurstThrottleTimestamp = now;
+                        throttled = true;
+                    }
+                }
+            }
+
+            if (throttled)
+            {
+                _logger.LogWarning(
+                    "Detected connection reset burst ({BurstCount} resets in 2s); temporarily dampening effective concurrency from {PreviousLimit} to {NewLimit}.",
+                    burstCount,
+                    previousLimit,
+                    newLimit);
+            }
+
+            return burstCount;
+        }
+
+        private void NotifyChunkSuccess()
+        {
+            if (Volatile.Read(ref _effectiveMaxWorkers) >= _maxWorkers)
+            {
+                return;
+            }
+
+            TaskCompletionSource? toRelease = null;
+            lock (_throttleLock)
+            {
+                if (_effectiveMaxWorkers >= _maxWorkers)
+                {
+                    return;
+                }
+
+                // Only recover concurrency after a quiet period with no resets.
+                // 仅在无断连静默期后逐步恢复并发上限（AIMD 温和回升）。
+                if (_lastBurstThrottleTimestamp != 0 &&
+                    Stopwatch.GetElapsedTime(_lastBurstThrottleTimestamp) < TimeSpan.FromSeconds(3))
+                {
+                    return;
+                }
+
+                _successesSinceThrottle++;
+                if (_successesSinceThrottle >= 8)
+                {
+                    _successesSinceThrottle = 0;
+                    _effectiveMaxWorkers = Math.Min(_maxWorkers, _effectiveMaxWorkers + 4);
+                    toRelease = _slotSignal;
+                    _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }
+
+            toRelease?.TrySetResult();
+        }
+
         private async Task WaitForRateLimitCooldownAsync(CancellationToken cancellationToken)
         {
             long untilTicks = Interlocked.Read(ref _rateLimitCooldownUntilTicks);
@@ -391,7 +496,7 @@ namespace SuperDownload.Core.Engine
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     headerCts.Token).ConfigureAwait(false);
-                _diagnostics.ObserveStatus((int)response.StatusCode);
+                _diagnostics.ObserveResponse((int)response.StatusCode, response.Version);
                 return response;
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && headerCts.IsCancellationRequested)
@@ -673,7 +778,9 @@ namespace SuperDownload.Core.Engine
                 ? CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken, raceToken)
                 : CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
 
-            if (_downloadOption.EnableWorkStealing && task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
+            if (_downloadOption.EnableWorkStealing &&
+                ActiveWorkers < Math.Min(EffectiveMaxWorkers, _maxWorkStealConcurrency) &&
+                task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
             {
                 // Wake sleeping idle workers so they can help split and download this large chunk.
                 // 唤醒可能正在休眠的空闲 Worker 来协助分担大块。
@@ -760,6 +867,7 @@ namespace SuperDownload.Core.Engine
                         excludeUrl,
                         url => lastAttemptUrl = url,
                         cancellationToken).ConfigureAwait(false);
+                    NotifyChunkSuccess();
                     return;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
@@ -777,18 +885,28 @@ namespace SuperDownload.Core.Engine
                         NotifyRateLimited(retryAfter);
                     }
 
+                    int burstCount = 0;
+                    if (RetryPolicyHelper.IsConnectionResetOrAbort(ex))
+                    {
+                        burstCount = RecordConnectionResetAndMaybeThrottle();
+                    }
+
                     bool downgradedToHttp11 = false;
-                    if (!forceHttp11 && RetryPolicyHelper.ShouldFallbackToHttp11(ex))
+                    bool shouldDowngradeOnBurst = !forceHttp11 &&
+                                                  retryCount >= 2 &&
+                                                  burstCount >= 4 &&
+                                                  _diagnostics.LastHttpVersion is { Major: >= 2 };
+                    if (!forceHttp11 && (RetryPolicyHelper.ShouldFallbackToHttp11(ex) || shouldDowngradeOnBurst))
                     {
                         forceHttp11 = true;
                         downgradedToHttp11 = true;
                         _logger.LogWarning(
                             ex,
-                            "Chunk #{ChunkIndex} encountered HTTP/2+ protocol error or HTTP 421; downgrading retries to HTTP/1.1.",
+                            "Chunk #{ChunkIndex} encountered HTTP/2+ protocol error or repeated connection resets; downgrading retries to HTTP/1.1.",
                             task.Chunk.Index);
                     }
 
-                    TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
+                    TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter, burstCount);
                     var retryKind = isRateLimited
                         ? DiagnosticKind.RateLimited
                         : (downgradedToHttp11 ? DiagnosticKind.Http11Fallback : DiagnosticKind.ChunkRetry);

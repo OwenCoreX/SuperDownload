@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
+using System.Security.Authentication;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
 
 namespace SuperDownload.ConsoleApp.UI
@@ -37,7 +39,9 @@ namespace SuperDownload.ConsoleApp.UI
         int WarningCount,
         int ErrorCount,
         int? LastHttpStatusCode,
-        long SpeedLimitBytesPerSecond = 0);
+        long SpeedLimitBytesPerSecond = 0,
+        Version? HttpVersion = null,
+        TlsConnectionInfo? TlsInfo = null);
 
     /// <summary>
     /// Full-frame htop-style live download session screen with strict non-overlapping regions,
@@ -930,7 +934,101 @@ namespace SuperDownload.ConsoleApp.UI
                     FallbackFg: ConsoleColor.DarkGray));
             }
 
+            if (status.HttpVersion != null)
+            {
+                segs.Add(new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                segs.Add(new ColoredSegment(
+                    FormatHttpVersion(status.HttpVersion),
+                    Fg: UIColors.HtopCyan,
+                    Bold: true,
+                    FallbackFg: ConsoleColor.Cyan));
+            }
+
+            string? tlsLabel = FormatTlsInfo(status.TlsInfo, status.HttpVersion, out Rgb tlsColor, out ConsoleColor tlsFallback);
+            if (!string.IsNullOrEmpty(tlsLabel))
+            {
+                segs.Add(new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                segs.Add(new ColoredSegment(
+                    tlsLabel,
+                    Fg: tlsColor,
+                    Bold: false,
+                    FallbackFg: tlsFallback));
+            }
+
             return segs;
+        }
+
+        internal static string FormatHttpVersion(Version version)
+        {
+            return version.Major switch
+            {
+                3 => "HTTP/3",
+                2 => "HTTP/2",
+                1 => string.Format(CultureInfo.InvariantCulture, "HTTP/1.{0}", version.Minor),
+                _ => string.Format(CultureInfo.InvariantCulture, "HTTP/{0}.{1}", version.Major, version.Minor)
+            };
+        }
+
+        internal static string? FormatTlsInfo(
+            TlsConnectionInfo? tlsInfo,
+            Version? httpVersion,
+            out Rgb color,
+            out ConsoleColor fallback)
+        {
+            if (tlsInfo is { IsTls: true })
+            {
+                string protocolText = tlsInfo.Protocol switch
+                {
+                    SslProtocols.Tls13 => "TLS 1.3",
+                    SslProtocols.Tls12 => "TLS 1.2",
+                    (SslProtocols)768 => "TLS 1.1",
+                    (SslProtocols)192 => "TLS 1.0",
+                    _ => tlsInfo.Protocol != SslProtocols.None ? tlsInfo.Protocol.ToString() : "TLS"
+                };
+
+                color = tlsInfo.Protocol == SslProtocols.Tls13 ? UIColors.BrightGreen : UIColors.Green;
+                fallback = ConsoleColor.Green;
+
+                string? suite = ShortenCipherSuiteName(tlsInfo.CipherSuiteName);
+                return string.IsNullOrEmpty(suite)
+                    ? protocolText
+                    : $"{protocolText} {suite}";
+            }
+
+            if (httpVersion is { Major: 3 })
+            {
+                color = UIColors.BrightGreen;
+                fallback = ConsoleColor.Green;
+                return "TLS 1.3 (QUIC)";
+            }
+
+            if (tlsInfo is { IsTls: false })
+            {
+                color = UIColors.Yellow;
+                fallback = ConsoleColor.Yellow;
+                return "No TLS";
+            }
+
+            color = UIColors.DarkGray;
+            fallback = ConsoleColor.DarkGray;
+            return null;
+        }
+
+        private static string? ShortenCipherSuiteName(string? rawSuite)
+        {
+            if (string.IsNullOrWhiteSpace(rawSuite))
+            {
+                return null;
+            }
+
+            string trimmed = rawSuite.Trim();
+            if (trimmed.StartsWith("TLS_", StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed[4..];
+            }
+
+            trimmed = trimmed.Replace("_WITH_", "_", StringComparison.OrdinalIgnoreCase);
+            return trimmed;
         }
 
         private static IReadOnlyList<ColoredSegment> BuildIdmProgressBarSegments(
