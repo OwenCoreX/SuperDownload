@@ -81,6 +81,7 @@ namespace SuperDownload.Core.Services
             _logger = effectiveLoggerFactory.CreateLogger<DownloadService>();
             _diagnostics = new DownloadDiagnostics();
 
+            Action<string?, string?, double>? slowIpReporter = null;
             if (httpClient != null)
             {
                 _httpClient = httpClient;
@@ -88,13 +89,13 @@ namespace SuperDownload.Core.Services
             }
             else
             {
-                _httpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: true, _logger, _diagnostics);
+                _httpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: true, _logger, _diagnostics, out slowIpReporter);
                 _ownsHttpClient = true;
             }
 
             // Dedicated HttpClient with AllowAutoRedirect = false for manual redirect tracing during probes.
             // 专用于探测阶段的 HttpClient（禁用自动重定向，以便手动追踪每一跳重定向与完整请求/响应头）。
-            _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger, _diagnostics);
+            _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger, _diagnostics, out _);
 
             _chunkingStrategy = chunkingStrategy ?? new AdaptiveMicroChunkingStrategy(
                 effectiveOption.MinChunkSize,
@@ -103,7 +104,8 @@ namespace SuperDownload.Core.Services
                 _httpClient,
                 effectiveOption,
                 effectiveLoggerFactory.CreateLogger<WorkerPoolScheduler>(),
-                _diagnostics);
+                _diagnostics,
+                slowIpReporter);
             _engine = new DownloadEngine(
                 _scheduler,
                 effectiveLoggerFactory.CreateLogger<DownloadEngine>(),
@@ -206,6 +208,27 @@ namespace SuperDownload.Core.Services
                                 verifiedMirrors.Count,
                                 effectiveUrl);
                         }
+                    }
+                }
+
+                // Resolve physical server location for the confirmation screen (strictly bounded by ServerGeoLookupTimeoutMs).
+                // 为下载确认页异步探测服务器物理位置（严格受 ServerGeoLookupTimeoutMs 超时约束，绝不卡死）。
+                var probeTelemetry = _diagnostics.GetTelemetrySnapshot();
+                headItem.RemoteIp = probeTelemetry.RemoteIp;
+                if (_option.EnableServerGeoLookup)
+                {
+                    bool viaProxy = string.Equals(probeTelemetry.RouteLabel, "Proxy", StringComparison.OrdinalIgnoreCase);
+                    string? targetHost = Uri.TryCreate(effectiveUrl, UriKind.Absolute, out Uri? effUri) ? effUri.Host : null;
+                    string? location = await ServerGeoLocator.LookupHostAsync(
+                        targetHost,
+                        probeTelemetry.RemoteIp,
+                        viaProxy,
+                        _option.ServerGeoLookupTimeoutMs,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(location))
+                    {
+                        headItem.ServerLocation = location;
+                        _diagnostics.ObserveServerLocation(location);
                     }
                 }
             }
@@ -386,6 +409,7 @@ namespace SuperDownload.Core.Services
                 MimeType = probe.MimeType ?? "application/octet-stream",
                 Etag = probe.ETag,
                 ExpectedHash = probe.DetectedExpectedHash,
+                ServerLocation = probe.ServerLocation,
                 LastModified = probe.LastModified?.UtcDateTime ?? default,
                 ContentLength = probe.ContentLength,
                 SupportsRange = probe.SupportsRange,
@@ -551,7 +575,6 @@ namespace SuperDownload.Core.Services
 
         public DownloadTelemetrySnapshot GetTelemetrySnapshot()
         {
-            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
             return _diagnostics.GetTelemetrySnapshot();
         }
 
@@ -663,7 +686,8 @@ namespace SuperDownload.Core.Services
             DownloadOption effectiveOption,
             bool allowAutoRedirect,
             ILogger logger,
-            DownloadDiagnostics? diagnostics = null)
+            DownloadDiagnostics? diagnostics,
+            out Action<string?, string?, double>? slowIpReporter)
         {
             int maxPossibleWorkers = effectiveOption.EnableAdaptiveWorkers
                 ? Math.Max(effectiveOption.MaxDegreeOfParallelism, Math.Clamp(effectiveOption.MaxAdaptiveWorkers, 1, 256))
@@ -708,7 +732,7 @@ namespace SuperDownload.Core.Services
                 };
             }
 
-            ConfigureHandlerProxy(handler, effectiveOption, logger, diagnostics);
+            ConfigureHandlerProxy(handler, effectiveOption, logger, diagnostics, out slowIpReporter);
 
             if (effectiveOption.AllowInsecureTls)
             {
@@ -865,7 +889,9 @@ namespace SuperDownload.Core.Services
                 EnableAdaptiveWorkers = raw.EnableAdaptiveWorkers,
                 MaxAdaptiveWorkers = Math.Clamp(raw.MaxAdaptiveWorkers > 0 ? raw.MaxAdaptiveWorkers : defaults.MaxAdaptiveWorkers, 1, 256),
                 SlowStartWorkerThreshold = Math.Clamp(raw.SlowStartWorkerThreshold > 0 ? raw.SlowStartWorkerThreshold : defaults.SlowStartWorkerThreshold, 1, 256),
-                SlowStartInitialWorkers = Math.Clamp(raw.SlowStartInitialWorkers > 0 ? raw.SlowStartInitialWorkers : defaults.SlowStartInitialWorkers, 1, 64)
+                SlowStartInitialWorkers = Math.Clamp(raw.SlowStartInitialWorkers > 0 ? raw.SlowStartInitialWorkers : defaults.SlowStartInitialWorkers, 1, 64),
+                EnableServerGeoLookup = raw.EnableServerGeoLookup,
+                ServerGeoLookupTimeoutMs = Math.Clamp(raw.ServerGeoLookupTimeoutMs > 0 ? raw.ServerGeoLookupTimeoutMs : defaults.ServerGeoLookupTimeoutMs, 100, 10000)
             };
         }
 
@@ -873,13 +899,58 @@ namespace SuperDownload.Core.Services
             SocketsHttpHandler handler,
             DownloadOption option,
             ILogger logger,
-            DownloadDiagnostics? diagnostics)
+            DownloadDiagnostics? diagnostics,
+            out Action<string?, string?, double>? slowIpReporter)
         {
+            string? lastGeoLookupKey = null;
+
+            void TriggerBackgroundGeoLookup(string? targetHost, string? remoteIp, bool viaProxy)
+            {
+                if (diagnostics == null || !option.EnableServerGeoLookup)
+                {
+                    return;
+                }
+
+                string? lookupKey = viaProxy
+                    ? (string.IsNullOrWhiteSpace(targetHost) ? null : $"proxy:{targetHost.Trim()}")
+                    : remoteIp?.Trim();
+                if (string.IsNullOrWhiteSpace(lookupKey))
+                {
+                    return;
+                }
+
+                if (ServerGeoLocator.TryGetCached(lookupKey, out string? cachedLoc))
+                {
+                    if (!string.IsNullOrWhiteSpace(cachedLoc))
+                    {
+                        diagnostics.ObserveServerLocation(cachedLoc);
+                    }
+                    return;
+                }
+
+                string? previous = Interlocked.Exchange(ref lastGeoLookupKey, lookupKey);
+                if (string.Equals(previous, lookupKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                int timeoutMs = option.ServerGeoLookupTimeoutMs;
+                _ = Task.Run(async () =>
+                {
+                    string? loc = await ServerGeoLocator.LookupHostAsync(targetHost, remoteIp, viaProxy, timeoutMs).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(loc))
+                    {
+                        diagnostics.ObserveServerLocation(loc);
+                    }
+                });
+            }
+
             if (option.ProxyMode == ProxyMode.Direct)
             {
                 handler.UseProxy = false;
                 handler.Proxy = null;
                 var directConnector = new DirectNetworkConnector(logger);
+                slowIpReporter = directConnector.ReportSlowIp;
                 handler.ConnectCallback = async (context, cancellationToken) =>
                 {
                     long connectStart = Stopwatch.GetTimestamp();
@@ -889,6 +960,7 @@ namespace SuperDownload.Core.Services
                         diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
                         string? remoteIp = TryExtractRemoteIp(stream);
                         diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy: false);
+                        TriggerBackgroundGeoLookup(context.DnsEndPoint.Host, remoteIp, viaProxy: false);
                     }
                     return stream;
                 };
@@ -921,6 +993,7 @@ namespace SuperDownload.Core.Services
             }
 
             var happyEyeballs = new HappyEyeballsConnector(logger);
+            slowIpReporter = happyEyeballs.ReportSlowIp;
             handler.ConnectCallback = async (context, cancellationToken) =>
             {
                 long connectStart = Stopwatch.GetTimestamp();
@@ -933,8 +1006,17 @@ namespace SuperDownload.Core.Services
                 {
                     diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
                     string? remoteIp = TryExtractRemoteIp(stream);
-                    bool viaProxy = IsUsingProxyForRequest(handler, context.InitialRequestMessage?.RequestUri);
+                    Uri? requestUri = context.InitialRequestMessage?.RequestUri;
+                    bool viaProxy = IsUsingProxyForRequest(handler, requestUri);
+                    if (!viaProxy && !string.IsNullOrWhiteSpace(remoteIp) &&
+                        System.Net.IPAddress.TryParse(remoteIp, out var parsedRemote) &&
+                        System.Net.IPAddress.IsLoopback(parsedRemote))
+                    {
+                        viaProxy = true;
+                    }
+                    string? targetHost = viaProxy ? (requestUri?.Host ?? context.DnsEndPoint.Host) : context.DnsEndPoint.Host;
                     diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy);
+                    TriggerBackgroundGeoLookup(targetHost, remoteIp, viaProxy);
                 }
 
                 return stream;

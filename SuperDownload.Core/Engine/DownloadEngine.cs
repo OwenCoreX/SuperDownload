@@ -152,6 +152,10 @@ public sealed class DownloadEngine : IDisposable
             _scheduler.ResetWorkerMetrics();
             _diagnostics.Reset();
             ApplyInitialIntegrityBadge(task);
+            if (!string.IsNullOrWhiteSpace(task.ServerLocation))
+            {
+                _diagnostics.ObserveServerLocation(task.ServerLocation);
+            }
             _lastMetricsTaskId = task.Id;
         }
 

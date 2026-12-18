@@ -386,6 +386,14 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 当响应头与链接均未提供预期哈希时，自动探测伴随校验文件（如 .sha256、SHA256SUMS）。");
             sb.AppendLine($"    \"autoProbeCompanionHash\": {SerializeBool(d.AutoProbeCompanionHash)},");
             sb.AppendLine();
+            sb.AppendLine("    // Whether to asynchronously resolve the physical geographic location of the download server IP (default: true).");
+            sb.AppendLine("    // 是否启用下载服务器物理地址（GeoIP）探测（默认 true）。");
+            sb.AppendLine($"    \"enableServerGeoLookup\": {SerializeBool(d.EnableServerGeoLookup)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Maximum wait time in milliseconds for server GeoIP lookup before skipping silently (default: 1500 ms).");
+            sb.AppendLine("    // 下载服务器物理地址探测的最长等待时间（单位：毫秒，默认 1500），超时即安静跳过，绝不阻塞下载。");
+            sb.AppendLine($"    \"serverGeoLookupTimeoutMs\": {d.ServerGeoLookupTimeoutMs},");
+            sb.AppendLine();
             sb.AppendLine("    // Optional default HTTP Referer header value (or null).");
             sb.AppendLine("    // 可选的默认 HTTP Referer 请求头（可为 null）。");
             sb.AppendLine($"    \"referer\": {SerializeString(d.Referer)},");

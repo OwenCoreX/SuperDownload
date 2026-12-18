@@ -254,6 +254,18 @@ namespace SuperDownload.Core.Models
         public bool AutoProbeMetalinkMirrors { get; init; } = true;
 
         /// <summary>
+        /// Whether to asynchronously resolve the physical geographic location of the active download server IP.
+        /// 是否异步探测当前下载服务器 IP 的物理地理位置。
+        /// </summary>
+        public bool EnableServerGeoLookup { get; init; } = true;
+
+        /// <summary>
+        /// Maximum wait time in milliseconds for a single server GeoIP lookup before skipping silently (default: 1500 ms).
+        /// 单次服务器物理地址（GeoIP）探测的最长等待时间（单位：毫秒，默认 1500），超时后安静跳过，绝不阻塞下载。
+        /// </summary>
+        public int ServerGeoLookupTimeoutMs { get; init; } = 1500;
+
+        /// <summary>
         /// Whether to enable adaptive worker probing above <see cref="MaxDegreeOfParallelism"/> when throughput scales cleanly.
         /// 是否启用自适应并发探测：在带宽未饱和且无服务端限流时动态试探更高并发数。
         /// </summary>

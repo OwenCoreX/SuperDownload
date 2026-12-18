@@ -34,6 +34,18 @@ public class HttpHeadRequestItem
     /// </summary>
     public IReadOnlyList<string> DetectedMirrorUrls { get; set; } = [];
 
+    /// <summary>
+    /// Remote server IP address observed during HTTP probing, if available.
+    /// 探测阶段观测到的远端服务器 IP 地址（如有）。
+    /// </summary>
+    public string? RemoteIp { get; set; }
+
+    /// <summary>
+    /// Resolved physical server location in "{City}, {Region}, {Country}" format (or "Local Proxy"), if enabled and resolved within timeout.
+    /// 探测到的服务器物理位置（"{City}, {Region}, {Country}" 格式或 "Local Proxy"）。
+    /// </summary>
+    public string? ServerLocation { get; set; }
+
     public bool IsSuccess { get; init; }
     public HttpStatusCode HttpStatusCode { get; init; }
     public int HttpStatusCodeInt => (int)HttpStatusCode;

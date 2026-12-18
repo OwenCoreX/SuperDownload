@@ -64,7 +64,8 @@ public sealed record DownloadTelemetrySnapshot(
     int RetryOtherCount,
     int TotalRetryCount,
     double DiskWriteLatencyMs,
-    string? IntegrityBadge);
+    string? IntegrityBadge,
+    string? ServerLocation = null);
 
 public sealed class DownloadDiagnostics
 {
@@ -102,6 +103,7 @@ public sealed class DownloadDiagnostics
     private bool _hasDiskLatencySample;
     private double _diskWriteLatencyEmaMs;
     private string? _integrityBadge;
+    private string? _serverLocation;
 
     public int WarningCount => Volatile.Read(ref _warningCount);
     public int ErrorCount => Volatile.Read(ref _errorCount);
@@ -315,6 +317,14 @@ public sealed class DownloadDiagnostics
         Volatile.Write(ref _integrityBadge, string.IsNullOrWhiteSpace(badge) ? null : badge.Trim());
     }
 
+    public void ObserveServerLocation(string? location)
+    {
+        if (!string.IsNullOrWhiteSpace(location))
+        {
+            Volatile.Write(ref _serverLocation, location.Trim());
+        }
+    }
+
     public DownloadTelemetrySnapshot GetTelemetrySnapshot()
     {
         double rttMs;
@@ -360,7 +370,8 @@ public sealed class DownloadDiagnostics
             RetryOtherCount: retryOther,
             TotalRetryCount: totalRetries,
             DiskWriteLatencyMs: diskWriteLatencyMs,
-            IntegrityBadge: Volatile.Read(ref _integrityBadge));
+            IntegrityBadge: Volatile.Read(ref _integrityBadge),
+            ServerLocation: Volatile.Read(ref _serverLocation));
     }
 
     private void CategorizeRetry(DiagnosticKind kind, Exception? ex, int? httpStatusCode)
@@ -435,5 +446,6 @@ public sealed class DownloadDiagnostics
         Interlocked.Exchange(ref _retryResetCount, 0);
         Interlocked.Exchange(ref _retryOtherCount, 0);
         Volatile.Write(ref _integrityBadge, null);
+        Volatile.Write(ref _serverLocation, null);
     }
 }

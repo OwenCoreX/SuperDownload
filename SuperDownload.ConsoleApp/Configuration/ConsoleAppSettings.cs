@@ -163,6 +163,10 @@ namespace SuperDownload.ConsoleApp.Configuration
                     : 0,
                 HttpVersionMode = ParseHttpVersionMode(d.HttpVersionMode),
                 AutoProbeCompanionHash = d.AutoProbeCompanionHash,
+                EnableServerGeoLookup = d.EnableServerGeoLookup,
+                ServerGeoLookupTimeoutMs = d.ServerGeoLookupTimeoutMs > 0
+                    ? Math.Clamp(d.ServerGeoLookupTimeoutMs, 100, 10000)
+                    : defaults.ServerGeoLookupTimeoutMs,
                 Referer = string.IsNullOrWhiteSpace(d.Referer) ? null : d.Referer.Trim(),
                 Cookie = string.IsNullOrWhiteSpace(d.Cookie) ? null : d.Cookie.Trim(),
                 Authorization = string.IsNullOrWhiteSpace(d.Authorization) ? null : d.Authorization.Trim(),
@@ -344,6 +348,18 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public bool AutoProbeCompanionHash { get; set; } = true;
 
+        /// <summary>
+        /// Whether to asynchronously resolve the physical geographic location of the active download server IP (default: true).
+        /// 是否启用下载服务器物理地址（GeoIP）探测（默认 true）。
+        /// </summary>
+        public bool EnableServerGeoLookup { get; set; } = true;
+
+        /// <summary>
+        /// Maximum wait time in milliseconds for a single server GeoIP lookup before skipping silently (default: 1500 ms).
+        /// 服务器物理地址探测最长等待时间（单位：毫秒，默认 1500），超时即安静跳过，绝不阻塞下载。
+        /// </summary>
+        public int ServerGeoLookupTimeoutMs { get; set; } = 1500;
+
         public string? Referer { get; set; } = null;
 
         public string? Cookie { get; set; } = null;
@@ -392,6 +408,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             MaxBytesPerSecond = MaxBytesPerSecond,
             HttpVersionMode = HttpVersionMode,
             AutoProbeCompanionHash = AutoProbeCompanionHash,
+            EnableServerGeoLookup = EnableServerGeoLookup,
+            ServerGeoLookupTimeoutMs = ServerGeoLookupTimeoutMs,
             Referer = Referer,
             Cookie = Cookie,
             Authorization = Authorization,

@@ -100,6 +100,7 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfirmLabelMirrors => IsZhCn ? "镜像源" : "Mirrors";
         public string ConfirmLabelHeaders => IsZhCn ? "请求头/认证" : "Headers / Auth";
         public string ConfirmLabelExpectedHash => IsZhCn ? "预期哈希" : "Expected Hash";
+        public string ConfirmLabelServerLocation => IsZhCn ? "服务器位置" : "Server Location";
         public string ConfirmLabelTlsMode => IsZhCn ? "TLS 证书校验" : "TLS Verification";
 
         public string ConfirmTlsStrict => IsZhCn

@@ -43,6 +43,7 @@ namespace SuperDownload.ConsoleApp.Localization
         public string StatusIdleShort => IsZhCn ? "空闲" : "Idle";
         public string StatusStealsShort => IsZhCn ? "窃取" : "Steals";
         public string StatusChunks => IsZhCn ? "分块" : "Chunks";
+        public string StatusLocationLabel => IsZhCn ? "位置" : "Loc";
         public string StatusHealthy => IsZhCn ? "正常" : "OK";
 
         public string StatusWarningsCount(int count) => IsZhCn

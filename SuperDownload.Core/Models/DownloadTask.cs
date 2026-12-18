@@ -49,6 +49,13 @@ namespace SuperDownload.Core.Models
 
         public string? Etag { get; set; }
         public ExpectedHashInfo? ExpectedHash { get; set; }
+
+    /// <summary>
+    /// Cached physical location of the download server (e.g. "(London, England, United Kingdom)"),
+    /// shared across confirmation, live session, and summary screens.
+    /// 下载服务器物理位置缓存（如 "(London, England, United Kingdom)"），在确认页、会话底部栏与总结页之间统一共享。
+    /// </summary>
+    public string? ServerLocation { get; set; }
         public DateTime LastModified { get; set; }
 
         public long? ContentLength { get; set; }

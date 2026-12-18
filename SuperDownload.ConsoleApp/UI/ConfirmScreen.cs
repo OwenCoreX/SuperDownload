@@ -1581,6 +1581,29 @@ namespace SuperDownload.ConsoleApp.UI
                     ConsoleColor.Green);
             }
 
+            // Server physical location row (GeoIP) alongside Expected Hash.
+            if (settings.Download?.EnableServerGeoLookup != false)
+            {
+                string unknownLabel = strings.IsZhCn ? "未知(Unknown)" : "Unknown";
+                string locationText = !string.IsNullOrWhiteSpace(probe.ServerLocation)
+                    ? probe.ServerLocation.Trim()
+                    : unknownLabel;
+                Rgb locationColor = !string.IsNullOrWhiteSpace(probe.ServerLocation)
+                    ? UIColors.Cyan
+                    : UIColors.Gray;
+                ConsoleColor locationFallback = !string.IsNullOrWhiteSpace(probe.ServerLocation)
+                    ? ConsoleColor.Cyan
+                    : ConsoleColor.Gray;
+                AddWrappedField(
+                    lines,
+                    strings.ConfirmLabelServerLocation,
+                    locationText,
+                    labelColWidth,
+                    valueWidth,
+                    locationColor,
+                    locationFallback);
+            }
+
             // TLS Verification Mode row (highlighted red when insecure TLS is active)
             if (settings.Download?.AllowInsecureTls == true || state.AllowInsecureTlsOverride == true)
             {
