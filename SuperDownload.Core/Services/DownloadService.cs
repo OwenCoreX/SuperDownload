@@ -79,7 +79,9 @@ namespace SuperDownload.Core.Services
             _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger);
 
             _diagnostics = new DownloadDiagnostics();
-            _chunkingStrategy = chunkingStrategy ?? new AdaptiveMicroChunkingStrategy(512 * 1024, 1024L * 1024 * 32);
+            _chunkingStrategy = chunkingStrategy ?? new AdaptiveMicroChunkingStrategy(
+                effectiveOption.MinChunkSize,
+                Math.Max(effectiveOption.MinChunkSize, effectiveOption.MaxChunkSize));
             _scheduler = new WorkerPoolScheduler(
                 _httpClient,
                 effectiveOption,
@@ -101,7 +103,7 @@ namespace SuperDownload.Core.Services
 
             _logger.LogInformation("Probing remote metadata for {Url}.", url);
 
-            var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout);
+            var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout, _option.MaxAutomaticRedirections);
             HttpHeadRequestItem headItem = await headRequest.GetHeadAsync(url, cancellationToken).ConfigureAwait(false);
 
             if (headItem.HasHttpsToHttpDowngrade)
@@ -310,6 +312,67 @@ namespace SuperDownload.Core.Services
             return _engine.GetWorkerStatistics();
         }
 
+        public byte[] GetProgressBuckets(int bucketCount)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            if (bucketCount <= 0)
+            {
+                return Array.Empty<byte>();
+            }
+
+            var buckets = new byte[bucketCount];
+            var task = CurrentTask;
+            if (task == null)
+            {
+                return buckets;
+            }
+
+            long totalBytes = task.TotalBytes;
+            if (totalBytes <= 0)
+            {
+                return buckets;
+            }
+
+            var chunks = task.GetChunksSnapshot();
+            if (chunks.Count > 0)
+            {
+                for (int i = 0; i < chunks.Count; i++)
+                {
+                    var chunk = chunks[i];
+                    long downloaded = chunk.DownloadedBytes;
+                    if (downloaded <= 0)
+                    {
+                        continue;
+                    }
+
+                    long startByte = Math.Clamp(chunk.StartByte, 0, totalBytes - 1);
+                    long endByte = Math.Clamp(chunk.StartByte + downloaded - 1, startByte, totalBytes - 1);
+
+                    int startBucket = (int)Math.Clamp((long)((double)startByte / totalBytes * bucketCount), 0, bucketCount - 1);
+                    int endBucket = (int)Math.Clamp((long)((double)endByte / totalBytes * bucketCount), 0, bucketCount - 1);
+
+                    int effectiveWorkerId = chunk.AssignedWorkerId > 0 ? chunk.AssignedWorkerId : chunk.Index + 1;
+                    byte colorCode = (effectiveWorkerId % 2 == 0) ? (byte)2 : (byte)1;
+
+                    for (int b = startBucket; b <= endBucket; b++)
+                    {
+                        buckets[b] = colorCode;
+                    }
+                }
+            }
+            else
+            {
+                long downloaded = Math.Clamp(task.DownloadBytes, 0, totalBytes);
+                int filledBuckets = (int)Math.Clamp((long)((double)downloaded / totalBytes * bucketCount), 0, bucketCount);
+                for (int b = 0; b < filledBuckets; b++)
+                {
+                    buckets[b] = 1;
+                }
+            }
+
+            return buckets;
+        }
+
         public async ValueTask DisposeAsync()
         {
             if (_isDisposed)
@@ -336,7 +399,7 @@ namespace SuperDownload.Core.Services
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = allowAutoRedirect,
-                MaxAutomaticRedirections = 10,
+                MaxAutomaticRedirections = effectiveOption.MaxAutomaticRedirections,
                 ConnectTimeout = effectiveOption.HeaderTimeout,
                 // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
                 // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
@@ -368,6 +431,13 @@ namespace SuperDownload.Core.Services
         private static DownloadOption NormalizeOption(DownloadOption raw)
         {
             var defaults = new DownloadOption();
+            long minChunkSize = raw.MinChunkSize > 0 ? raw.MinChunkSize : defaults.MinChunkSize;
+            long maxChunkSize = raw.MaxChunkSize > 0 ? raw.MaxChunkSize : defaults.MaxChunkSize;
+            if (maxChunkSize < minChunkSize)
+            {
+                maxChunkSize = minChunkSize;
+            }
+
             return raw with
             {
                 MaxDegreeOfParallelism = raw.MaxDegreeOfParallelism > 0 ? raw.MaxDegreeOfParallelism : defaults.MaxDegreeOfParallelism,
@@ -376,7 +446,15 @@ namespace SuperDownload.Core.Services
                 MaxConsecutiveRetries = raw.MaxConsecutiveRetries >= 0 ? raw.MaxConsecutiveRetries : defaults.MaxConsecutiveRetries,
                 MaxRetryDelay = raw.MaxRetryDelay > TimeSpan.Zero ? raw.MaxRetryDelay : defaults.MaxRetryDelay,
                 BufferSize = raw.BufferSize >= 4096 ? raw.BufferSize : defaults.BufferSize,
-                MinStealChunkSize = raw.MinStealChunkSize > 0 ? raw.MinStealChunkSize : defaults.MinStealChunkSize
+                MinStealChunkSize = raw.MinStealChunkSize > 0 ? raw.MinStealChunkSize : defaults.MinStealChunkSize,
+                SpeedSmoothingAlpha = double.IsFinite(raw.SpeedSmoothingAlpha)
+                    ? Math.Clamp(raw.SpeedSmoothingAlpha, 0.05, 1.0)
+                    : defaults.SpeedSmoothingAlpha,
+                ProgressReportIntervalMs = Math.Clamp(raw.ProgressReportIntervalMs, 100, 5000),
+                CheckpointSaveIntervalSeconds = Math.Clamp(raw.CheckpointSaveIntervalSeconds, 1, 60),
+                MaxAutomaticRedirections = Math.Clamp(raw.MaxAutomaticRedirections, 1, 30),
+                MinChunkSize = minChunkSize,
+                MaxChunkSize = maxChunkSize
             };
         }
 

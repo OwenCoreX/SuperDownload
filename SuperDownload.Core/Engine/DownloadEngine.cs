@@ -567,9 +567,9 @@ public sealed class DownloadEngine : IDisposable
     }
 
     /// <summary>
-    /// Periodic sampling loop (every 500ms) computing EMA smoothed speed, enforcing the global 0 B/s ReadIdleTimeout watchdog,
-    /// and persisting checkpoints periodically.
-    /// 周期性采样循环（500ms 触发一次），计算 EMA 平滑网速、执行全局 0 B/s 读空闲超时（ReadIdleTimeout）检测并定期保存断点快照。
+    /// Periodic sampling loop computing speed (EMA smoothed or instantaneous), enforcing the global 0 B/s ReadIdleTimeout watchdog,
+    /// and persisting checkpoints periodically according to <see cref="DownloadOption"/>.
+    /// 周期性采样循环，按 <see cref="DownloadOption"/> 配置计算网速（EMA 平滑或瞬时）、执行全局 0 B/s 读空闲超时（ReadIdleTimeout）检测并定期保存断点快照。
     /// </summary>
     private async Task StartProgressReportingLoopAsync(
         DownloadTask task,
@@ -579,10 +579,13 @@ public sealed class DownloadEngine : IDisposable
         CancellationTokenSource runCts,
         CancellationToken ct)
     {
-        _metricsTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
-        int tickCount = 0;
+        int reportIntervalMs = Math.Clamp(_option.ProgressReportIntervalMs, 100, 5000);
+        TimeSpan checkpointInterval = TimeSpan.FromSeconds(Math.Clamp(_option.CheckpointSaveIntervalSeconds, 1, 60));
+
+        _metricsTimer = new PeriodicTimer(TimeSpan.FromMilliseconds(reportIntervalMs));
         long lastObservedBytes = task.DownloadBytes;
         long lastProgressTimestamp = Stopwatch.GetTimestamp();
+        long lastCheckpointTimestamp = Stopwatch.GetTimestamp();
         TimeSpan stallLimit = _option.ReadIdleTimeout > TimeSpan.Zero
             ? _option.ReadIdleTimeout
             : TimeSpan.FromSeconds(60);
@@ -592,7 +595,6 @@ public sealed class DownloadEngine : IDisposable
             while (await _metricsTimer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 EmitProgressSnapshot(task, progress);
-                tickCount++;
 
                 long currentBytes = task.DownloadBytes;
                 if (currentBytes > lastObservedBytes)
@@ -624,10 +626,13 @@ public sealed class DownloadEngine : IDisposable
                     }
                 }
 
-                // Persist resumable checkpoint every ~2 seconds during active chunked downloads.
-                // 在活跃分块下载期间每约 2 秒持久化一次断点续传文件，防止意外断电丢失进度。
-                if (tickCount % 4 == 0 && task.UsedMultiThread && task.Chunks is { Count: > 0 })
+                // Persist resumable checkpoint at the configured interval during active chunked downloads.
+                // 在活跃分块下载期间按配置的间隔定期持久化断点续传文件，防止意外断电丢失进度。
+                if (task.UsedMultiThread &&
+                    task.Chunks is { Count: > 0 } &&
+                    Stopwatch.GetElapsedTime(lastCheckpointTimestamp) >= checkpointInterval)
                 {
+                    lastCheckpointTimestamp = Stopwatch.GetTimestamp();
                     TrySaveCheckpoint(task, baseElapsedMs + sessionStopwatch.ElapsedMilliseconds);
                 }
             }
@@ -654,12 +659,15 @@ public sealed class DownloadEngine : IDisposable
     private void EmitProgressSnapshot(DownloadTask task, IProgress<DownloadReport>? progress)
     {
         long downloadedBytes = task.DownloadBytes;
-        double smoothedSpeed = task.SpeedTracker.SampleSpeed(downloadedBytes);
+        double sampledSpeed = task.SpeedTracker.SampleSpeed(
+            downloadedBytes,
+            _option.EnableSpeedSmoothing,
+            _option.SpeedSmoothingAlpha);
 
         TimeSpan? eta = null;
-        if (smoothedSpeed > 1024 && task.TotalBytes > downloadedBytes)
+        if (sampledSpeed > 1024 && task.TotalBytes > downloadedBytes)
         {
-            double remainingSeconds = (double)(task.TotalBytes - downloadedBytes) / smoothedSpeed;
+            double remainingSeconds = (double)(task.TotalBytes - downloadedBytes) / sampledSpeed;
             eta = TimeSpan.FromSeconds(Math.Max(0, remainingSeconds));
         }
 
@@ -667,7 +675,7 @@ public sealed class DownloadEngine : IDisposable
         {
             DownloadedBytes = downloadedBytes,
             TotalBytes = task.TotalBytes,
-            BytesPerSecond = smoothedSpeed,
+            BytesPerSecond = sampledSpeed,
             ProgressPercentage = task.ProgressPercentage,
             ActiveWorkers = ActiveWorkers,
             TotalWorkers = TotalWorkers,

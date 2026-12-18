@@ -57,6 +57,7 @@ namespace SuperDownload.Core.Engine
 
         public void RegisterActiveChunk(Chunk chunk, int ownerWorkerId)
         {
+            chunk.AssignedWorkerId = ownerWorkerId;
             chunk.MarkDownloading();
             _activeChunks[chunk.Uuid] = new ActiveChunkEntry(chunk, ownerWorkerId);
         }

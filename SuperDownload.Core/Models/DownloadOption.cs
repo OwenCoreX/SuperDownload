@@ -107,5 +107,47 @@ namespace SuperDownload.Core.Models
         /// 工作窃取拆分后每个分块的最小字节数（仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。
         /// </summary>
         public long MinStealChunkSize { get; init; } = 256 * 1024;
+
+        /// <summary>
+        /// Whether to apply Exponential Moving Average (EMA) speed smoothing; false reports raw instantaneous speed.
+        /// 是否启用指数移动平均 (EMA) 速度平滑；为 false 时直接上报原始瞬时速度。
+        /// </summary>
+        public bool EnableSpeedSmoothing { get; init; } = true;
+
+        /// <summary>
+        /// EMA smoothing factor in (0.05, 1.0]; higher values respond faster to speed changes.
+        /// EMA 平滑系数，取值范围 (0.05, 1.0]；数值越大对速度波动响应越灵敏。
+        /// </summary>
+        public double SpeedSmoothingAlpha { get; init; } = 0.2;
+
+        /// <summary>
+        /// Progress and speed sampling interval in milliseconds (clamped to 100..5000).
+        /// 进度与网速采样上报间隔（毫秒，自动钳制在 100..5000 范围内）。
+        /// </summary>
+        public int ProgressReportIntervalMs { get; init; } = 500;
+
+        /// <summary>
+        /// Resumable checkpoint persistence interval in seconds (clamped to 1..60).
+        /// 断点续传状态定时落盘间隔（秒，自动钳制在 1..60 范围内）。
+        /// </summary>
+        public int CheckpointSaveIntervalSeconds { get; init; } = 2;
+
+        /// <summary>
+        /// Maximum number of HTTP 3xx automatic redirect hops to follow (clamped to 1..30).
+        /// 允许自动跟随的最大 HTTP 3xx 重定向跳数（自动钳制在 1..30 范围内）。
+        /// </summary>
+        public int MaxAutomaticRedirections { get; init; } = 10;
+
+        /// <summary>
+        /// Minimum adaptive chunk size in bytes (default: 512 KiB).
+        /// 自适应分块策略的最小分块字节数（默认 512 KiB）。
+        /// </summary>
+        public long MinChunkSize { get; init; } = 512 * 1024;
+
+        /// <summary>
+        /// Maximum adaptive chunk size in bytes (default: 32 MiB).
+        /// 自适应分块策略的最大分块字节数（默认 32 MiB）。
+        /// </summary>
+        public long MaxChunkSize { get; init; } = 32L * 1024 * 1024;
     }
 }

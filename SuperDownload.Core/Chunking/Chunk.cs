@@ -14,6 +14,11 @@ namespace SuperDownload.Core.Chunking
     {
         public string Uuid = Guid.NewGuid().ToString();
         public int Index { get; set; }
+        /// <summary>
+        /// 1-based ID of the worker currently or most recently assigned to download this chunk (0 if unassigned).
+        /// 当前或最近负责下载该分块的 Worker 编号（从 1 开始，未分配时为 0）。
+        /// </summary>
+        public int AssignedWorkerId { get; set; }
         public ChunkState State { get; set; } = ChunkState.Pending;
         
         public long StartByte { get; set; }

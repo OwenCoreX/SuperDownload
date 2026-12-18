@@ -17,6 +17,7 @@ namespace SuperDownload.Core.Requests
     {
         private readonly HttpClient _httpClient;
         private readonly TimeSpan _headerTimeout;
+        private readonly int _maxRedirects;
 
         // SearchValues features underlying SIMD hardware acceleration optimization,
         // delivering extremely high search efficiency.
@@ -27,15 +28,14 @@ namespace SuperDownload.Core.Requests
         private static readonly SearchValues<char> InvalidChars =
             SearchValues.Create(Path.GetInvalidFileNameChars());
 
-        public HttpHeadRequest(HttpClient httpClient, TimeSpan? headerTimeout = null)
+        public HttpHeadRequest(HttpClient httpClient, TimeSpan? headerTimeout = null, int maxRedirects = 10)
         {
             _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
             _headerTimeout = headerTimeout is TimeSpan t && t > TimeSpan.Zero
                 ? t
                 : TimeSpan.FromSeconds(30);
+            _maxRedirects = Math.Clamp(maxRedirects, 1, 30);
         }
-
-        private const int MaxRedirects = 10;
 
         /// <summary>
         /// Send HTTP HEAD request and parse response to get file information
@@ -74,7 +74,7 @@ namespace SuperDownload.Core.Requests
                             IsSuccess = false,
                             IsDownloadable = false,
                             ErrorCategory = DownloadErrorCategory.RedirectError,
-                            ErrorMessage = "Too many redirects (> 10 hops).",
+                            ErrorMessage = $"Too many redirects (> {_maxRedirects} hops).",
                             RequestHeadersString = result.RequestHeaders,
                             HttpHeadersString = GetHttpHeaderString(result.Response),
                             RedirectHops = redirectHops,
@@ -171,7 +171,7 @@ namespace SuperDownload.Core.Requests
                         IsSuccess = false,
                         IsDownloadable = false,
                         ErrorCategory = DownloadErrorCategory.RedirectError,
-                        ErrorMessage = "Too many redirects (> 10 hops).",
+                        ErrorMessage = $"Too many redirects (> {_maxRedirects} hops).",
                         RequestHeadersString = result.RequestHeaders,
                         HttpHeadersString = GetHttpHeaderString(result.Response),
                         RedirectHops = redirectHops,
@@ -223,7 +223,7 @@ namespace SuperDownload.Core.Requests
                 if (IsRedirectStatusCode(response.StatusCode) &&
                     TryResolveRedirectUri(currentUrl, response, out Uri? currentUri, out Uri? nextUri))
                 {
-                    if (redirectHops.Count >= MaxRedirects)
+                    if (redirectHops.Count >= _maxRedirects)
                     {
                         return (response, currentUrl, requestHeadersText, true, hasHttpsToHttpDowngrade);
                     }

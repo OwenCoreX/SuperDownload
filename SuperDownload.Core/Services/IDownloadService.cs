@@ -150,5 +150,13 @@ namespace SuperDownload.Core.Services
         /// 返回每个 Worker 的下载量、分块完成数、工作窃取与有效工作时长的统计快照。
         /// </summary>
         IReadOnlyList<WorkerStatistics> GetWorkerStatistics();
+
+        /// <summary>
+        /// Projects the current download progress across <paramref name="bucketCount"/> equal byte-range buckets for IDM-style worker-segmented progress bars.
+        /// 将当前下载进度映射到 <paramref name="bucketCount"/> 个等宽字节桶中，供 IDM 风格多 Worker 分色进度条渲染。
+        /// Each bucket value is: 0 = not downloaded, 1 = odd worker ID, 2 = even worker ID.
+        /// 每个桶的值含义：0 = 未下载，1 = 奇数编号 Worker 下载，2 = 偶数编号 Worker 下载。
+        /// </summary>
+        byte[] GetProgressBuckets(int bucketCount);
     }
 }
