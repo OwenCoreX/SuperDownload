@@ -20,7 +20,8 @@ namespace SuperDownload.ConsoleApp
         Quit = 4,
         EditSettings = 5,
         Paste = 6,
-        OpenHistory = 7
+        OpenHistory = 7,
+        OpenAbout = 8
     }
 
     /// <summary>
@@ -80,6 +81,7 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkLeft = 0x25;
         private const ushort VkRight = 0x27;
         private const ushort VkDelete = 0x2E;
+        private const ushort VkA = 0x41;
         private const ushort VkQ = 0x51;
         private const ushort VkV = 0x56;
         private const ushort VkF2 = 0x71;
@@ -249,6 +251,14 @@ namespace SuperDownload.ConsoleApp
                         uint ctrlState = rec.KeyEvent.dwControlKeyState;
                         bool ctrlPressed = (ctrlState & (LeftCtrlPressed | RightCtrlPressed)) != 0;
                         bool altPressed = (ctrlState & (LeftAltPressed | RightAltPressed)) != 0;
+
+                        // Alt+A -> Open About & Diagnostics screen
+                        if (altPressed && !ctrlPressed && (vk == VkA || ch is 'a' or 'A'))
+                        {
+                            ClearTaskBar();
+                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                            return new DownloadCenterPromptResult(DownloadCenterAction.OpenAbout);
+                        }
 
                         // Ctrl+Q -> Quit
                         if (ctrlPressed && !altPressed && (vk == VkQ || ch == '\u0011'))
@@ -433,6 +443,13 @@ namespace SuperDownload.ConsoleApp
                 while (true)
                 {
                     ConsoleKeyInfo key = Console.ReadKey(intercept: true);
+
+                    if ((key.Modifiers & ConsoleModifiers.Alt) != 0 && key.Key == ConsoleKey.A)
+                    {
+                        ClearTaskBar();
+                        RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                        return new DownloadCenterPromptResult(DownloadCenterAction.OpenAbout);
+                    }
 
                     if ((key.Modifiers & ConsoleModifiers.Control) != 0 && key.Key == ConsoleKey.Q)
                     {

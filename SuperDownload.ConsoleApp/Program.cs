@@ -116,7 +116,8 @@ public class Program
                 new HtopTaskBarItem("F4", strings.TaskBarOpenSaveDirLabel, DownloadCenterAction.OpenSaveDirectory),
                 new HtopTaskBarItem("F5", strings.TaskBarHistoryLabel, DownloadCenterAction.OpenHistory),
                 new HtopTaskBarItem("Ctrl+V", strings.TaskBarPasteLabel, DownloadCenterAction.Paste),
-                new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit));
+                new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit),
+                new HtopTaskBarItem("Alt+A", strings.TaskBarAboutLabel, DownloadCenterAction.OpenAbout));
 
             WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
 
@@ -182,6 +183,13 @@ public class Program
                 continue;
             }
 
+            if (promptResult.Action == DownloadCenterAction.OpenAbout)
+            {
+                AboutScreen.Show(saveDirectory, strings);
+                ClearConsoleSafe();
+                continue;
+            }
+
             string? rawInput = promptResult.InputText;
             if (rawInput == null)
             {
@@ -203,6 +211,13 @@ public class Program
                 input.Equals("q", StringComparison.OrdinalIgnoreCase))
             {
                 break;
+            }
+
+            if (input.Equals("about", StringComparison.OrdinalIgnoreCase))
+            {
+                AboutScreen.Show(saveDirectory, strings);
+                ClearConsoleSafe();
+                continue;
             }
 
             if (input.Equals("all", StringComparison.OrdinalIgnoreCase))
