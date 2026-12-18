@@ -201,7 +201,7 @@ public class Program
             if (string.IsNullOrEmpty(input))
             {
                 Console.WriteLine(strings.EmptyTaskNotice);
-                WaitEnterAndClear(strings);
+                WaitAnyKeyAndClear(strings);
                 continue;
             }
 
@@ -248,7 +248,7 @@ public class Program
                 else
                 {
                     Console.WriteLine(strings.NoValidResumableTasksNotice);
-                    WaitEnterAndClear(strings);
+                    WaitAnyKeyAndClear(strings);
                 }
 
                 continue;
@@ -281,7 +281,7 @@ public class Program
             }
 
             Console.WriteLine(strings.InvalidTaskInputNotice);
-            WaitEnterAndClear(strings);
+            WaitAnyKeyAndClear(strings);
         }
     }
 
@@ -558,7 +558,7 @@ public class Program
             Console.WriteLine(strings.NoValidResumableTasksNotice);
             if (isInteractive)
             {
-                WaitEnterAndClear(strings);
+                WaitAnyKeyAndClear(strings);
             }
         }
 
@@ -598,17 +598,25 @@ public class Program
                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
     }
 
-    private static void WaitEnterAndClear(ConsoleStrings strings)
+    private static void WaitAnyKeyAndClear(ConsoleStrings strings)
     {
         Console.WriteLine();
         var prevFg = Console.ForegroundColor;
         Console.ForegroundColor = ConsoleColor.DarkGray;
-        Console.WriteLine(strings.PressEnterToContinue);
+        Console.WriteLine(strings.PressAnyKeyToContinue);
         Console.ForegroundColor = prevFg;
 
         if (!Console.IsInputRedirected)
         {
-            Console.ReadLine();
+            try
+            {
+                Console.ReadKey(intercept: true);
+            }
+            catch
+            {
+                Console.ReadLine();
+            }
+
             ClearConsoleSafe();
         }
     }
@@ -688,6 +696,7 @@ public class Program
                     if (confirmResult.ExpectedHashOverride != null)
                     {
                         manualExpectedHash = confirmResult.ExpectedHashOverride;
+                        activeExpectedHash = manualExpectedHash;
                     }
 
                     if (confirmResult.Action == ConfirmAction.Retry)
@@ -788,6 +797,7 @@ public class Program
             ?? SaveDirectoryResolver.Resolve(settings.SaveDirectory);
 
         ConsoleAppSettings effectiveSettings = settings;
+        ExpectedHashInfo? manualExpectedHash = null;
 
         if (isInteractive)
         {
@@ -820,12 +830,18 @@ public class Program
             }
 
             effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirm);
+            manualExpectedHash = confirm.ExpectedHashOverride;
         }
 
         SessionFlowOutcome outcome = await RunDownloadSessionAsync(
             prepareTaskAsync: async (service, ct) =>
             {
                 DownloadTask restored = await service.PrepareResumeTaskAsync(info.CheckpointFilePath, ct);
+                if (manualExpectedHash != null)
+                {
+                    restored.ExpectedHash = manualExpectedHash;
+                }
+
                 return (restored, null, null);
             },
             initialLogName: info.FileName,
@@ -1052,7 +1068,7 @@ public class Program
         bool saveLogEnabled = !string.Equals(settings.SaveDownloadLog?.Trim(), "never", StringComparison.OrdinalIgnoreCase);
 
         using var fileLogger = DownloadFileLogger.Create(initialLogName, saveLogEnabled);
-        using var screen = new DownloadSessionScreen(strings, settings.PerformanceBarStyle);
+        using var screen = new DownloadSessionScreen(strings, settings.PerformanceBarStyle, settings.TelemetryMode);
         using var loggerFactory = new ConsoleUILoggerFactory(
             screen,
             coreMinLevel: LogLevel.Warning,
@@ -1151,6 +1167,7 @@ public class Program
         int stealCount = 0;
         double maxSpeedBps = 0.0;
         long lastDownloadedBytes = task.DownloadBytes;
+        double lastProgressPercent = task.ProgressPercentage;
         string? stateTextOverride = null;
 
         var transferStopwatch = new Stopwatch();
@@ -1163,6 +1180,8 @@ public class Program
             int activeWorkers = downloadService.ActiveWorkers;
             (int completedChunks, int totalChunks) = downloadService.GetChunkProgress();
             string stateText = Volatile.Read(ref stateTextOverride) ?? strings.FormatDownloadState(downloadService.State);
+            DownloadTelemetrySnapshot downloadTelemetry = downloadService.GetTelemetrySnapshot();
+            SchedulerTelemetrySnapshot schedulerTelemetry = downloadService.GetSchedulerTelemetrySnapshot();
 
             screen.UpdateStatus(new SessionStatusInfo(
                 StateText: stateText,
@@ -1177,7 +1196,10 @@ public class Program
                 LastHttpStatusCode: downloadService.Diagnostics.LastHttpStatusCode,
                 SpeedLimitBytesPerSecond: downloadService.CurrentSpeedLimitBytesPerSecond,
                 HttpVersion: downloadService.Diagnostics.LastHttpVersion,
-                TlsInfo: downloadService.Diagnostics.LastTlsInfo));
+                TlsInfo: downloadService.Diagnostics.LastTlsInfo,
+                DownloadTelemetry: downloadTelemetry,
+                SchedulerTelemetry: schedulerTelemetry,
+                ProgressPercent: Volatile.Read(ref lastProgressPercent)));
         }
 
         void SetDownloadingActions()
@@ -1185,6 +1207,7 @@ public class Program
             screen.SetActions(
                 new HtopItem("P", strings.ActionPauseLabel, "pause"),
                 new HtopItem("L", strings.ActionSpeedLimitLabel, "speed_limit"),
+                new HtopItem("T", strings.ActionTelemetryModeLabel(screen.IsGeekTelemetryMode), "telemetry_mode"),
                 new HtopItem("C", strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", strings.ActionExpandLog, "expand"));
         }
@@ -1194,6 +1217,7 @@ public class Program
             screen.SetActions(
                 new HtopItem("P", strings.ActionResumeLabel, "pause"),
                 new HtopItem("L", strings.ActionSpeedLimitLabel, "speed_limit"),
+                new HtopItem("T", strings.ActionTelemetryModeLabel(screen.IsGeekTelemetryMode), "telemetry_mode"),
                 new HtopItem("B", strings.ActionBackKeepLabel, "back"),
                 new HtopItem("C", strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", strings.ActionExpandLog, "expand"));
@@ -1369,7 +1393,9 @@ public class Program
             }
 
             Interlocked.Exchange(ref lastDownloadedBytes, report.DownloadedBytes);
+            Volatile.Write(ref lastProgressPercent, report.ProgressPercentage);
             maxSpeedBps = Math.Max(maxSpeedBps, report.BytesPerSecond);
+            screen.AddSpeedSample(report.BytesPerSecond);
 
             TimeSpan totalTransferElapsed = TimeSpan.FromMilliseconds(priorElapsedMs) + transferStopwatch.Elapsed;
             string elapsedStr = totalTransferElapsed.TotalHours >= 1
@@ -1420,35 +1446,35 @@ public class Program
         int actionBusyFlag = 0;
         bool exitAfterPause = false;
 
-        long[] speedLimitPresets =
-        [
-            0L,
-            5L * 1024 * 1024,
-            10L * 1024 * 1024,
-            20L * 1024 * 1024,
-            50L * 1024 * 1024
-        ];
-
         void HandleSessionAction(string actionId)
         {
             if (string.Equals(actionId, "speed_limit", StringComparison.OrdinalIgnoreCase))
             {
-                long currentLimit = downloadService.CurrentSpeedLimitBytesPerSecond;
-                long nextLimit = 0L;
-                for (int i = 0; i < speedLimitPresets.Length; i++)
+                screen.OpenSpeedLimitPrompt(downloadService.CurrentSpeedLimitBytesPerSecond, nextLimit =>
                 {
-                    if (speedLimitPresets[i] > currentLimit)
-                    {
-                        nextLimit = speedLimitPresets[i];
-                        break;
-                    }
+                    downloadService.SetSpeedLimit(nextLimit);
+                    string notice = nextLimit > 0
+                        ? strings.SessionSpeedLimitChangedNotice(FileHelper.FormatSpeed(nextLimit))
+                        : strings.SessionSpeedLimitRemovedNotice;
+                    appLogger.LogInformation("{Notice}", notice);
+                    RefreshStatusBar();
+                });
+                return;
+            }
+
+            if (string.Equals(actionId, "telemetry_mode", StringComparison.OrdinalIgnoreCase))
+            {
+                bool isGeek = screen.ToggleTelemetryMode();
+                appLogger.LogInformation("{Notice}", strings.SessionTelemetryModeChangedNotice(isGeek));
+                if (downloadService.State == DownloadState.Paused)
+                {
+                    SetPausedActions();
+                }
+                else
+                {
+                    SetDownloadingActions();
                 }
 
-                downloadService.SetSpeedLimit(nextLimit);
-                string notice = nextLimit > 0
-                    ? strings.SessionSpeedLimitChangedNotice(FileHelper.FormatSpeed(nextLimit))
-                    : strings.SessionSpeedLimitRemovedNotice;
-                appLogger.LogInformation("{Notice}", notice);
                 RefreshStatusBar();
                 return;
             }
@@ -1522,7 +1548,7 @@ public class Program
         using var monitorCts = new CancellationTokenSource();
         SetDownloadingActions();
         RefreshStatusBar();
-        screen.UpdatePerformance(perfMonitor.Sample(Volatile.Read(ref lastDownloadedBytes)));
+        screen.UpdatePerformance(perfMonitor.Sample(Volatile.Read(ref lastDownloadedBytes), task.DestinationPath));
 
         // Background telemetry timer: 250ms status bar refresh, 1000ms performance bar sampling.
         // 后台遥测定时器：每 250ms 刷新状态栏，每 1000ms 采样系统性能栏。
@@ -1539,7 +1565,7 @@ public class Program
 
                     if (tick % 4 == 0)
                     {
-                        PerformanceSnapshot snap = perfMonitor.Sample(Volatile.Read(ref lastDownloadedBytes));
+                        PerformanceSnapshot snap = perfMonitor.Sample(Volatile.Read(ref lastDownloadedBytes), task.DestinationPath);
                         screen.UpdatePerformance(snap);
                     }
                 }
@@ -1684,7 +1710,7 @@ public class Program
 
             if (isInteractive)
             {
-                WaitEnterAndClear(strings);
+                WaitAnyKeyAndClear(strings);
             }
 
             return SessionFlowOutcome.ReturnHome;
@@ -1701,7 +1727,7 @@ public class Program
 
             if (isInteractive)
             {
-                WaitEnterAndClear(strings);
+                WaitAnyKeyAndClear(strings);
             }
 
             return SessionFlowOutcome.ReturnHome;
@@ -2095,7 +2121,7 @@ public class Program
 
         if (isInteractive)
         {
-            WaitEnterAndClear(strings);
+            WaitAnyKeyAndClear(strings);
         }
     }
 

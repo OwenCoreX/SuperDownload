@@ -41,7 +41,10 @@ namespace SuperDownload.ConsoleApp.UI
         int? LastHttpStatusCode,
         long SpeedLimitBytesPerSecond = 0,
         Version? HttpVersion = null,
-        TlsConnectionInfo? TlsInfo = null);
+        TlsConnectionInfo? TlsInfo = null,
+        DownloadTelemetrySnapshot? DownloadTelemetry = null,
+        SchedulerTelemetrySnapshot? SchedulerTelemetry = null,
+        double ProgressPercent = 0.0);
 
     /// <summary>
     /// Full-frame htop-style live download session screen with strict non-overlapping regions,
@@ -52,12 +55,15 @@ namespace SuperDownload.ConsoleApp.UI
     {
         private const int MaxLogEntries = 2000;
         private const int RepaintIntervalMs = 100; // <= 10 fps
+        private const int SpinnerIntervalMs = 250; // 4 fps subtle spinner
         private static readonly Rgb IdmDarkGreen = new(21, 128, 61);
         private static readonly Rgb IdmLightGreen = new(74, 222, 128);
+        private static readonly string[] SpinnerFrames = ["-", "\\", "|", "/"];
 
         private readonly ConsoleStrings _strings;
         private readonly string _performanceBarStyle;
         private readonly bool _isRedirected;
+        private readonly SpeedChartRenderer _speedChart = new();
 
         private readonly object _dataLock = new();
         private readonly object _lifecycleLock = new();
@@ -76,6 +82,15 @@ namespace SuperDownload.ConsoleApp.UI
         private PerformanceSnapshot _perfSnapshot;
         private SessionStatusInfo? _status;
         private HtopItem[] _actions;
+        private bool _geekTelemetryMode;
+
+        // Inline speed limit prompt state (rendered on the bottom action bar without clearing the screen).
+        private bool _speedLimitPromptActive;
+        private string _speedLimitInput = string.Empty;
+        private long _speedLimitCurrentBps;
+        private string? _speedLimitError;
+        private long _speedLimitErrorExpiresTick;
+        private Action<long>? _onSpeedLimitApply;
 
         private IReadOnlyList<HtopHitbox> _actionHitboxes = Array.Empty<HtopHitbox>();
         private int _actionBarStartRow = -1;
@@ -93,14 +108,19 @@ namespace SuperDownload.ConsoleApp.UI
 
         private int _lastWidth = -1;
         private int _lastHeight = -1;
+        private int _lastSpinnerFrame = -1;
         private string?[] _rowCache = Array.Empty<string?>();
 
         public event Action<string>? ActionInvoked;
 
-        public DownloadSessionScreen(ConsoleStrings strings, string performanceBarStyle = "htop")
+        public DownloadSessionScreen(
+            ConsoleStrings strings,
+            string performanceBarStyle = "htop",
+            string telemetryMode = "geek")
         {
             _strings = strings ?? throw new ArgumentNullException(nameof(strings));
             _performanceBarStyle = string.IsNullOrWhiteSpace(performanceBarStyle) ? "htop" : performanceBarStyle.Trim();
+            _geekTelemetryMode = !string.Equals(telemetryMode?.Trim(), "compact", StringComparison.OrdinalIgnoreCase);
             _isRedirected = Console.IsOutputRedirected;
 
             _actions =
@@ -109,6 +129,86 @@ namespace SuperDownload.ConsoleApp.UI
                 new HtopItem("C", _strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", _strings.ActionExpandLog, "expand")
             ];
+        }
+
+        public bool IsGeekTelemetryMode
+        {
+            get
+            {
+                lock (_dataLock)
+                {
+                    return _geekTelemetryMode;
+                }
+            }
+        }
+
+        public bool ToggleTelemetryMode()
+        {
+            bool next;
+            lock (_dataLock)
+            {
+                _geekTelemetryMode = !_geekTelemetryMode;
+                next = _geekTelemetryMode;
+            }
+
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+
+            return next;
+        }
+
+        public void SetTelemetryMode(string? mode)
+        {
+            bool next = !string.Equals(mode?.Trim(), "compact", StringComparison.OrdinalIgnoreCase);
+            lock (_dataLock)
+            {
+                _geekTelemetryMode = next;
+            }
+
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+        }
+
+        public void AddSpeedSample(double bytesPerSecond)
+        {
+            _speedChart.AddSample(bytesPerSecond);
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+        }
+
+        public void ResetSpeedChart()
+        {
+            _speedChart.Reset();
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+        }
+
+        public void OpenSpeedLimitPrompt(long currentLimitBytesPerSecond, Action<long> onApply)
+        {
+            if (_isRedirected)
+            {
+                return;
+            }
+
+            lock (_dataLock)
+            {
+                _speedLimitPromptActive = true;
+                _speedLimitInput = string.Empty;
+                _speedLimitCurrentBps = Math.Max(0L, currentLimitBytesPerSecond);
+                _speedLimitError = null;
+                _speedLimitErrorExpiresTick = 0;
+                _onSpeedLimitApply = onApply;
+            }
+
+            MarkDirty();
         }
 
         public void Start()
@@ -405,13 +505,30 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             bool wasDirty = Interlocked.Exchange(ref _dirty, 0) != 0;
-            if (!force && !wasDirty)
+            long nowTick = Environment.TickCount64;
+            int spinnerFrame = (int)(nowTick / SpinnerIntervalMs) % SpinnerFrames.Length;
+            bool shouldAnimateSpinner;
+            bool promptErrorExpired = false;
+            lock (_dataLock)
+            {
+                shouldAnimateSpinner = ShouldAnimateSpinner(_useIdmProgressBar, _idmProgressPercent, _idmTransferStatsSegments, _status);
+                if (_speedLimitPromptActive && _speedLimitError != null && _speedLimitErrorExpiresTick > 0 && nowTick >= _speedLimitErrorExpiresTick)
+                {
+                    _speedLimitError = null;
+                    _speedLimitErrorExpiresTick = 0;
+                    promptErrorExpired = true;
+                }
+            }
+
+            bool spinnerAdvanced = shouldAnimateSpinner && spinnerFrame != _lastSpinnerFrame;
+            if (!force && !wasDirty && !spinnerAdvanced && !promptErrorExpired)
             {
                 return;
             }
 
             lock (_renderLock)
             {
+                _lastSpinnerFrame = spinnerFrame;
                 if (Volatile.Read(ref _inLogViewer) != 0)
                 {
                     return;
@@ -448,6 +565,11 @@ namespace SuperDownload.ConsoleApp.UI
                 PerformanceSnapshot perfSnapshot;
                 SessionStatusInfo? status;
                 HtopItem[] actions;
+                bool geekMode;
+                bool promptActive;
+                string promptInput;
+                long promptCurrentLimit;
+                string? promptError;
                 lock (_dataLock)
                 {
                     header = _header;
@@ -459,6 +581,11 @@ namespace SuperDownload.ConsoleApp.UI
                     perfSnapshot = _perfSnapshot;
                     status = _status;
                     actions = _actions;
+                    geekMode = _geekTelemetryMode;
+                    promptActive = _speedLimitPromptActive;
+                    promptInput = _speedLimitInput;
+                    promptCurrentLimit = _speedLimitCurrentBps;
+                    promptError = _speedLimitError;
                 }
 
                 int safeBottomWidth = GetSafeRowWidth(width, height);
@@ -470,20 +597,52 @@ namespace SuperDownload.ConsoleApp.UI
                 int logStartRow = headerRowCount + (showTopSep ? 1 : 0);
 
                 // 2. Bottom Regions (computed bottom-up so nothing ever overlaps)
-                IReadOnlyList<IReadOnlyList<ColoredSegment>> actionRows = HtopBar.Layout(
-                    actions,
-                    safeBottomWidth,
-                    out IReadOnlyList<HtopHitbox> hitboxes);
+                IReadOnlyList<IReadOnlyList<ColoredSegment>> actionRows;
+                IReadOnlyList<HtopHitbox> hitboxes;
+                if (promptActive)
+                {
+                    actionRows = [BuildSpeedLimitPromptRow(promptInput, promptCurrentLimit, promptError, safeBottomWidth)];
+                    hitboxes = Array.Empty<HtopHitbox>();
+                }
+                else
+                {
+                    actionRows = HtopBar.Layout(actions, safeBottomWidth, out hitboxes);
+                }
+
                 int actionRowCount = Math.Min(Math.Max(1, actionRows.Count), 2);
 
-                IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = BuildStatusRows(status, width);
+                IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = geekMode
+                    ? BuildGeekStatusRows(status, width)
+                    : BuildStatusRows(status, width);
                 int statusRowCount = Math.Min(Math.Max(1, statusRows.Count), 2);
 
-                IReadOnlyList<IReadOnlyList<ColoredSegment>> perfRows = PerformanceMonitor.Render(
-                    perfSnapshot,
-                    _performanceBarStyle,
-                    width,
-                    _strings);
+                IReadOnlyList<IReadOnlyList<ColoredSegment>> perfRows;
+                if (geekMode)
+                {
+                    (_, double avgBps, double peakBps, _) = _speedChart.GetStats();
+                    string sparkline = _speedChart.RenderSparkline(width >= 110 ? 12 : 8);
+                    double? diskIoLatMs = status?.DownloadTelemetry is { DiskWriteLatencyMs: > 0.0 } dt
+                        ? dt.DiskWriteLatencyMs
+                        : null;
+                    perfRows = PerformanceMonitor.RenderGeek(
+                        perfSnapshot,
+                        _performanceBarStyle,
+                        width,
+                        _strings,
+                        diskIoLatencyMs: diskIoLatMs,
+                        netSparkline: sparkline,
+                        netAvgBps: avgBps,
+                        netPeakBps: peakBps);
+                }
+                else
+                {
+                    perfRows = PerformanceMonitor.Render(
+                        perfSnapshot,
+                        _performanceBarStyle,
+                        width,
+                        _strings);
+                }
+
                 int perfRowCount = Math.Min(Math.Max(1, perfRows.Count), 2);
 
                 bool showTransferStatsRow = useIdmProgressBar && idmTransferStats is { Count: > 0 };
@@ -518,7 +677,12 @@ namespace SuperDownload.ConsoleApp.UI
                     _actionHitboxes = hitboxes;
                 }
 
-                int logEndRowExclusive = showProgressSep ? progressSepRow : progressStartRow;
+                // 3. Docked Live Speed Chart directly above progressSepRow (auto-shrinks or hides on short terminals)
+                int middleEndRowExclusive = showProgressSep ? progressSepRow : progressStartRow;
+                int middleHeight = Math.Max(0, middleEndRowExclusive - logStartRow);
+                int chartRowCount = ComputeChartRowCount(middleHeight, width);
+                int chartStartRow = middleEndRowExclusive - chartRowCount;
+                int logEndRowExclusive = chartStartRow;
                 int logHeight = Math.Max(0, logEndRowExclusive - logStartRow);
 
                 // Render Region 1: Header + Top Separator
@@ -551,6 +715,25 @@ namespace SuperDownload.ConsoleApp.UI
                     }
                 }
 
+                // Render Region 2b: Docked Live Speed Chart (directly above progressSepRow)
+                if (chartRowCount > 0)
+                {
+                    IReadOnlyList<IReadOnlyList<ColoredSegment>> chartRows = _speedChart.RenderChart(width, chartRowCount, _strings);
+                    for (int i = 0; i < chartRowCount; i++)
+                    {
+                        int row = chartStartRow + i;
+                        if (row < 0 || row >= height)
+                        {
+                            continue;
+                        }
+
+                        IReadOnlyList<ColoredSegment> segs = i < chartRows.Count
+                            ? chartRows[i]
+                            : Array.Empty<ColoredSegment>();
+                        WriteDiffRow(row, segs, width, padRight: true, padBg: null, ellipsize: false);
+                    }
+                }
+
                 // Render Region 3: Separator + Optional Transfer Stats + Full-Width IDM Progress Bar (or legacy Progress Row)
                 if (showProgressSep && progressSepRow >= 0 && progressSepRow < height)
                 {
@@ -562,13 +745,22 @@ namespace SuperDownload.ConsoleApp.UI
                     int barRow = progressStartRow;
                     if (showTransferStatsRow && idmTransferStats != null && progressStartRow >= 0 && progressStartRow < height)
                     {
-                        WriteDiffRow(progressStartRow, idmTransferStats, width, padRight: true, padBg: null, ellipsize: true);
+                        IReadOnlyList<ColoredSegment> statsWithPct = BuildTransferStatsWithPercentSegments(
+                            idmProgressPercent,
+                            idmTransferStats,
+                            status?.StateText,
+                            spinnerFrame);
+                        WriteDiffRow(progressStartRow, statsWithPct, width, padRight: true, padBg: null, ellipsize: true);
                         barRow = progressStartRow + 1;
                     }
 
                     if (barRow >= 0 && barRow < height)
                     {
-                        IReadOnlyList<ColoredSegment> barSegs = BuildIdmProgressBarSegments(idmProgressPercent, idmWorkerBuckets, width);
+                        IReadOnlyList<ColoredSegment> barSegs = BuildIdmProgressBarSegments(
+                            idmProgressPercent,
+                            idmWorkerBuckets,
+                            width,
+                            includePercent: !showTransferStatsRow);
                         WriteDiffRow(barRow, barSegs, width, padRight: true, padBg: null, ellipsize: false);
                     }
                 }
@@ -1031,18 +1223,453 @@ namespace SuperDownload.ConsoleApp.UI
             return trimmed;
         }
 
+        private static bool IsPausedState(string? stateText)
+        {
+            if (string.IsNullOrWhiteSpace(stateText))
+            {
+                return false;
+            }
+
+            return stateText.Contains("Paused", StringComparison.OrdinalIgnoreCase)
+                || stateText.Contains("暂停", StringComparison.Ordinal);
+        }
+
+        private static bool ShouldAnimateSpinner(
+            bool useIdmProgressBar,
+            double progressPercent,
+            IReadOnlyList<ColoredSegment>? transferStats,
+            SessionStatusInfo? status)
+        {
+            return useIdmProgressBar
+                && transferStats is { Count: > 0 }
+                && ClampProgressPercent(progressPercent) < 100.0
+                && !IsPausedState(status?.StateText);
+        }
+
+        private static ColoredSegment BuildSpinnerSegment(double clampedPercent, string? stateText, int spinnerFrame)
+        {
+            if (clampedPercent >= 100.0)
+            {
+                return new ColoredSegment("✓", Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green);
+            }
+
+            if (IsPausedState(stateText))
+            {
+                return new ColoredSegment("‖", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow);
+            }
+
+            int idx = ((spinnerFrame % SpinnerFrames.Length) + SpinnerFrames.Length) % SpinnerFrames.Length;
+            return new ColoredSegment(SpinnerFrames[idx], Fg: UIColors.Gray, Bold: false, FallbackFg: ConsoleColor.Gray);
+        }
+
+        private static int ComputeChartRowCount(int middleHeight, int width)
+        {
+            if (width < 28 || middleHeight < 5)
+            {
+                return 0;
+            }
+
+            if (middleHeight >= 10)
+            {
+                return 6; // 1 header + 5 bar rows
+            }
+
+            if (middleHeight >= 7)
+            {
+                return 5; // 1 header + 4 bar rows
+            }
+
+            return 3; // Auto-shrink: 1 header + 2 bar rows
+        }
+
+        private IReadOnlyList<ColoredSegment> BuildSpeedLimitPromptRow(
+            string inputText,
+            long currentLimitBps,
+            string? errorText,
+            int width)
+        {
+            string curLabel = currentLimitBps > 0
+                ? FileHelper.FormatSpeed(currentLimitBps)
+                : (_strings.IsZhCn ? "不限速" : "Unlimited");
+
+            var segments = new List<ColoredSegment>(9)
+            {
+                new(" L ", Fg: UIColors.HtopBlack, Bg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Black, FallbackBg: ConsoleColor.Yellow),
+                new($" [{curLabel}] ", Fg: UIColors.Gray, Bold: false, FallbackFg: ConsoleColor.Gray),
+                new(_strings.SpeedLimitPromptLabel, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                new(inputText, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White),
+                new("█", Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow)
+            };
+
+            if (!string.IsNullOrWhiteSpace(errorText))
+            {
+                segments.Add(new ColoredSegment(
+                    "  ✗ " + _strings.SpeedLimitInvalidInput(errorText),
+                    Fg: UIColors.Red,
+                    Bold: true,
+                    FallbackFg: ConsoleColor.Red));
+            }
+            else if (width >= 72)
+            {
+                string hint = _strings.IsZhCn ? "  [Enter]应用 [Esc]取消" : "  [Enter]Apply [Esc]Cancel";
+                segments.Add(new ColoredSegment(hint, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+            }
+
+            return segments;
+        }
+
+        private IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildGeekStatusRows(SessionStatusInfo? status, int width)
+        {
+            if (status == null)
+            {
+                return BuildStatusRows(null, width);
+            }
+
+            Rgb stateColor = ResolveStateColor(status.StateText);
+            SchedulerTelemetrySnapshot? sched = status.SchedulerTelemetry;
+            DownloadTelemetrySnapshot? dt = status.DownloadTelemetry;
+
+            // --- Status Row 1 ---
+            // State Thr(Act) [Adaptive phase/cap] Idle Steals Chunks │ W: min~max/s (+ Slow: #id (rem) when >= 90%)
+            var row1Groups = new List<IReadOnlyList<ColoredSegment>>(8)
+            {
+                new ColoredSegment[]
+                {
+                    new($"{_strings.StatusState}: ", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                    new(status.StateText, Fg: stateColor, Bold: true, FallbackFg: AnsiWriter.ApproximateConsoleColor(stateColor))
+                }
+            };
+
+            var thrGroup = new List<ColoredSegment>(4)
+            {
+                new($"{_strings.StatusThreadsActive}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                new(
+                    string.Format(CultureInfo.InvariantCulture, "{0}({1})", status.TotalWorkers, status.ActiveWorkers),
+                    Fg: UIColors.White,
+                    FallbackFg: ConsoleColor.White)
+            };
+
+            if (sched != null && sched.AdaptivePhase != AdaptiveScalingPhase.Disabled)
+            {
+                (string phaseTag, Rgb phaseColor, ConsoleColor phaseFallback) = sched.AdaptivePhase switch
+                {
+                    AdaptiveScalingPhase.SlowStart => ("SS", UIColors.Yellow, ConsoleColor.Yellow),
+                    AdaptiveScalingPhase.Probing => ("Probe", UIColors.HtopCyan, ConsoleColor.Cyan),
+                    AdaptiveScalingPhase.Locked => ("Lock", UIColors.BrightGreen, ConsoleColor.Green),
+                    AdaptiveScalingPhase.Throttled => ("Throt", UIColors.Orange, ConsoleColor.DarkYellow),
+                    _ => ("Auto", UIColors.Gray, ConsoleColor.Gray)
+                };
+                thrGroup.Add(new ColoredSegment(
+                    string.Format(CultureInfo.InvariantCulture, " [{0} {1}/{2}]", phaseTag, sched.EffectiveMaxWorkers, sched.MaxAdaptiveWorkers),
+                    Fg: phaseColor,
+                    Bold: false,
+                    FallbackFg: phaseFallback));
+            }
+
+            row1Groups.Add(thrGroup);
+
+            row1Groups.Add(
+            [
+                new ColoredSegment($"{_strings.StatusIdleShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment(status.IdleWorkers.ToString(CultureInfo.InvariantCulture), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+            ]);
+
+            row1Groups.Add(
+            [
+                new ColoredSegment($"{_strings.StatusStealsShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment(
+                    status.StealCount.ToString(CultureInfo.InvariantCulture),
+                    Fg: status.StealCount > 0 ? UIColors.Yellow : UIColors.Gray,
+                    FallbackFg: status.StealCount > 0 ? ConsoleColor.Yellow : ConsoleColor.Gray)
+            ]);
+
+            row1Groups.Add(
+            [
+                new ColoredSegment($"{_strings.StatusChunks}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment(
+                    string.Format(CultureInfo.InvariantCulture, "{0}/{1}", status.CompletedChunks, status.TotalChunks),
+                    Fg: UIColors.BrightGreen,
+                    FallbackFg: ConsoleColor.Green)
+            ]);
+
+            if (status.SpeedLimitBytesPerSecond > 0)
+            {
+                row1Groups.Add(
+                [
+                    new ColoredSegment(
+                        _strings.StatusSpeedLimitTag(FileHelper.FormatSpeed(status.SpeedLimitBytesPerSecond)),
+                        Fg: UIColors.Yellow,
+                        Bold: true,
+                        FallbackFg: ConsoleColor.Yellow)
+                ]);
+            }
+
+            if (sched != null && (sched.FastestWorkerBps > 0.0 || sched.SlowestWorkerBps > 0.0))
+            {
+                row1Groups.Add(
+                [
+                    new ColoredSegment("W: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(
+                        $"{PerformanceMonitor.FormatCompactRate(sched.SlowestWorkerBps)}~{PerformanceMonitor.FormatCompactRate(sched.FastestWorkerBps)}",
+                        Fg: UIColors.White,
+                        FallbackFg: ConsoleColor.White)
+                ]);
+            }
+
+            if (status.ProgressPercent >= 90.0 && sched?.SlowestActiveChunkIndex is int slowChunkIdx)
+            {
+                string remText = PerformanceMonitor.FormatCompactBytes(Math.Max(0L, sched.SlowestActiveChunkRemainingBytes));
+                row1Groups.Add(
+                [
+                    new ColoredSegment(
+                        string.Format(CultureInfo.InvariantCulture, "Slow: #{0} ({1})", slowChunkIdx, remText),
+                        Fg: UIColors.Orange,
+                        Bold: true,
+                        FallbackFg: ConsoleColor.DarkYellow)
+                ]);
+            }
+
+            // --- Status Row 2 ---
+            // Conn: act/tot (Reuse%) RTT: Xms (±Yms) │ IP/CDN Route │ Retry: N (breakdown) │ ChanQ: Q │ HMAC/Integrity │ HTTP │ TLS
+            var row2Groups = new List<IReadOnlyList<ColoredSegment>>(10);
+
+            if (dt != null)
+            {
+                string connText = dt.TotalRequests > 0
+                    ? string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0}/{1} ({2:F0}%)",
+                        dt.NewConnections,
+                        dt.TotalRequests,
+                        Math.Clamp(dt.ConnectionReuseRate, 0.0, 100.0))
+                    : "0/0";
+                row2Groups.Add(
+                [
+                    new ColoredSegment("Conn: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(connText, Fg: UIColors.White, FallbackFg: ConsoleColor.White)
+                ]);
+
+                if (dt.RttMs > 0.0)
+                {
+                    string rttText = dt.JitterMs > 0.0
+                        ? string.Format(CultureInfo.InvariantCulture, "{0:F0}ms (±{1:F0}ms)", dt.RttMs, dt.JitterMs)
+                        : string.Format(CultureInfo.InvariantCulture, "{0:F0}ms", dt.RttMs);
+                    row2Groups.Add(
+                    [
+                        new ColoredSegment("RTT: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                        new ColoredSegment(rttText, Fg: dt.RttMs >= 250.0 ? UIColors.Yellow : UIColors.BrightGreen, FallbackFg: dt.RttMs >= 250.0 ? ConsoleColor.Yellow : ConsoleColor.Green)
+                    ]);
+                }
+
+                string routeSummary = FormatEndpointRoute(dt);
+                if (!string.IsNullOrEmpty(routeSummary))
+                {
+                    row2Groups.Add(
+                    [
+                        new ColoredSegment(routeSummary, Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+                    ]);
+                }
+
+                // Retry breakdown: gray if 0, yellow/red if >0
+                (string retryValue, Rgb retryFg, ConsoleColor retryFallback) = FormatRetrySummary(dt);
+                row2Groups.Add(
+                [
+                    new ColoredSegment("Retry: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(retryValue, Fg: retryFg, Bold: dt.TotalRetryCount > 0, FallbackFg: retryFallback)
+                ]);
+            }
+
+            if (sched != null)
+            {
+                row2Groups.Add(
+                [
+                    new ColoredSegment("ChanQ: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(sched.QueuedChunkCount.ToString(CultureInfo.InvariantCulture), Fg: UIColors.White, FallbackFg: ConsoleColor.White)
+                ]);
+            }
+
+            if (!string.IsNullOrWhiteSpace(dt?.IntegrityBadge))
+            {
+                string badge = dt.IntegrityBadge.Trim();
+                (Rgb badgeColor, ConsoleColor badgeFallback) = badge.Contains("Mismatch", StringComparison.OrdinalIgnoreCase)
+                    ? (UIColors.Red, ConsoleColor.Red)
+                    : badge.Contains("Pending", StringComparison.OrdinalIgnoreCase)
+                        ? (UIColors.Yellow, ConsoleColor.Yellow)
+                        : (UIColors.BrightGreen, ConsoleColor.Green);
+
+                row2Groups.Add(
+                [
+                    new ColoredSegment(badge, Fg: badgeColor, Bold: false, FallbackFg: badgeFallback)
+                ]);
+            }
+
+            if (status.LastHttpStatusCode.HasValue)
+            {
+                int code = status.LastHttpStatusCode.Value;
+                (Rgb fg, ConsoleColor fallback) = ResolveHttpStatusColor(code);
+                string httpText = status.HttpVersion != null
+                    ? $"{FormatHttpStatus(code)} {FormatHttpVersion(status.HttpVersion)}"
+                    : FormatHttpStatus(code);
+                row2Groups.Add(
+                [
+                    new ColoredSegment(httpText, Fg: fg, Bold: true, FallbackFg: fallback)
+                ]);
+            }
+            else if (status.HttpVersion != null)
+            {
+                row2Groups.Add(
+                [
+                    new ColoredSegment(FormatHttpVersion(status.HttpVersion), Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)
+                ]);
+            }
+
+            string? tlsLabel = FormatTlsInfo(status.TlsInfo, status.HttpVersion, out Rgb tlsColor, out ConsoleColor tlsFallback);
+            if (!string.IsNullOrEmpty(tlsLabel))
+            {
+                row2Groups.Add(
+                [
+                    new ColoredSegment(tlsLabel, Fg: tlsColor, Bold: false, FallbackFg: tlsFallback)
+                ]);
+            }
+
+            var row1Sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+            var row2Sep = new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+
+            return
+            [
+                FitGroupsToSingleRow(row1Groups, width, row1Sep),
+                FitGroupsToSingleRow(row2Groups, width, row2Sep)
+            ];
+        }
+
+        private static string FormatEndpointRoute(DownloadTelemetrySnapshot dt)
+        {
+            string route = string.IsNullOrWhiteSpace(dt.RouteLabel) ? "Direct" : dt.RouteLabel.Trim();
+            bool hasIp = !string.IsNullOrWhiteSpace(dt.RemoteIp);
+            bool hasCdn = !string.IsNullOrWhiteSpace(dt.ServerOrCdnHint);
+
+            if (hasIp && hasCdn)
+            {
+                return $"{dt.RemoteIp} ({dt.ServerOrCdnHint}) {route}";
+            }
+
+            if (hasIp)
+            {
+                return $"{dt.RemoteIp} {route}";
+            }
+
+            if (hasCdn)
+            {
+                return $"{dt.ServerOrCdnHint} {route}";
+            }
+
+            return route;
+        }
+
+        private static (string Text, Rgb Fg, ConsoleColor Fallback) FormatRetrySummary(DownloadTelemetrySnapshot dt)
+        {
+            if (dt.TotalRetryCount <= 0)
+            {
+                return ("0", UIColors.Gray, ConsoleColor.Gray);
+            }
+
+            var parts = new List<string>(5);
+            if (dt.Retry429Count > 0) parts.Add($"429:{dt.Retry429Count}");
+            if (dt.Retry503Count > 0) parts.Add($"503:{dt.Retry503Count}");
+            if (dt.RetryTimeoutCount > 0) parts.Add($"TO:{dt.RetryTimeoutCount}");
+            if (dt.RetryResetCount > 0) parts.Add($"RST:{dt.RetryResetCount}");
+            if (dt.RetryOtherCount > 0) parts.Add($"Oth:{dt.RetryOtherCount}");
+
+            string text = parts.Count > 0
+                ? string.Format(CultureInfo.InvariantCulture, "{0} ({1})", dt.TotalRetryCount, string.Join(' ', parts))
+                : dt.TotalRetryCount.ToString(CultureInfo.InvariantCulture);
+
+            bool isSevere = dt.Retry429Count > 0 || dt.Retry503Count > 0 || dt.TotalRetryCount >= 5;
+            return isSevere
+                ? (text, UIColors.Red, ConsoleColor.Red)
+                : (text, UIColors.Yellow, ConsoleColor.Yellow);
+        }
+
+        private static IReadOnlyList<ColoredSegment> FitGroupsToSingleRow(
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> groups,
+            int width,
+            ColoredSegment separator)
+        {
+            var row = new List<ColoredSegment>(24);
+            int currentWidth = 0;
+            int sepWidth = TextWidth.Measure(separator.Text);
+
+            for (int i = 0; i < groups.Count; i++)
+            {
+                IReadOnlyList<ColoredSegment> group = groups[i];
+                int groupWidth = MeasureSegments(group);
+                int needed = currentWidth > 0 ? sepWidth + groupWidth : groupWidth;
+
+                if (currentWidth > 0 && currentWidth + needed > width)
+                {
+                    break;
+                }
+
+                if (currentWidth > 0)
+                {
+                    row.Add(separator);
+                    currentWidth += sepWidth;
+                }
+
+                for (int s = 0; s < group.Count; s++)
+                {
+                    row.Add(group[s]);
+                }
+
+                currentWidth += groupWidth;
+            }
+
+            return row;
+        }
+
+        private static IReadOnlyList<ColoredSegment> BuildTransferStatsWithPercentSegments(
+            double progressPercent,
+            IReadOnlyList<ColoredSegment> transferStats,
+            string? stateText,
+            int spinnerFrame)
+        {
+            double clamped = ClampProgressPercent(progressPercent);
+            string pctText = string.Format(CultureInfo.InvariantCulture, " {0:F1}%", clamped);
+            var segments = new List<ColoredSegment>(transferStats.Count + 3)
+            {
+                BuildSpinnerSegment(clamped, stateText, spinnerFrame),
+                new(pctText, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White),
+                new(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+            };
+
+            for (int i = 0; i < transferStats.Count; i++)
+            {
+                segments.Add(transferStats[i]);
+            }
+
+            return segments;
+        }
+
+        private static double ClampProgressPercent(double progressPercent)
+        {
+            return double.IsNaN(progressPercent) || double.IsInfinity(progressPercent)
+                ? 0.0
+                : Math.Clamp(progressPercent, 0.0, 100.0);
+        }
+
         private static IReadOnlyList<ColoredSegment> BuildIdmProgressBarSegments(
             double progressPercent,
             byte[]? workerBuckets,
-            int width)
+            int width,
+            bool includePercent = false)
         {
-            double clamped = double.IsNaN(progressPercent) || double.IsInfinity(progressPercent)
-                ? 0.0
-                : Math.Clamp(progressPercent, 0.0, 100.0);
+            double clamped = ClampProgressPercent(progressPercent);
 
-            string pctText = string.Format(CultureInfo.InvariantCulture, "{0,5:F1}%", clamped);
-            int pctWidth = TextWidth.Measure(pctText);
-            int barCols = Math.Max(4, width - pctWidth - 3); // '[' + bar + ']' + ' ' + pctText
+            string? pctText = includePercent
+                ? string.Format(CultureInfo.InvariantCulture, "{0,5:F1}%", clamped)
+                : null;
+            int pctSuffixWidth = pctText != null ? TextWidth.Measure(pctText) + 1 : 0; // ' ' + pctText
+            int barCols = Math.Max(4, width - pctSuffixWidth - 2); // '[' + bar + ']' (+ optional ' ' + pctText)
 
             var segments = new List<ColoredSegment>(16)
             {
@@ -1109,7 +1736,11 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             segments.Add(new ColoredSegment("]", Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White));
-            segments.Add(new ColoredSegment(" " + pctText, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White));
+            if (pctText != null)
+            {
+                segments.Add(new ColoredSegment(" " + pctText, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White));
+            }
+
             return segments;
         }
 
@@ -1325,6 +1956,70 @@ namespace SuperDownload.ConsoleApp.UI
                 return;
             }
 
+            // Handle inline speed limit prompt input without clearing the live screen.
+            bool promptHandled = false;
+            Action<long>? applyCallback = null;
+            long appliedBps = 0;
+
+            lock (_dataLock)
+            {
+                if (_speedLimitPromptActive)
+                {
+                    promptHandled = true;
+                    if (evt.ConsoleKey == ConsoleKey.Escape || (evt.Ctrl && evt.ConsoleKey == ConsoleKey.C))
+                    {
+                        _speedLimitPromptActive = false;
+                        _speedLimitInput = string.Empty;
+                        _speedLimitError = null;
+                        _speedLimitErrorExpiresTick = 0;
+                        _onSpeedLimitApply = null;
+                    }
+                    else if (evt.ConsoleKey == ConsoleKey.Enter)
+                    {
+                        if (SpeedLimitParser.TryParse(_speedLimitInput, out long parsedBps, out string? parseError))
+                        {
+                            applyCallback = _onSpeedLimitApply;
+                            appliedBps = parsedBps;
+                            _speedLimitPromptActive = false;
+                            _speedLimitInput = string.Empty;
+                            _speedLimitError = null;
+                            _speedLimitErrorExpiresTick = 0;
+                            _onSpeedLimitApply = null;
+                        }
+                        else
+                        {
+                            _speedLimitError = parseError ?? (_strings.IsZhCn ? "格式无效" : "Invalid format");
+                            _speedLimitErrorExpiresTick = Environment.TickCount64 + 3500;
+                        }
+                    }
+                    else if (evt.ConsoleKey == ConsoleKey.Backspace)
+                    {
+                        if (_speedLimitInput.Length > 0)
+                        {
+                            _speedLimitInput = _speedLimitInput[..^1];
+                        }
+
+                        _speedLimitError = null;
+                        _speedLimitErrorExpiresTick = 0;
+                    }
+                    else if (!evt.Ctrl && !evt.Alt &&
+                             evt.UnicodeChar >= 0x20 && evt.UnicodeChar != 0x7F &&
+                             _speedLimitInput.Length < 32)
+                    {
+                        _speedLimitInput += evt.UnicodeChar;
+                        _speedLimitError = null;
+                        _speedLimitErrorExpiresTick = 0;
+                    }
+                }
+            }
+
+            if (promptHandled)
+            {
+                MarkDirty();
+                applyCallback?.Invoke(appliedBps);
+                return;
+            }
+
             HtopItem[] actions;
             lock (_dataLock)
             {
@@ -1332,11 +2027,17 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             string? matchedActionId = MatchActionByKey(actions, evt);
-            if (matchedActionId == null &&
-                !evt.Ctrl && !evt.Alt &&
-                (evt.ConsoleKey == ConsoleKey.L || char.ToUpperInvariant(evt.UnicodeChar) == 'L'))
+            if (matchedActionId == null && !evt.Ctrl && !evt.Alt)
             {
-                matchedActionId = "speed_limit";
+                char upper = char.ToUpperInvariant(evt.UnicodeChar);
+                if (evt.ConsoleKey == ConsoleKey.L || upper == 'L')
+                {
+                    matchedActionId = "speed_limit";
+                }
+                else if (evt.ConsoleKey == ConsoleKey.T || upper == 'T')
+                {
+                    matchedActionId = "telemetry_mode";
+                }
             }
 
             if (matchedActionId == null)
