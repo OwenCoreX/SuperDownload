@@ -441,6 +441,45 @@ namespace SuperDownload.Core.Engine
         }
 
         /// <summary>
+        /// Finds the active chunk with the largest remaining byte count (tail straggler) for scheduler telemetry.
+        /// 查找当前活跃分块中剩余字节最多的慢速尾块，用于调度器遥测展示。
+        /// </summary>
+        public (int? ChunkIndex, long RemainingBytes) GetSlowestActiveChunkSnapshot()
+        {
+            if (_activeChunks.IsEmpty)
+            {
+                return (null, 0L);
+            }
+
+            int? slowestIndex = null;
+            long maxRemaining = -1;
+            long oldestStart = long.MaxValue;
+
+            foreach (var entry in _activeChunks.Values)
+            {
+                if (entry.IsUnregistered)
+                {
+                    continue;
+                }
+
+                long remaining = entry.Chunk.GetRemainingBytesSnapshot();
+                if (remaining <= 0)
+                {
+                    continue;
+                }
+
+                if (remaining > maxRemaining || (remaining == maxRemaining && entry.StartedTimestamp < oldestStart))
+                {
+                    maxRemaining = remaining;
+                    oldestStart = entry.StartedTimestamp;
+                    slowestIndex = entry.Chunk.Index;
+                }
+            }
+
+            return slowestIndex.HasValue ? (slowestIndex, maxRemaining) : (null, 0L);
+        }
+
+        /// <summary>
         /// Releases an active hedged attempt count and disposes the race CTS if the chunk has already unregistered.
         /// 释放对冲竞速计数，并在原分块已注销时安全释放竞速 CTS。
         /// </summary>

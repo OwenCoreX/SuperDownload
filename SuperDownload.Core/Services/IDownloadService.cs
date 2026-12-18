@@ -190,6 +190,18 @@ namespace SuperDownload.Core.Services
         IReadOnlyList<WorkerStatistics> GetWorkerStatistics();
 
         /// <summary>
+        /// Returns an immutable snapshot of network, retry breakdown, disk write latency, and integrity telemetry.
+        /// 返回网络延迟、重试分类、磁盘写入延迟与完整性校验遥测的不可变快照。
+        /// </summary>
+        DownloadTelemetrySnapshot GetTelemetrySnapshot();
+
+        /// <summary>
+        /// Returns an immutable snapshot of scheduler queue depth, active buffer usage, worker throughput extremes, and adaptive scaling state.
+        /// 返回调度器队列深度、缓冲区占用、Worker 极值速率与自适应扩容状态的不可变快照。
+        /// </summary>
+        SchedulerTelemetrySnapshot GetSchedulerTelemetrySnapshot();
+
+        /// <summary>
         /// Projects the current download progress across <paramref name="bucketCount"/> equal byte-range buckets for IDM-style worker-segmented progress bars.
         /// 将当前下载进度映射到 <paramref name="bucketCount"/> 个等宽字节桶中，供 IDM 风格多 Worker 分色进度条渲染。
         /// Each bucket value is: 0 = not downloaded, 1 = odd worker ID, 2 = even worker ID.

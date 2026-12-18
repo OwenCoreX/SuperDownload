@@ -245,5 +245,23 @@ namespace SuperDownload.Core.Models
         /// 当响应头或 URL 未提供预期哈希时，是否自动探测伴随校验文件（如 .sha256、SHA256SUMS）。
         /// </summary>
         public bool AutoProbeCompanionHash { get; init; } = true;
+
+        /// <summary>
+        /// Whether to enable adaptive worker probing above <see cref="MaxDegreeOfParallelism"/> when throughput scales cleanly.
+        /// 是否启用自适应并发探测：在带宽未饱和且无服务端限流时动态试探更高并发数。
+        /// </summary>
+        public bool EnableAdaptiveWorkers { get; init; } = true;
+
+        /// <summary>
+        /// Upper bound for adaptive worker scaling (default: 128, clamped to 1..256).
+        /// 自适应并发扩张的最大 Worker 上限（默认 128，自动钳制在 1..256 范围内）。
+        /// </summary>
+        public int MaxAdaptiveWorkers { get; init; } = 128;
+
+        /// <summary>
+        /// Minimum configured <see cref="MaxDegreeOfParallelism"/> required to activate 75% slow-start ramp-up (default: 16).
+        /// 触发 75% 慢启动爬坡的最小配置并发阈值（默认 16）。
+        /// </summary>
+        public int SlowStartWorkerThreshold { get; init; } = 16;
     }
 }

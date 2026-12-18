@@ -86,6 +86,18 @@ public sealed class DownloadEngine : IDisposable
     public int ActiveWorkers => _scheduler.ActiveWorkers;
 
     /// <summary>
+    /// Returns an immutable snapshot of network, retry, disk latency, and integrity telemetry.
+    /// 返回网络、重试分类、磁盘写延迟与完整性校验遥测的不可变快照。
+    /// </summary>
+    public DownloadTelemetrySnapshot GetTelemetrySnapshot() => _diagnostics.GetTelemetrySnapshot();
+
+    /// <summary>
+    /// Returns an immutable snapshot of scheduler queue, buffer, worker throughput extremes, and adaptive scaling state.
+    /// 返回调度器队列、缓冲区、Worker 极值速率与自适应扩容状态的不可变快照。
+    /// </summary>
+    public SchedulerTelemetrySnapshot GetSchedulerTelemetrySnapshot() => _scheduler.GetSchedulerTelemetrySnapshot();
+
+    /// <summary>
     /// Returns a snapshot of per-worker download and work-stealing statistics for the current/last task.
     /// 返回当前或最近一次任务中所有 Worker 的下载与工作窃取统计快照。
     /// </summary>
@@ -139,6 +151,7 @@ public sealed class DownloadEngine : IDisposable
         {
             _scheduler.ResetWorkerMetrics();
             _diagnostics.Reset();
+            ApplyInitialIntegrityBadge(task);
             _lastMetricsTaskId = task.Id;
         }
 
@@ -604,9 +617,16 @@ public sealed class DownloadEngine : IDisposable
         {
             while (await _metricsTimer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
-                EmitProgressSnapshot(task, progress);
+                double sampledSpeed = EmitProgressSnapshot(task, progress);
 
                 long currentBytes = task.DownloadBytes;
+                if (task.State == DownloadState.Downloading && task.UsedMultiThread)
+                {
+                    long remainingBytes = task.TotalBytes > 0
+                        ? Math.Max(0L, task.TotalBytes - currentBytes)
+                        : 0L;
+                    _scheduler.TickAdaptiveController(sampledSpeed, remainingBytes);
+                }
                 if (currentBytes > lastObservedBytes)
                 {
                     lastObservedBytes = currentBytes;
@@ -676,7 +696,7 @@ public sealed class DownloadEngine : IDisposable
         }
     }
 
-    private void EmitProgressSnapshot(DownloadTask task, IProgress<DownloadReport>? progress)
+    private double EmitProgressSnapshot(DownloadTask task, IProgress<DownloadReport>? progress)
     {
         long downloadedBytes = task.DownloadBytes;
         double sampledSpeed = task.SpeedTracker.SampleSpeed(
@@ -704,6 +724,23 @@ public sealed class DownloadEngine : IDisposable
 
         ProgressChanged?.Invoke(this, report);
         progress?.Report(report);
+        return sampledSpeed;
+    }
+
+    private void ApplyInitialIntegrityBadge(DownloadTask task)
+    {
+        if (task.IsResumedTask && task.ExpectedHash != null)
+        {
+            _diagnostics.ObserveIntegrityBadge($"HMAC: OK | {task.ExpectedHash.Algorithm}: Pending");
+        }
+        else if (task.IsResumedTask)
+        {
+            _diagnostics.ObserveIntegrityBadge("HMAC: OK");
+        }
+        else if (task.ExpectedHash != null)
+        {
+            _diagnostics.ObserveIntegrityBadge($"{task.ExpectedHash.Algorithm}: Pending");
+        }
     }
 
     private static DiagnosticKind ClassifyEngineFailureKind(Exception ex)

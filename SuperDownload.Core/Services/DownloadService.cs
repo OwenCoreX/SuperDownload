@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -340,6 +342,11 @@ namespace SuperDownload.Core.Services
                 task.SupportsRange,
                 task.Chunks.Count);
 
+            if (task.ExpectedHash != null)
+            {
+                _diagnostics.ObserveIntegrityBadge($"{task.ExpectedHash.Algorithm}: Pending");
+            }
+
             return Task.FromResult(task);
         }
 
@@ -353,6 +360,9 @@ namespace SuperDownload.Core.Services
             // Verify HMAC-SHA256 integrity and structural validity before allowing resume.
             // 在允许断点续传前执行 HMAC-SHA256 防篡改校验与结构一致性检查。
             DownloadTask task = DownloadCheckpointManager.LoadAndVerifyTask(checkpointFilePath);
+            _diagnostics.ObserveIntegrityBadge(task.ExpectedHash != null
+                ? $"HMAC: OK | {task.ExpectedHash.Algorithm}: Pending"
+                : "HMAC: OK");
 
             _logger.LogInformation(
                 "Verified and loaded resumable task {TaskId}: {FileName} ({Downloaded}/{Total}).",
@@ -393,20 +403,49 @@ namespace SuperDownload.Core.Services
             return _engine.CancelAsync(deletePartialFiles);
         }
 
-        public Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default)
+        public async Task<string> ComputeSha256Async(string filePath, CancellationToken cancellationToken = default)
         {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
-            return FileHelper.ComputeSha256Async(filePath, cancellationToken);
+            string hash = await FileHelper.ComputeSha256Async(filePath, cancellationToken).ConfigureAwait(false);
+            var expected = CurrentTask?.ExpectedHash;
+            if (expected != null && string.Equals(expected.Algorithm, "SHA256", StringComparison.OrdinalIgnoreCase))
+            {
+                bool ok = string.Equals(hash, expected.HexValue, StringComparison.OrdinalIgnoreCase);
+                _diagnostics.ObserveIntegrityBadge(ok ? "SHA256: OK" : "SHA256: Mismatch");
+            }
+            else
+            {
+                _diagnostics.ObserveIntegrityBadge("SHA256: OK");
+            }
+
+            return hash;
         }
 
-        public Task<IReadOnlyList<HashResult>> ComputeHashesAsync(
+        public async Task<IReadOnlyList<HashResult>> ComputeHashesAsync(
             string filePath,
             IReadOnlyList<string> algorithms,
             IProgress<double>? progress = null,
             CancellationToken cancellationToken = default)
         {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
-            return MultiHashCalculator.ComputeAsync(filePath, algorithms, progress, cancellationToken);
+            IReadOnlyList<HashResult> results = await MultiHashCalculator.ComputeAsync(filePath, algorithms, progress, cancellationToken).ConfigureAwait(false);
+
+            var expected = CurrentTask?.ExpectedHash;
+            if (expected != null)
+            {
+                var matched = results.FirstOrDefault(r => string.Equals(r.Algorithm, expected.Algorithm, StringComparison.OrdinalIgnoreCase));
+                if (matched != null && !string.IsNullOrEmpty(matched.Hex))
+                {
+                    bool ok = string.Equals(matched.Hex, expected.HexValue, StringComparison.OrdinalIgnoreCase);
+                    _diagnostics.ObserveIntegrityBadge(ok ? $"{expected.Algorithm}: OK" : $"{expected.Algorithm}: Mismatch");
+                }
+            }
+            else if (results.Count > 0)
+            {
+                _diagnostics.ObserveIntegrityBadge($"{results[0].Algorithm}: OK");
+            }
+
+            return results;
         }
 
         public (int Completed, int Total) GetChunkProgress()
@@ -435,6 +474,18 @@ namespace SuperDownload.Core.Services
         {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
             return _engine.GetWorkerStatistics();
+        }
+
+        public DownloadTelemetrySnapshot GetTelemetrySnapshot()
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            return _diagnostics.GetTelemetrySnapshot();
+        }
+
+        public SchedulerTelemetrySnapshot GetSchedulerTelemetrySnapshot()
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            return _scheduler.GetSchedulerTelemetrySnapshot();
         }
 
         public byte[] GetProgressBuckets(int bucketCount)
@@ -541,6 +592,10 @@ namespace SuperDownload.Core.Services
             ILogger logger,
             DownloadDiagnostics? diagnostics = null)
         {
+            int maxPossibleWorkers = effectiveOption.EnableAdaptiveWorkers
+                ? Math.Max(effectiveOption.MaxDegreeOfParallelism, Math.Clamp(effectiveOption.MaxAdaptiveWorkers, 1, 256))
+                : effectiveOption.MaxDegreeOfParallelism;
+
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = allowAutoRedirect,
@@ -550,7 +605,7 @@ namespace SuperDownload.Core.Services
                 // instead of multiplexing all workers onto a single TCP connection (prevents GOAWAY / RST_STREAM storms).
                 // 当并发流逼近服务端单连接上限时自动建立多条 HTTP/2 连接，避免所有线程挤在同一条连接上触发 GOAWAY / RST_STREAM 风暴。
                 EnableMultipleHttp2Connections = true,
-                MaxConnectionsPerServer = Math.Max(effectiveOption.MaxDegreeOfParallelism, 64),
+                MaxConnectionsPerServer = Math.Max(maxPossibleWorkers, 64),
                 // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
                 // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
                 AutomaticDecompression = DecompressionMethods.None
@@ -573,7 +628,7 @@ namespace SuperDownload.Core.Services
                 };
             }
 
-            ConfigureHandlerProxy(handler, effectiveOption, logger);
+            ConfigureHandlerProxy(handler, effectiveOption, logger, diagnostics);
 
             if (effectiveOption.AllowInsecureTls)
             {
@@ -726,21 +781,36 @@ namespace SuperDownload.Core.Services
                 CheckpointSaveIntervalSeconds = Math.Clamp(raw.CheckpointSaveIntervalSeconds, 1, 60),
                 MaxAutomaticRedirections = Math.Clamp(raw.MaxAutomaticRedirections, 1, 30),
                 MinChunkSize = minChunkSize,
-                MaxChunkSize = maxChunkSize
+                MaxChunkSize = maxChunkSize,
+                EnableAdaptiveWorkers = raw.EnableAdaptiveWorkers,
+                MaxAdaptiveWorkers = Math.Clamp(raw.MaxAdaptiveWorkers > 0 ? raw.MaxAdaptiveWorkers : defaults.MaxAdaptiveWorkers, 1, 256),
+                SlowStartWorkerThreshold = Math.Clamp(raw.SlowStartWorkerThreshold > 0 ? raw.SlowStartWorkerThreshold : defaults.SlowStartWorkerThreshold, 1, 256)
             };
         }
 
         private static void ConfigureHandlerProxy(
             SocketsHttpHandler handler,
             DownloadOption option,
-            ILogger logger)
+            ILogger logger,
+            DownloadDiagnostics? diagnostics)
         {
             if (option.ProxyMode == ProxyMode.Direct)
             {
                 handler.UseProxy = false;
                 handler.Proxy = null;
                 var directConnector = new DirectNetworkConnector(logger);
-                handler.ConnectCallback = directConnector.ConnectAsync;
+                handler.ConnectCallback = async (context, cancellationToken) =>
+                {
+                    long connectStart = Stopwatch.GetTimestamp();
+                    Stream stream = await directConnector.ConnectAsync(context, cancellationToken).ConfigureAwait(false);
+                    if (diagnostics != null)
+                    {
+                        diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
+                        string? remoteIp = TryExtractRemoteIp(stream);
+                        diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy: false);
+                    }
+                    return stream;
+                };
                 logger.LogInformation("HTTP proxy mode: Direct (system proxy disabled; Windows physical NIC / TUN bypass enabled).");
                 return;
             }
@@ -759,14 +829,91 @@ namespace SuperDownload.Core.Services
                     handler.Proxy = null;
                     logger.LogWarning("HTTP proxy mode was set to Custom, but no Proxy instance was provided; falling back to no proxy.");
                 }
-                return;
+            }
+            else
+            {
+                // ProxyMode.System: honor OS / environment proxy settings (e.g. Windows System Proxy / Clash).
+                // ProxyMode.System：遵循操作系统或环境变量默认代理设置（如 Windows 系统代理 / Clash）。
+                handler.UseProxy = true;
+                handler.Proxy = HttpClient.DefaultProxy;
+                logger.LogInformation("HTTP proxy mode: System default proxy.");
             }
 
-            // ProxyMode.System: honor OS / environment proxy settings (e.g. Windows System Proxy / Clash).
-            // ProxyMode.System：遵循操作系统或环境变量默认代理设置（如 Windows 系统代理 / Clash）。
-            handler.UseProxy = true;
-            handler.Proxy = HttpClient.DefaultProxy;
-            logger.LogInformation("HTTP proxy mode: System default proxy.");
+            if (diagnostics != null)
+            {
+                handler.ConnectCallback = async (context, cancellationToken) =>
+                {
+                    var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
+                    {
+                        NoDelay = true
+                    };
+
+                    try
+                    {
+                        long connectStart = Stopwatch.GetTimestamp();
+                        await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
+                        diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
+
+                        string? remoteIp = (socket.RemoteEndPoint as IPEndPoint)?.Address?.ToString();
+                        bool viaProxy = IsUsingProxyForRequest(handler, context.InitialRequestMessage?.RequestUri);
+                        diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy);
+
+                        return new NetworkStream(socket, ownsSocket: true);
+                    }
+                    catch
+                    {
+                        socket.Dispose();
+                        throw;
+                    }
+                };
+            }
+        }
+
+        private static string? TryExtractRemoteIp(Stream stream)
+        {
+            try
+            {
+                if (stream is NetworkStream networkStream &&
+                    networkStream.Socket.RemoteEndPoint is IPEndPoint ipEndPoint)
+                {
+                    return ipEndPoint.Address.ToString();
+                }
+            }
+            catch
+            {
+                // Ignore socket endpoint inspection errors.
+            }
+
+            return null;
+        }
+
+        private static bool IsUsingProxyForRequest(SocketsHttpHandler handler, Uri? requestUri)
+        {
+            if (!handler.UseProxy || handler.Proxy == null || requestUri == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                if (handler.Proxy.IsBypassed(requestUri))
+                {
+                    return false;
+                }
+
+                Uri? proxyUri = handler.Proxy.GetProxy(requestUri);
+                return proxyUri != null &&
+                       Uri.Compare(
+                           proxyUri,
+                           requestUri,
+                           UriComponents.SchemeAndServer,
+                           UriFormat.SafeUnescaped,
+                           StringComparison.OrdinalIgnoreCase) != 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }
