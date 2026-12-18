@@ -1253,8 +1253,8 @@ namespace SuperDownload.ConsoleApp.UI
 
                 MakeLongEntry(
                     "minStealChunkSize", 2, 1024,
-                    "Minimum byte size per chunk after a work-stealing split (default: 262144).",
-                    "工作窃取拆分后每个分块的最小字节数（默认 262144 = 256 KiB）。",
+                    "Minimum byte size per chunk after a work-stealing split (default: 65536 = 64 KiB).",
+                    "工作窃取拆分后每个分块的最小字节数（默认 65536 = 64 KiB）。",
                     s => s.Download.MinStealChunkSize, (s, v) => s.Download.MinStealChunkSize = v),
 
                 MakeBoolEntry(
@@ -1297,7 +1297,37 @@ namespace SuperDownload.ConsoleApp.UI
                     "maxChunkSize", 2, 4096,
                     "Maximum chunk size in bytes for multi-threaded splitting (default: 33554432 = 32 MiB).",
                     "多线程分块策略的最大分块字节数（默认 33554432 = 32 MiB）。",
-                    s => s.Download.MaxChunkSize, (s, v) => s.Download.MaxChunkSize = v)
+                    s => s.Download.MaxChunkSize, (s, v) => s.Download.MaxChunkSize = v),
+
+                MakeIntEntry(
+                    "chunkReadTimeoutSeconds", 2, 1,
+                    "Per-chunk read idle timeout in seconds to rapidly abort zombie TCP connections (default: 8 s).",
+                    "多线程单分块读取空闲超时时限（单位：秒，默认 8 秒），用于快速掐断僵尸 TCP 连接。",
+                    s => s.Download.ChunkReadTimeoutSeconds, (s, v) => s.Download.ChunkReadTimeoutSeconds = v),
+
+                MakeLongEntry(
+                    "minChunkSpeedBytesPerSecond", 2, 0,
+                    "Minimum sustained per-chunk throughput in bytes/sec (default: 32768 = 32 KiB/s; 0 disables).",
+                    "单分块最低持续速率阈值（单位：字节/秒，默认 32768 = 32 KiB/s；设为 0 表示禁用）。",
+                    s => s.Download.MinChunkSpeedBytesPerSecond, (s, v) => s.Download.MinChunkSpeedBytesPerSecond = v),
+
+                MakeBoolEntry(
+                    "enableHedgedRequests", 2,
+                    "Enable endgame hedged backup requests so idle workers race slow tail chunks (default: true).",
+                    "启用收尾阶段对冲备份请求，让空闲 Worker 并发竞速慢速尾块以消除长尾卡顿（默认 true）。",
+                    s => s.Download.EnableHedgedRequests, (s, v) => s.Download.EnableHedgedRequests = v),
+
+                MakeIntEntry(
+                    "hedgeTriggerDelaySeconds", 2, 1,
+                    "Delay in seconds before an idle worker launches a hedged backup request for a slow tail chunk (default: 3 s).",
+                    "空闲 Worker 对慢速尾块发起对冲备份请求前的触发等待延迟（单位：秒，默认 3 秒）。",
+                    s => s.Download.HedgeTriggerDelaySeconds, (s, v) => s.Download.HedgeTriggerDelaySeconds = v),
+
+                MakeIntEntry(
+                    "maxHedgedCopiesPerChunk", 2, 1,
+                    "Maximum concurrent hedged backup racers per chunk (clamped to 1..4, default: 2).",
+                    "单个分块允许同时发起的最大对冲备份竞速并发数（自动钳制在 1..4 范围内，默认 2）。",
+                    s => s.Download.MaxHedgedCopiesPerChunk, (s, v) => s.Download.MaxHedgedCopiesPerChunk = v)
             ];
         }
 

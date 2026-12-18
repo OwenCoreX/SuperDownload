@@ -1213,6 +1213,35 @@ public class Program
             RefreshStatusBar();
         };
 
+        downloadService.HedgedRequestWon += (sender, hedge) =>
+        {
+            string ts = DateTime.Now.ToString("HH:mm:ss");
+            string readableSize = FileHelper.ToReadableFileSize(hedge.BytesDownloaded);
+            string body = strings.FormatHedgedRequestWonBody(
+                hedge.WinnerWorkerId,
+                hedge.OriginalWorkerId,
+                hedge.ChunkIndex,
+                readableSize,
+                hedge.Elapsed);
+            string plain = $"[{ts}] [INF] [Hedge] {body}";
+
+            fileLogger.Write(LogLevel.Information, "Hedge", body);
+
+            ColoredSegment[] segs =
+            [
+                new ColoredSegment($"[{ts}] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("INF", Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
+                new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("Hedge", Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment(body, Fg: UIColors.BrightGreen, FallbackFg: ConsoleColor.Green)
+            ];
+            screen.AppendLog(segs, plain);
+            RefreshStatusBar();
+        };
+
         downloadService.ProgressChanged += (sender, report) =>
         {
             if (report.DownloadedBytes > 0 && !transferStopwatch.IsRunning && downloadService.State == DownloadState.Downloading)

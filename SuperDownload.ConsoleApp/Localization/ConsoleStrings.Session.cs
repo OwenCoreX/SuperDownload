@@ -1,3 +1,5 @@
+using System;
+
 namespace SuperDownload.ConsoleApp.Localization
 {
     /// <summary>
@@ -75,5 +77,15 @@ namespace SuperDownload.ConsoleApp.Localization
         public string LogViewerHint => IsZhCn
             ? "↑↓ 滚动  PgUp/PgDn 翻页  Esc 返回"
             : "↑↓ Scroll  PgUp/PgDn Page  Esc Back";
+
+        // Hedged Request Racing / 对冲备份竞速日志
+        public string FormatHedgedRequestWonBody(
+            int winnerWorkerId,
+            int originalWorkerId,
+            int chunkIndex,
+            string readableSize,
+            TimeSpan elapsed) => IsZhCn
+            ? $"线程 #{winnerWorkerId} 竞速备份胜出，接管慢速线程 #{originalWorkerId} 的分块 #{chunkIndex} ({readableSize}，用时 {elapsed.TotalSeconds:F2}s)"
+            : $"Worker #{winnerWorkerId} won hedged race for Chunk #{chunkIndex} from slow Worker #{originalWorkerId} ({readableSize} in {elapsed.TotalSeconds:F2}s)";
     }
 }

@@ -129,7 +129,20 @@ namespace SuperDownload.ConsoleApp.Configuration
                     : defaults.MinChunkSize,
                 MaxChunkSize = d.MaxChunkSize >= d.MinChunkSize
                     ? d.MaxChunkSize
-                    : defaults.MaxChunkSize
+                    : defaults.MaxChunkSize,
+                ChunkReadTimeout = d.ChunkReadTimeoutSeconds > 0
+                    ? TimeSpan.FromSeconds(d.ChunkReadTimeoutSeconds)
+                    : defaults.ChunkReadTimeout,
+                MinChunkSpeedBytesPerSecond = d.MinChunkSpeedBytesPerSecond >= 0
+                    ? d.MinChunkSpeedBytesPerSecond
+                    : defaults.MinChunkSpeedBytesPerSecond,
+                EnableHedgedRequests = d.EnableHedgedRequests,
+                HedgeTriggerDelay = d.HedgeTriggerDelaySeconds > 0
+                    ? TimeSpan.FromSeconds(d.HedgeTriggerDelaySeconds)
+                    : defaults.HedgeTriggerDelay,
+                MaxHedgedCopiesPerChunk = d.MaxHedgedCopiesPerChunk >= 1
+                    ? d.MaxHedgedCopiesPerChunk
+                    : defaults.MaxHedgedCopiesPerChunk
             };
         }
 
@@ -243,7 +256,7 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public bool EnableWorkStealing { get; set; } = true;
 
-        public long MinStealChunkSize { get; set; } = 256 * 1024;
+        public long MinStealChunkSize { get; set; } = 64 * 1024;
 
         public bool EnableSpeedSmoothing { get; set; } = true;
 
@@ -258,6 +271,16 @@ namespace SuperDownload.ConsoleApp.Configuration
         public long MinChunkSize { get; set; } = 512 * 1024;
 
         public long MaxChunkSize { get; set; } = 32L * 1024 * 1024;
+
+        public int ChunkReadTimeoutSeconds { get; set; } = 8;
+
+        public long MinChunkSpeedBytesPerSecond { get; set; } = 32 * 1024;
+
+        public bool EnableHedgedRequests { get; set; } = true;
+
+        public int HedgeTriggerDelaySeconds { get; set; } = 3;
+
+        public int MaxHedgedCopiesPerChunk { get; set; } = 2;
 
         /// <summary>
         /// Creates a deep copy of this <see cref="DownloadSettings"/> instance.
@@ -284,7 +307,12 @@ namespace SuperDownload.ConsoleApp.Configuration
             CheckpointSaveIntervalSeconds = CheckpointSaveIntervalSeconds,
             MaxAutomaticRedirections = MaxAutomaticRedirections,
             MinChunkSize = MinChunkSize,
-            MaxChunkSize = MaxChunkSize
+            MaxChunkSize = MaxChunkSize,
+            ChunkReadTimeoutSeconds = ChunkReadTimeoutSeconds,
+            MinChunkSpeedBytesPerSecond = MinChunkSpeedBytesPerSecond,
+            EnableHedgedRequests = EnableHedgedRequests,
+            HedgeTriggerDelaySeconds = HedgeTriggerDelaySeconds,
+            MaxHedgedCopiesPerChunk = MaxHedgedCopiesPerChunk
         };
     }
 }
