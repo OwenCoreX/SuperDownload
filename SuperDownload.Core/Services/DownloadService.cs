@@ -32,6 +32,13 @@ namespace SuperDownload.Core.Services
         public int TotalWorkers => _engine.TotalWorkers;
         public int ActiveWorkers => _engine.ActiveWorkers;
         public DownloadDiagnostics Diagnostics => _diagnostics;
+        public long CurrentSpeedLimitBytesPerSecond => _scheduler.CurrentSpeedLimitBytesPerSecond;
+
+        public void SetSpeedLimit(long maxBytesPerSecond)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            _scheduler.SetSpeedLimit(maxBytesPerSecond);
+        }
 
         public event EventHandler<DownloadStateChangedEventArgs>? StateChanged
         {
@@ -120,7 +127,116 @@ namespace SuperDownload.Core.Services
                     $"Redirect chain downgraded from HTTPS to HTTP while probing {url}.");
             }
 
+            if (headItem.IsSuccess)
+            {
+                string effectiveUrl = !string.IsNullOrWhiteSpace(headItem.FinalUrl) ? headItem.FinalUrl : url;
+                ExpectedHashInfo? detectedHash = ExpectedHashExtractor.TryExtractFromHeaders(headItem)
+                    ?? ExpectedHashExtractor.TryExtractFromUrl(effectiveUrl);
+
+                if (detectedHash == null && !string.Equals(effectiveUrl, url, StringComparison.Ordinal))
+                {
+                    detectedHash = ExpectedHashExtractor.TryExtractFromUrl(url);
+                }
+
+                if (detectedHash == null && _option.AutoProbeCompanionHash)
+                {
+                    detectedHash = await ExpectedHashExtractor.TryProbeCompanionHashAsync(
+                        _probeHttpClient,
+                        effectiveUrl,
+                        headItem.FileName,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                headItem.DetectedExpectedHash = detectedHash;
+            }
+
             return headItem;
+        }
+
+        public async Task<IReadOnlyList<MirrorProbeResult>> ProbeMirrorsAsync(
+            IReadOnlyList<string> mirrorUrls,
+            HttpHeadRequestItem primaryProbe,
+            CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
+            ArgumentNullException.ThrowIfNull(primaryProbe);
+
+            if (mirrorUrls is null || mirrorUrls.Count == 0)
+            {
+                return [];
+            }
+
+            var tasks = new List<Task<MirrorProbeResult>>(mirrorUrls.Count);
+            foreach (string rawUrl in mirrorUrls)
+            {
+                if (string.IsNullOrWhiteSpace(rawUrl))
+                {
+                    continue;
+                }
+
+                string mirrorUrl = rawUrl.Trim();
+                tasks.Add(ProbeSingleMirrorAsync(mirrorUrl, primaryProbe, cancellationToken));
+            }
+
+            if (tasks.Count == 0)
+            {
+                return [];
+            }
+
+            return await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+
+        private async Task<MirrorProbeResult> ProbeSingleMirrorAsync(
+            string mirrorUrl,
+            HttpHeadRequestItem primaryProbe,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout, _option.MaxAutomaticRedirections);
+                HttpHeadRequestItem probe = await headRequest.GetHeadAsync(mirrorUrl, cancellationToken).ConfigureAwait(false);
+
+                string resolvedUrl = !string.IsNullOrWhiteSpace(probe.FinalUrl) ? probe.FinalUrl : mirrorUrl;
+
+                if (!probe.IsSuccess)
+                {
+                    string reason = !string.IsNullOrWhiteSpace(probe.ErrorMessage)
+                        ? probe.ErrorMessage
+                        : $"HTTP {(int)probe.HttpStatusCode} {probe.HttpStatusCode}";
+                    return new MirrorProbeResult(mirrorUrl, false, probe.ContentLength, probe.SupportsRange, reason);
+                }
+
+                if (!probe.SupportsRange)
+                {
+                    return new MirrorProbeResult(
+                        resolvedUrl,
+                        false,
+                        probe.ContentLength,
+                        false,
+                        "Mirror server does not support Range requests.");
+                }
+
+                if (primaryProbe.ContentLength is long primaryLength and > 0 &&
+                    probe.ContentLength != primaryLength)
+                {
+                    return new MirrorProbeResult(
+                        resolvedUrl,
+                        false,
+                        probe.ContentLength,
+                        probe.SupportsRange,
+                        $"Content-Length mismatch (mirror: {probe.ContentLength?.ToString() ?? "unknown"}, primary: {primaryLength}).");
+                }
+
+                return new MirrorProbeResult(resolvedUrl, true, probe.ContentLength, probe.SupportsRange, null);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return new MirrorProbeResult(mirrorUrl, false, null, false, ex.Message);
+            }
         }
 
         public async Task<DownloadTask> PrepareTaskAsync(
@@ -205,6 +321,7 @@ namespace SuperDownload.Core.Services
                 FileName = fileName,
                 MimeType = probe.MimeType ?? "application/octet-stream",
                 Etag = probe.ETag,
+                ExpectedHash = probe.DetectedExpectedHash,
                 LastModified = probe.LastModified?.UtcDateTime ?? default,
                 ContentLength = probe.ContentLength,
                 SupportsRange = probe.SupportsRange,
@@ -433,6 +550,12 @@ namespace SuperDownload.Core.Services
 
             ConfigureHandlerProxy(handler, effectiveOption, logger);
 
+            if (effectiveOption.AllowInsecureTls)
+            {
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+                logger.LogWarning("AllowInsecureTls is enabled: TLS/SSL server certificate validation is bypassed.");
+            }
+
             // Use InfiniteTimeSpan on HttpClient itself so long-running chunk streams are governed strictly
             // by HeaderTimeout (handshake) and ReadIdleTimeout (stall/idle), never a fixed 100s total cap.
             // 将 HttpClient 整体超时设为 InfiniteTimeSpan，避免大文件分块被默认 100 秒硬上限误杀；
@@ -442,6 +565,8 @@ namespace SuperDownload.Core.Services
                 Timeout = Timeout.InfiniteTimeSpan
             };
 
+            ApplyHttpVersionMode(client, effectiveOption.HttpVersionMode);
+
             if (!string.IsNullOrWhiteSpace(effectiveOption.UserAgent))
             {
                 if (!client.DefaultRequestHeaders.UserAgent.TryParseAdd(effectiveOption.UserAgent))
@@ -450,7 +575,72 @@ namespace SuperDownload.Core.Services
                 }
             }
 
+            ApplyDefaultHeaders(client, effectiveOption);
+
             return client;
+        }
+
+        private static void ApplyHttpVersionMode(HttpClient client, HttpVersionMode mode)
+        {
+            switch (mode)
+            {
+                case HttpVersionMode.Http11:
+                    client.DefaultRequestVersion = HttpVersion.Version11;
+                    client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                    break;
+                case HttpVersionMode.Http3:
+                    client.DefaultRequestVersion = HttpVersion.Version30;
+                    client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+                    break;
+                case HttpVersionMode.Http2:
+                case HttpVersionMode.Auto:
+                default:
+                    client.DefaultRequestVersion = HttpVersion.Version20;
+                    client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+                    break;
+            }
+        }
+
+        private static void ApplyDefaultHeaders(HttpClient client, DownloadOption option)
+        {
+            if (option.CustomHeaders is { Count: > 0 })
+            {
+                foreach (var (rawKey, value) in option.CustomHeaders)
+                {
+                    if (string.IsNullOrWhiteSpace(rawKey) || string.IsNullOrEmpty(value))
+                    {
+                        continue;
+                    }
+
+                    string key = rawKey.Trim();
+                    if (string.Equals(key, "Range", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(key, "Accept-Encoding", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    client.DefaultRequestHeaders.Remove(key);
+                    client.DefaultRequestHeaders.TryAddWithoutValidation(key, value);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(option.Referer))
+            {
+                client.DefaultRequestHeaders.Remove("Referer");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Referer", option.Referer);
+            }
+
+            if (!string.IsNullOrWhiteSpace(option.Cookie))
+            {
+                client.DefaultRequestHeaders.Remove("Cookie");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Cookie", option.Cookie);
+            }
+
+            if (!string.IsNullOrWhiteSpace(option.Authorization))
+            {
+                client.DefaultRequestHeaders.Remove("Authorization");
+                client.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", option.Authorization);
+            }
         }
 
         private static DownloadOption NormalizeOption(DownloadOption raw)

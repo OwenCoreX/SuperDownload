@@ -28,6 +28,18 @@ namespace SuperDownload.Core.Models
         Custom = 2
     }
 
+    /// <summary>
+    /// Controls the HTTP protocol version negotiation strategy.
+    /// 控制 HTTP 协议版本协商策略。
+    /// </summary>
+    public enum HttpVersionMode
+    {
+        Auto = 0,
+        Http11 = 1,
+        Http2 = 2,
+        Http3 = 3
+    }
+
     public sealed record DownloadOption
     {
         /// <summary>
@@ -179,5 +191,53 @@ namespace SuperDownload.Core.Models
         /// 单个分块允许同时发起的最大对冲备份竞速并发数（自动钳制在 1..4 范围内）。
         /// </summary>
         public int MaxHedgedCopiesPerChunk { get; init; } = 2;
+
+        /// <summary>
+        /// Optional additional custom HTTP request headers.
+        /// 可选的自定义 HTTP 请求标头集合。
+        /// </summary>
+        public Dictionary<string, string>? CustomHeaders { get; init; }
+
+        /// <summary>
+        /// Optional HTTP Referer request header value.
+        /// 可选的 HTTP Referer 请求标头值。
+        /// </summary>
+        public string? Referer { get; init; }
+
+        /// <summary>
+        /// Optional HTTP Cookie request header value.
+        /// 可选的 HTTP Cookie 请求标头值。
+        /// </summary>
+        public string? Cookie { get; init; }
+
+        /// <summary>
+        /// Optional HTTP Authorization request header value.
+        /// 可选的 HTTP Authorization 请求标头值。
+        /// </summary>
+        public string? Authorization { get; init; }
+
+        /// <summary>
+        /// Maximum download speed limit in bytes per second (0 or negative disables rate limiting).
+        /// 最大下载速率限制（字节/秒，0 或负数表示不限速）。
+        /// </summary>
+        public long MaxBytesPerSecond { get; init; } = 0;
+
+        /// <summary>
+        /// Preferred HTTP protocol version negotiation mode.
+        /// 首选的 HTTP 协议版本协商模式。
+        /// </summary>
+        public HttpVersionMode HttpVersionMode { get; init; } = HttpVersionMode.Auto;
+
+        /// <summary>
+        /// Whether to bypass TLS/SSL server certificate validation (insecure; use only for self-signed or broken certificates).
+        /// 是否忽略 TLS/SSL 服务端证书校验（不安全；仅用于自签名或异常证书场景）。
+        /// </summary>
+        public bool AllowInsecureTls { get; init; } = false;
+
+        /// <summary>
+        /// Whether to automatically probe companion checksum files (e.g. .sha256, SHA256SUMS) when no hash is present in headers/URL.
+        /// 当响应头或 URL 未提供预期哈希时，是否自动探测伴随校验文件（如 .sha256、SHA256SUMS）。
+        /// </summary>
+        public bool AutoProbeCompanionHash { get; init; } = true;
     }
 }

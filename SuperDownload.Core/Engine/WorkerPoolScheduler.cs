@@ -25,6 +25,7 @@ namespace SuperDownload.Core.Engine
         private readonly DownloadOption _downloadOption;
         private readonly ILogger<WorkerPoolScheduler> _logger;
         private readonly DownloadDiagnostics _diagnostics;
+        private readonly TokenBucketRateLimiter _rateLimiter;
         private readonly long _effectiveMinStealChunkSize;
 
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
@@ -58,6 +59,18 @@ namespace SuperDownload.Core.Engine
         public int ActiveWorkers => Volatile.Read(ref _activeWorkers);
 
         /// <summary>
+        /// Current download speed limit in bytes per second (0 indicates unlimited).
+        /// 当前限速值（字节/秒，0 表示不限速）。
+        /// </summary>
+        public long CurrentSpeedLimitBytesPerSecond => _rateLimiter.RateLimitBytesPerSecond;
+
+        /// <summary>
+        /// Hot-reloads the shared token bucket speed limit in bytes per second (0 or negative disables rate limiting).
+        /// 运行时热更新共享令牌桶限速值（字节/秒，0 或负数表示取消限速）。
+        /// </summary>
+        public void SetSpeedLimit(long maxBytesPerSecond) => _rateLimiter.SetRateLimit(maxBytesPerSecond);
+
+        /// <summary>
         /// Raised when an idle worker steals an unfinished byte range from another active worker.
         /// 当空闲 Worker 从其他活跃 Worker 窃取未完成的字节区间时触发。
         /// </summary>
@@ -79,6 +92,7 @@ namespace SuperDownload.Core.Engine
             _downloadOption = downloadOption ?? new DownloadOption();
             _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
             _diagnostics = diagnostics ?? new DownloadDiagnostics();
+            _rateLimiter = new TokenBucketRateLimiter(_downloadOption.MaxBytesPerSecond);
 
             _maxWorkers = Math.Max(1, _downloadOption.MaxDegreeOfParallelism);
             _bufferSize = Math.Max(4096, _downloadOption.BufferSize);
@@ -444,6 +458,11 @@ namespace SuperDownload.Core.Engine
                             request.Version = HttpVersion.Version11;
                             request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
                         }
+                        else
+                        {
+                            request.Version = _httpClient.DefaultRequestVersion;
+                            request.VersionPolicy = _httpClient.DefaultVersionPolicy;
+                        }
 
                         using var response = await SendWithHeaderTimeoutAsync(request, ct).ConfigureAwait(false);
                         RetryPolicyHelper.ValidateSingleStreamResponse(response, task.MimeType);
@@ -464,6 +483,7 @@ namespace SuperDownload.Core.Engine
                                    readTimeoutCts,
                                    ct).ConfigureAwait(false)) > 0)
                         {
+                            await _rateLimiter.ThrottleAsync(bytesRead, ct).ConfigureAwait(false);
                             await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, bytesRead), offset, ct).ConfigureAwait(false);
                             offset += bytesRead;
                             task.ReportSingleStreamProgress(bytesRead);
@@ -721,22 +741,32 @@ namespace SuperDownload.Core.Engine
         private async Task ExecuteDownloadAsync(int workerId, DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
         {
             bool forceHttp11 = false;
+            string? excludeUrl = null;
 
             for (int retryCount = 1; ; retryCount++)
             {
                 await WaitForRateLimitCooldownAsync(cancellationToken).ConfigureAwait(false);
                 await AcquireTransferSlotAsync(cancellationToken).ConfigureAwait(false);
                 bool slotHeld = true;
+                string? lastAttemptUrl = null;
 
                 try
                 {
-                    await ExecuteSingleAttemptAsync(workerId, task, buffer, forceHttp11, cancellationToken).ConfigureAwait(false);
+                    await ExecuteSingleAttemptAsync(
+                        workerId,
+                        task,
+                        buffer,
+                        forceHttp11,
+                        excludeUrl,
+                        url => lastAttemptUrl = url,
+                        cancellationToken).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
                                            retryCount <= _downloadOption.MaxConsecutiveRetries &&
                                            RetryPolicyHelper.ShouldRetryOnTransient(ex))
                 {
+                    excludeUrl = lastAttemptUrl;
                     task.Chunk.RetryCount = retryCount;
                     task.Chunk.LastErrorMessage = ex.Message;
 
@@ -799,6 +829,8 @@ namespace SuperDownload.Core.Engine
             DownloadChunkTask task,
             byte[] buffer,
             bool forceHttp11,
+            string? excludeUrl,
+            Action<string>? onUrlSelected,
             CancellationToken cancellationToken)
         {
             if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
@@ -806,103 +838,148 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            long requestedStart = task.Chunk.CurrentOffset;
-            long requestedEnd = task.Chunk.EndByte;
+            var mirrorManager = task.JobTracker?.MirrorManager;
+            string requestUrl = mirrorManager != null
+                ? mirrorManager.AcquireUrl(excludeUrl)
+                : task.Url;
+            onUrlSelected?.Invoke(requestUrl);
+            task.JobTracker?.SetActiveChunkUrl(task.Chunk, requestUrl);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
-            request.Headers.AcceptEncoding.ParseAdd("identity");
-            request.Headers.Range = new RangeHeaderValue(requestedStart, requestedEnd);
-            if (forceHttp11)
-            {
-                request.Version = HttpVersion.Version11;
-                request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
-            }
-
-            using var response = await SendWithHeaderTimeoutAsync(request, cancellationToken).ConfigureAwait(false);
-            if (_reportedFirstResponses.TryAdd(task.Chunk.Index, 0))
-            {
-                _diagnostics.ReportChunkFirstResponse(
-                    task.Chunk.Index,
-                    (int)response.StatusCode,
-                    response.Content.Headers.ContentRange?.ToString(),
-                    response.Version);
-            }
-
-            var parentTask = task.JobTracker?.Task;
-            RetryPolicyHelper.ValidateChunkResponse(
-                response,
-                task.Chunk.Index,
-                requestedStart,
-                expectedEtag: parentTask?.Etag,
-                expectedMimeType: parentTask?.MimeType,
-                expectedTotalLength: parentTask?.ContentLength,
-                expectedLastModifiedUtc: parentTask is { LastModified: var lm } && lm != default ? lm : null);
-
-            await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            TimeSpan chunkReadTimeout = GetEffectiveChunkReadTimeout();
             long attemptStartTimestamp = Stopwatch.GetTimestamp();
             long attemptBytesRead = 0;
+            bool attemptSucceeded = false;
+            bool attemptRateLimited = false;
 
-            while (true)
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                long requestedStart = task.Chunk.CurrentOffset;
+                long requestedEnd = task.Chunk.EndByte;
 
-                long remaining = task.Chunk.GetRemainingBytesSnapshot();
-                if (remaining <= 0)
+                using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
+                request.Headers.AcceptEncoding.ParseAdd("identity");
+                request.Headers.Range = new RangeHeaderValue(requestedStart, requestedEnd);
+                if (forceHttp11)
                 {
-                    // Chunk completed (including when its trailing range was stolen and shrunk to the current offset).
-                    // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）。
-                    break;
+                    request.Version = HttpVersion.Version11;
+                    request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+                }
+                else
+                {
+                    request.Version = _httpClient.DefaultRequestVersion;
+                    request.VersionPolicy = _httpClient.DefaultVersionPolicy;
                 }
 
-                int toRead = (int)Math.Min(_bufferSize, remaining);
-                int bytesRead = await ReadWithIdleTimeoutAsync(
-                    networkStream,
-                    buffer.AsMemory(0, toRead),
-                    readTimeoutCts,
-                    cancellationToken,
-                    chunkReadTimeout).ConfigureAwait(false);
-
-                if (bytesRead == 0)
+                using var response = await SendWithHeaderTimeoutAsync(request, cancellationToken).ConfigureAwait(false);
+                if (_reportedFirstResponses.TryAdd(task.Chunk.Index, 0))
                 {
-                    if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
+                    _diagnostics.ReportChunkFirstResponse(
+                        task.Chunk.Index,
+                        (int)response.StatusCode,
+                        response.Content.Headers.ContentRange?.ToString(),
+                        response.Version);
+                }
+
+                var parentTask = task.JobTracker?.Task;
+                bool isPrimaryUrl = parentTask == null || string.Equals(requestUrl, parentTask.Url, StringComparison.Ordinal);
+                RetryPolicyHelper.ValidateChunkResponse(
+                    response,
+                    task.Chunk.Index,
+                    requestedStart,
+                    expectedEtag: isPrimaryUrl ? parentTask?.Etag : null,
+                    expectedMimeType: parentTask?.MimeType,
+                    expectedTotalLength: parentTask?.ContentLength,
+                    expectedLastModifiedUtc: isPrimaryUrl && parentTask is { LastModified: var lm } && lm != default ? lm : null);
+
+                await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                TimeSpan chunkReadTimeout = GetEffectiveChunkReadTimeout();
+                attemptStartTimestamp = Stopwatch.GetTimestamp();
+
+                while (true)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    long remaining = task.Chunk.GetRemainingBytesSnapshot();
+                    if (remaining <= 0)
+                    {
+                        // Chunk completed (including when its trailing range was stolen and shrunk to the current offset).
+                        // 当前分块已完成（含尾部被其他 Worker 窃取后提前收缩到当前位置的情况）。
+                        break;
+                    }
+
+                    int toRead = (int)Math.Min(_bufferSize, remaining);
+                    int bytesRead = await ReadWithIdleTimeoutAsync(
+                        networkStream,
+                        buffer.AsMemory(0, toRead),
+                        readTimeoutCts,
+                        cancellationToken,
+                        chunkReadTimeout).ConfigureAwait(false);
+
+                    if (bytesRead == 0)
+                    {
+                        if (task.Chunk.GetRemainingBytesSnapshot() <= 0)
+                        {
+                            break;
+                        }
+
+                        throw new EndOfStreamException(
+                            $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
+                    }
+
+                    await _rateLimiter.ThrottleAsync(bytesRead, cancellationToken).ConfigureAwait(false);
+
+                    // Clamp write length against live remaining bytes to guarantee we never overwrite a stolen range.
+                    // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间。
+                    long remainingBeforeWrite = task.Chunk.GetRemainingBytesSnapshot();
+                    int bytesToWrite = (int)Math.Min(bytesRead, remainingBeforeWrite);
+                    if (bytesToWrite <= 0)
                     {
                         break;
                     }
 
-                    throw new EndOfStreamException(
-                        $"Stream ended prematurely for chunk #{task.Chunk.Index}: downloaded {task.Chunk.DownloadedBytes}/{task.Chunk.TotalBytes} bytes.");
-                }
+                    await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
+                    task.Chunk.AdvanceProgress(bytesToWrite);
+                    Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, bytesToWrite);
+                    attemptBytesRead += bytesToWrite;
 
-                // Clamp write length against live remaining bytes to guarantee we never overwrite a stolen range.
-                // 再次按实时剩余字节数钳制写入长度，确保绝不越界覆盖被窃取区间。
-                long remainingBeforeWrite = task.Chunk.GetRemainingBytesSnapshot();
-                int bytesToWrite = (int)Math.Min(bytesRead, remainingBeforeWrite);
-                if (bytesToWrite <= 0)
-                {
-                    break;
-                }
-
-                await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
-                task.Chunk.AdvanceProgress(bytesToWrite);
-                Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, bytesToWrite);
-                attemptBytesRead += bytesToWrite;
-
-                // Per-chunk sustained low-speed circuit breaker: abort slow/degraded TCP connections and retry on a fresh node.
-                // 单分块持续低速熔断器：当单块平均速率持续低于阈值时主动掐断慢连接并重连更优节点。
-                if (_downloadOption.MinChunkSpeedBytesPerSecond > 0 && task.Chunk.GetRemainingBytesSnapshot() > 0)
-                {
-                    TimeSpan attemptElapsed = Stopwatch.GetElapsedTime(attemptStartTimestamp);
-                    if (attemptElapsed >= chunkReadTimeout)
+                    // Per-chunk sustained low-speed circuit breaker: abort slow/degraded TCP connections and retry on a fresh node.
+                    // Skip when an explicit user speed limit is active so intentional throttling never triggers false disconnects.
+                    // 单分块持续低速熔断器：当单块平均速率持续低于阈值时主动掐断慢连接并重连更优节点（用户主动限速时跳过）。
+                    if (_downloadOption.MinChunkSpeedBytesPerSecond > 0 &&
+                        _rateLimiter.RateLimitBytesPerSecond <= 0 &&
+                        task.Chunk.GetRemainingBytesSnapshot() > 0)
                     {
-                        double attemptAvgSpeed = attemptBytesRead / attemptElapsed.TotalSeconds;
-                        if (attemptAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond)
+                        TimeSpan attemptElapsed = Stopwatch.GetElapsedTime(attemptStartTimestamp);
+                        if (attemptElapsed >= chunkReadTimeout)
                         {
-                            throw new TimeoutException(
-                                $"Chunk #{task.Chunk.Index} sustained low speed ({attemptAvgSpeed:F0} B/s < {_downloadOption.MinChunkSpeedBytesPerSecond} B/s); reconnecting.");
+                            double attemptAvgSpeed = attemptBytesRead / attemptElapsed.TotalSeconds;
+                            if (attemptAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond)
+                            {
+                                throw new TimeoutException(
+                                    $"Chunk #{task.Chunk.Index} sustained low speed ({attemptAvgSpeed:F0} B/s < {_downloadOption.MinChunkSpeedBytesPerSecond} B/s); reconnecting.");
+                            }
                         }
                     }
+                }
+
+                attemptSucceeded = true;
+            }
+            catch (Exception ex)
+            {
+                attemptRateLimited = ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex);
+                throw;
+            }
+            finally
+            {
+                if (mirrorManager != null)
+                {
+                    bool treatAsSuccess = attemptSucceeded || cancellationToken.IsCancellationRequested;
+                    mirrorManager.ReleaseUrl(
+                        requestUrl,
+                        attemptBytesRead,
+                        Stopwatch.GetElapsedTime(attemptStartTimestamp),
+                        succeeded: treatAsSuccess,
+                        isRateLimited: attemptRateLimited);
                 }
             }
         }
@@ -920,6 +997,12 @@ namespace SuperDownload.Core.Engine
             Interlocked.Increment(ref _activeWorkers);
             long workStartTimestamp = Stopwatch.GetTimestamp();
             bool slotHeld = false;
+            var mirrorManager = hedgedWork.JobTracker.MirrorManager;
+            string? leasedUrl = null;
+            long leaseStartTimestamp = 0;
+            long hedgedBytesRead = 0;
+            bool hedgedSucceeded = false;
+            bool hedgedRateLimited = false;
 
             try
             {
@@ -938,21 +1021,39 @@ namespace SuperDownload.Core.Engine
                     return;
                 }
 
-                using var request = new HttpRequestMessage(HttpMethod.Get, hedgedWork.Url);
+                string requestUrl;
+                if (mirrorManager != null)
+                {
+                    string? excludePrimaryUrl = Volatile.Read(ref hedgedWork.Entry.CurrentUrl) ?? hedgedWork.Url;
+                    requestUrl = mirrorManager.AcquireUrl(excludePrimaryUrl);
+                    leasedUrl = requestUrl;
+                    leaseStartTimestamp = Stopwatch.GetTimestamp();
+                }
+                else
+                {
+                    requestUrl = hedgedWork.Url;
+                }
+
+                using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl)
+                {
+                    Version = _httpClient.DefaultRequestVersion,
+                    VersionPolicy = _httpClient.DefaultVersionPolicy
+                };
                 request.Headers.AcceptEncoding.ParseAdd("identity");
                 request.Headers.Range = new RangeHeaderValue(hedgedWork.StartOffset, hedgedWork.EndByte);
 
                 using var response = await SendWithHeaderTimeoutAsync(request, ct).ConfigureAwait(false);
 
                 var parentTask = hedgedWork.JobTracker.Task;
+                bool isPrimaryUrl = string.Equals(requestUrl, parentTask.Url, StringComparison.Ordinal);
                 RetryPolicyHelper.ValidateChunkResponse(
                     response,
                     hedgedWork.Chunk.Index,
                     hedgedWork.StartOffset,
-                    expectedEtag: parentTask.Etag,
+                    expectedEtag: isPrimaryUrl ? parentTask.Etag : null,
                     expectedMimeType: parentTask.MimeType,
                     expectedTotalLength: parentTask.ContentLength,
-                    expectedLastModifiedUtc: parentTask.LastModified != default ? parentTask.LastModified : null);
+                    expectedLastModifiedUtc: isPrimaryUrl && parentTask.LastModified != default ? parentTask.LastModified : null);
 
                 await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -980,6 +1081,8 @@ namespace SuperDownload.Core.Engine
                         break;
                     }
 
+                    hedgedBytesRead += bytesRead;
+                    await _rateLimiter.ThrottleAsync(bytesRead, ct).ConfigureAwait(false);
                     memoryStream.Write(buffer, 0, bytesRead);
                 }
 
@@ -987,6 +1090,8 @@ namespace SuperDownload.Core.Engine
                 {
                     return;
                 }
+
+                hedgedSucceeded = true;
 
                 ReadOnlyMemory<byte> payload = memoryStream.TryGetBuffer(out ArraySegment<byte> segment)
                     ? segment.AsMemory(0, (int)expectedLength)
@@ -1038,6 +1143,7 @@ namespace SuperDownload.Core.Engine
             }
             catch (Exception ex)
             {
+                hedgedRateLimited = ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex);
                 // Hedged requests are speculative backups and must never fail the download task.
                 // 对冲请求属于投机备份，失败时绝不导致主任务报错。
                 _logger.LogDebug(
@@ -1048,6 +1154,16 @@ namespace SuperDownload.Core.Engine
             }
             finally
             {
+                if (leasedUrl != null && mirrorManager != null)
+                {
+                    mirrorManager.ReleaseUrl(
+                        leasedUrl,
+                        hedgedBytesRead,
+                        Stopwatch.GetElapsedTime(leaseStartTimestamp),
+                        succeeded: hedgedSucceeded || ct.IsCancellationRequested || hedgedWork.Chunk.IsCompleted,
+                        isRateLimited: hedgedRateLimited);
+                }
+
                 if (slotHeld)
                 {
                     ReleaseTransferSlot();

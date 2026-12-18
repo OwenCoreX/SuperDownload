@@ -203,7 +203,11 @@ namespace SuperDownload.Core.Requests
 
             while (true)
             {
-                using var request = new HttpRequestMessage(method, currentUrl);
+                using var request = new HttpRequestMessage(method, currentUrl)
+                {
+                    Version = _httpClient.DefaultRequestVersion,
+                    VersionPolicy = _httpClient.DefaultVersionPolicy
+                };
                 request.Headers.AcceptEncoding.ParseAdd("identity");
                 if (includeRangeZeroZero)
                 {
@@ -356,6 +360,11 @@ namespace SuperDownload.Core.Requests
                 SupportsRange = await SupportsRangeAsync(response, finalUrl, cancellationToken).ConfigureAwait(false),
                 ETag = GetETag(response),
                 LastModified = GetLastModified(response),
+                ContentMd5 = GetContentMd5(response),
+                DigestHeader = TryGetHeaderValue(response, "Digest"),
+                ReprDigestHeader = TryGetHeaderValue(response, "Repr-Digest"),
+                CosMetaMd5 = TryGetHeaderValue(response, "X-COS-META-MD5"),
+                OssMetaMd5 = TryGetHeaderValue(response, "x-oss-hash-metamd5"),
                 HttpStatusCode = response.StatusCode,
                 HttpVersion = response.Version,
                 MimeType = GetMimeType(response, finalUrl),
@@ -634,6 +643,11 @@ namespace SuperDownload.Core.Requests
         // 使用正则表达式提取不规范标头中的 filename
         private string? ExtractFileNameFromRawHeader(string? rawHeader)
         {
+            if (string.IsNullOrWhiteSpace(rawHeader))
+            {
+                return null;
+            }
+
             // Match filename*=utf-8''xxxx or filename="xxxx".
             // 匹配 filename*=utf-8''xxxx 或 filename="xxxx"。
             var matchStar = Regex.Match(rawHeader, @"filename\*=utf-8''([^;\s]+)", RegexOptions.IgnoreCase);
@@ -731,7 +745,51 @@ namespace SuperDownload.Core.Requests
             return null;
         }
 
-        private string GetMimeType(HttpResponseMessage? response, string url)
+        private static string? TryGetHeaderValue(HttpResponseMessage? response, string headerName)
+        {
+            if (response == null)
+            {
+                return null;
+            }
+
+            if (response.Headers.NonValidated.TryGetValues(headerName, out var responseValues))
+            {
+                string joined = string.Join(", ", responseValues).Trim();
+                if (!string.IsNullOrWhiteSpace(joined))
+                {
+                    return joined;
+                }
+            }
+
+            if (response.Content?.Headers.NonValidated.TryGetValues(headerName, out var contentValues) == true)
+            {
+                string joined = string.Join(", ", contentValues).Trim();
+                if (!string.IsNullOrWhiteSpace(joined))
+                {
+                    return joined;
+                }
+            }
+
+            return null;
+        }
+
+        private static string? GetContentMd5(HttpResponseMessage? response)
+        {
+            string? raw = TryGetHeaderValue(response, "Content-MD5");
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                return raw;
+            }
+
+            if (response?.Content?.Headers?.ContentMD5 is { Length: > 0 } md5Bytes)
+            {
+                return Convert.ToBase64String(md5Bytes);
+            }
+
+            return null;
+        }
+
+        private string? GetMimeType(HttpResponseMessage? response, string url)
         {
             if (response == null || response.Content.Headers.ContentType?.MediaType == null)
                 return null;

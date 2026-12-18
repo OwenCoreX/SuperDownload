@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 
 namespace SuperDownload.Core.Models;
 
@@ -20,6 +20,13 @@ public class HttpHeadRequestItem
 
     public string? ETag { get; init; }
     public DateTimeOffset? LastModified { get; init; }
+
+    public string? ContentMd5 { get; set; }
+    public string? DigestHeader { get; set; }
+    public string? ReprDigestHeader { get; set; }
+    public string? CosMetaMd5 { get; set; }
+    public string? OssMetaMd5 { get; set; }
+    public ExpectedHashInfo? DetectedExpectedHash { get; set; }
 
     public bool IsSuccess { get; init; }
     public HttpStatusCode HttpStatusCode { get; init; }

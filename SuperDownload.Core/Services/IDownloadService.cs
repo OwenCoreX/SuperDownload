@@ -5,6 +5,17 @@ using SuperDownload.Core.Models;
 namespace SuperDownload.Core.Services
 {
     /// <summary>
+    /// Compatibility probe result for a candidate mirror URL against the primary download source.
+    /// 候选镜像源相对于主下载源的兼容性探测结果。
+    /// </summary>
+    public sealed record MirrorProbeResult(
+        string Url,
+        bool IsCompatible,
+        long? ContentLength,
+        bool SupportsRange,
+        string? Reason);
+
+    /// <summary>
     /// High-level UI-agnostic download service facade for CLI, WinUI 3, or other presentation hosts.
     /// 面向 CLI、WinUI 3 或其他前端宿主的高层下载服务门面，与具体 UI 框架完全解耦。
     /// </summary>
@@ -41,6 +52,18 @@ namespace SuperDownload.Core.Services
         DownloadDiagnostics Diagnostics { get; }
 
         /// <summary>
+        /// Current speed limit in bytes per second (0 indicates unlimited).
+        /// 当前限速值（字节/秒，0 表示不限速）。
+        /// </summary>
+        long CurrentSpeedLimitBytesPerSecond { get; }
+
+        /// <summary>
+        /// Updates the download speed limit in bytes per second at runtime (0 or negative disables rate limiting).
+        /// 运行时动态更新下载速率上限（字节/秒，0 或负数表示取消限速）。
+        /// </summary>
+        void SetSpeedLimit(long maxBytesPerSecond);
+
+        /// <summary>
         /// Raised whenever the download task transitions between lifecycle states.
         /// 当下载任务在不同生命周期状态之间切换时触发。
         /// </summary>
@@ -70,6 +93,15 @@ namespace SuperDownload.Core.Services
         /// </summary>
         Task<HttpHeadRequestItem> ProbeAsync(
             string url,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Probes candidate mirror URLs in parallel and validates Range support and Content-Length compatibility against the primary probe.
+        /// 并行探测候选镜像源，校验其 Range 支持能力与主源 Content-Length 的一致性。
+        /// </summary>
+        Task<IReadOnlyList<MirrorProbeResult>> ProbeMirrorsAsync(
+            IReadOnlyList<string> mirrorUrls,
+            HttpHeadRequestItem primaryProbe,
             CancellationToken cancellationToken = default);
 
         /// <summary>

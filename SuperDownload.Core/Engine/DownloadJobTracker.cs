@@ -46,6 +46,7 @@ namespace SuperDownload.Core.Engine
             public object SyncRoot { get; } = new();
             public int ActiveHedgeCount;
             public int WinnerClaimed;
+            public string? CurrentUrl;
 
             public ActiveChunkEntry(Chunk chunk, int ownerWorkerId, CancellationToken taskToken)
             {
@@ -107,6 +108,7 @@ namespace SuperDownload.Core.Engine
         public DownloadTask Task { get; }
         public SafeFileHandle FileHandle { get; }
         public CancellationTokenSource TaskCts { get; }
+        public MirrorSourceManager? MirrorManager { get; }
 
         /// <summary>
         /// Number of chunks dynamically created via work stealing during this download.
@@ -122,6 +124,15 @@ namespace SuperDownload.Core.Engine
             FileHandle = fileHandle ?? throw new ArgumentNullException(nameof(fileHandle));
             TaskCts = taskCts ?? throw new ArgumentNullException(nameof(taskCts));
             _nextChunkIndex = (task.Chunks?.Count ?? 0) - 1;
+
+            if (task.MirrorUrls is { Count: > 0 } && !string.IsNullOrWhiteSpace(task.Url))
+            {
+                var manager = new MirrorSourceManager(task.Url, task.MirrorUrls);
+                if (manager.HasMirrors)
+                {
+                    MirrorManager = manager;
+                }
+            }
         }
 
         public void TrackEnqueuedChunk()
@@ -146,6 +157,14 @@ namespace SuperDownload.Core.Engine
 
             _activeChunks[chunk.Uuid] = entry;
             return entry.RaceToken;
+        }
+
+        public void SetActiveChunkUrl(Chunk chunk, string url)
+        {
+            if (_activeChunks.TryGetValue(chunk.Uuid, out var entry))
+            {
+                Volatile.Write(ref entry.CurrentUrl, url);
+            }
         }
 
         public void UnregisterActiveChunk(Chunk chunk)

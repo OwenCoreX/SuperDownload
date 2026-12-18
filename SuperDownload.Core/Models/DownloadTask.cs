@@ -9,9 +9,10 @@ namespace SuperDownload.Core.Models
     public class DownloadTask
     {
         public string Id { get; init; } = Guid.NewGuid().ToString();
-        public string Url { get; init; }
+        public string Url { get; init; } = string.Empty;
+        public List<string> MirrorUrls { get; init; } = [];
 
-        public string DestinationPath { get; init; }
+        public string DestinationPath { get; init; } = string.Empty;
 
         /// <summary>
         /// Temporary partial download file path (*.superdownload.downloading).
@@ -43,10 +44,11 @@ namespace SuperDownload.Core.Models
         /// </summary>
         public long AccumulatedElapsedMilliseconds { get; set; }
         
-        public string FileName { get; set; }
-        public string MimeType { get; init; }
+        public string FileName { get; set; } = string.Empty;
+        public string MimeType { get; init; } = string.Empty;
 
         public string? Etag { get; set; }
+        public ExpectedHashInfo? ExpectedHash { get; set; }
         public DateTime LastModified { get; set; }
 
         public long? ContentLength { get; set; }
