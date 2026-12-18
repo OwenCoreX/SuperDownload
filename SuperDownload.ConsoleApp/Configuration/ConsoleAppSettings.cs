@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Text.Json.Serialization;
 using SuperDownload.Core.Models;
 
 namespace SuperDownload.ConsoleApp.Configuration
@@ -142,7 +143,30 @@ namespace SuperDownload.ConsoleApp.Configuration
                     : defaults.HedgeTriggerDelay,
                 MaxHedgedCopiesPerChunk = d.MaxHedgedCopiesPerChunk >= 1
                     ? d.MaxHedgedCopiesPerChunk
-                    : defaults.MaxHedgedCopiesPerChunk
+                    : defaults.MaxHedgedCopiesPerChunk,
+                MaxBytesPerSecond = d.MaxBytesPerSecond > 0
+                    ? d.MaxBytesPerSecond
+                    : 0,
+                HttpVersionMode = ParseHttpVersionMode(d.HttpVersionMode),
+                AutoProbeCompanionHash = d.AutoProbeCompanionHash,
+                Referer = string.IsNullOrWhiteSpace(d.Referer) ? null : d.Referer.Trim(),
+                Cookie = string.IsNullOrWhiteSpace(d.Cookie) ? null : d.Cookie.Trim(),
+                Authorization = string.IsNullOrWhiteSpace(d.Authorization) ? null : d.Authorization.Trim(),
+                CustomHeaders = d.CustomHeaders is { Count: > 0 }
+                    ? new Dictionary<string, string>(d.CustomHeaders, StringComparer.OrdinalIgnoreCase)
+                    : null,
+                AllowInsecureTls = d.AllowInsecureTls
+            };
+        }
+
+        private static HttpVersionMode ParseHttpVersionMode(string? rawMode)
+        {
+            return rawMode?.Trim().ToLowerInvariant() switch
+            {
+                "http1.1" or "1.1" or "http11" => HttpVersionMode.Http11,
+                "http2" or "2" or "h2" => HttpVersionMode.Http2,
+                "http3" or "3" or "h3" => HttpVersionMode.Http3,
+                _ => HttpVersionMode.Auto
             };
         }
 
@@ -282,6 +306,23 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public int MaxHedgedCopiesPerChunk { get; set; } = 2;
 
+        public long MaxBytesPerSecond { get; set; } = 0;
+
+        public string HttpVersionMode { get; set; } = "auto";
+
+        public bool AutoProbeCompanionHash { get; set; } = true;
+
+        public string? Referer { get; set; } = null;
+
+        public string? Cookie { get; set; } = null;
+
+        public string? Authorization { get; set; } = null;
+
+        public Dictionary<string, string> CustomHeaders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+        [JsonIgnore]
+        public bool AllowInsecureTls { get; set; } = false;
+
         /// <summary>
         /// Creates a deep copy of this <see cref="DownloadSettings"/> instance.
         /// 创建当前 <see cref="DownloadSettings"/> 实例的深拷贝。
@@ -312,7 +353,17 @@ namespace SuperDownload.ConsoleApp.Configuration
             MinChunkSpeedBytesPerSecond = MinChunkSpeedBytesPerSecond,
             EnableHedgedRequests = EnableHedgedRequests,
             HedgeTriggerDelaySeconds = HedgeTriggerDelaySeconds,
-            MaxHedgedCopiesPerChunk = MaxHedgedCopiesPerChunk
+            MaxHedgedCopiesPerChunk = MaxHedgedCopiesPerChunk,
+            MaxBytesPerSecond = MaxBytesPerSecond,
+            HttpVersionMode = HttpVersionMode,
+            AutoProbeCompanionHash = AutoProbeCompanionHash,
+            Referer = Referer,
+            Cookie = Cookie,
+            Authorization = Authorization,
+            CustomHeaders = CustomHeaders != null
+                ? new Dictionary<string, string>(CustomHeaders, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            AllowInsecureTls = AllowInsecureTls
         };
     }
 }

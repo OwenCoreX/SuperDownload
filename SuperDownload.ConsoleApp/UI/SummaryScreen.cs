@@ -45,7 +45,8 @@ namespace SuperDownload.ConsoleApp.UI
         IReadOnlyList<WorkerStatistics> Workers,
         IReadOnlyList<DiagnosticEvent> Diagnostics,
         bool IsSuccess = true,
-        ErrorAdvice? FailureAdvice = null);
+        ErrorAdvice? FailureAdvice = null,
+        HashVerificationResult? HashVerification = null);
 
     /// <summary>
     /// Interactive post-download summary screen supporting a side-by-side dual-column layout
@@ -59,6 +60,8 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly Rgb UnfocusedHeaderBg = new(31, 41, 55);
         private static readonly Rgb WarningBannerBg = new(124, 45, 18);
         private static readonly Rgb ErrorBannerBg = new(127, 29, 29);
+        private static readonly Rgb SuccessBannerBg = new(20, 83, 45);
+        private static readonly Rgb StatusNoticeBg = new(24, 34, 48);
 
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
@@ -70,6 +73,9 @@ namespace SuperDownload.ConsoleApp.UI
         private sealed class RenderState
         {
             public bool ConfirmingDelete { get; set; }
+            public HashVerificationResult? CurrentVerification { get; set; }
+            public string? StatusNotice { get; set; }
+            public bool StatusNoticeIsError { get; set; }
             public int FocusedColumn { get; set; } // 0 = left, 1 = right
             public int LeftScrollOffset { get; set; }
             public int RightScrollOffset { get; set; }
@@ -106,7 +112,8 @@ namespace SuperDownload.ConsoleApp.UI
 
             var state = new RenderState
             {
-                ShowWorkersInClassic = workerMode == "always"
+                ShowWorkersInClassic = workerMode == "always",
+                CurrentVerification = data.HashVerification
             };
 
             using var events = new BlockingCollection<ScreenEvent>();
@@ -170,7 +177,7 @@ namespace SuperDownload.ConsoleApp.UI
 
                     if (ev is MouseScreenEvent mouseEv)
                     {
-                        SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, isClassic, workerMode, state);
+                        SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, isClassic, workerMode, strings, state);
                         if (mouseAction.HasValue)
                         {
                             return mouseAction.Value;
@@ -183,7 +190,7 @@ namespace SuperDownload.ConsoleApp.UI
                     if (ev is KeyScreenEvent keyEv)
                     {
                         state.DraggingScrollbar = -1;
-                        SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, isClassic, workerMode, state);
+                        SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, isClassic, workerMode, strings, state);
                         if (keyAction.HasValue)
                         {
                             return keyAction.Value;
@@ -212,6 +219,7 @@ namespace SuperDownload.ConsoleApp.UI
             SummaryData data,
             bool isClassic,
             string workerMode,
+            ConsoleStrings strings,
             RenderState state)
         {
             if (!click.IsLeftButton)
@@ -228,7 +236,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
                     {
-                        return ExecuteAction(hb.ActionId, data, isClassic, workerMode, state);
+                        return ExecuteAction(hb.ActionId, data, isClassic, workerMode, strings, state);
                     }
                 }
             }
@@ -361,6 +369,7 @@ namespace SuperDownload.ConsoleApp.UI
             SummaryData data,
             bool isClassic,
             string workerMode,
+            ConsoleStrings strings,
             RenderState state)
         {
             if (state.ConfirmingDelete)
@@ -414,6 +423,10 @@ namespace SuperDownload.ConsoleApp.UI
 
                 case ConsoleKey.L:
                     return FileExistsSafe(data.LogFilePath) ? SummaryAction.ShowLog : null;
+
+                case ConsoleKey.V:
+                    VerifyClipboardHash(data, strings, state);
+                    return null;
 
                 case ConsoleKey.W:
                     if (isClassic && workerMode == "ask")
@@ -473,6 +486,7 @@ namespace SuperDownload.ConsoleApp.UI
             SummaryData data,
             bool isClassic,
             string workerMode,
+            ConsoleStrings strings,
             RenderState state)
         {
             return actionId switch
@@ -485,10 +499,54 @@ namespace SuperDownload.ConsoleApp.UI
                 "cancel_delete" => CancelDeleteConfirmation(state),
                 "redownload" => SummaryAction.Redownload,
                 "show_log" => FileExistsSafe(data.LogFilePath) ? SummaryAction.ShowLog : null,
+                "verify_paste" => TriggerVerifyClipboardHash(data, strings, state),
                 "toggle_workers" => ToggleClassicWorkers(isClassic, workerMode, state),
                 "quit" => SummaryAction.Quit,
                 _ => null
             };
+        }
+
+        private static SummaryAction? TriggerVerifyClipboardHash(SummaryData data, ConsoleStrings strings, RenderState state)
+        {
+            VerifyClipboardHash(data, strings, state);
+            return null;
+        }
+
+        private static void VerifyClipboardHash(SummaryData data, ConsoleStrings strings, RenderState state)
+        {
+            if (!data.IsSuccess || data.Hashes == null || data.Hashes.Count == 0)
+            {
+                return;
+            }
+
+            string? clip = ClipboardHelper.TryGetText();
+            ExpectedHashInfo? parsed = ExpectedHashExtractor.TryParseUserInput(clip);
+            if (parsed == null)
+            {
+                state.StatusNotice = strings.SummaryVerifyPasteInvalid;
+                state.StatusNoticeIsError = true;
+                return;
+            }
+
+            HashVerificationResult result = ExpectedHashExtractor.Verify(parsed, data.Hashes);
+            if (result.Actual == null)
+            {
+                state.StatusNotice = strings.SummaryVerifyPasteNotComputed(parsed.Algorithm);
+                state.StatusNoticeIsError = true;
+                return;
+            }
+
+            state.CurrentVerification = result;
+            if (result.IsMatch)
+            {
+                state.StatusNotice = strings.SummaryVerifyPasteMatched(parsed.Algorithm);
+                state.StatusNoticeIsError = false;
+            }
+            else
+            {
+                state.StatusNotice = strings.SummaryVerifyPasteMismatched(parsed.Algorithm);
+                state.StatusNoticeIsError = true;
+            }
         }
 
         private static SummaryAction? TriggerDeleteConfirmation(SummaryData data, RenderState state)
@@ -571,13 +629,36 @@ namespace SuperDownload.ConsoleApp.UI
             bool useSideBySide = !isClassic && width >= DualColumnMinWidth;
             state.IsSideBySide = useSideBySide;
 
-            // 2.5 Prominent warning/error notice banner right below header on success with diagnostics
+            bool hasStatusNotice = !string.IsNullOrWhiteSpace(state.StatusNotice) && bottomBarStartRow >= 5;
+            int contentBottomRow = hasStatusNotice ? bottomBarStartRow - 1 : bottomBarStartRow;
+
+            // 2.5 Prominent banner right below header (Hash MISMATCH > Diagnostics > Hash MATCH)
             int bodyStartRow = 1;
-            if (data.IsSuccess && data.Diagnostics is { Count: > 0 })
+            if (state.CurrentVerification is { HasExpected: true, IsMatch: false } mismatchVer && contentBottomRow >= 5)
+            {
+                string alg = mismatchVer.Expected?.Algorithm ?? "HASH";
+                string bannerText = " " + strings.SummaryHashVerifyBannerMismatch(alg);
+                AnsiWriter.WriteAt(
+                    0,
+                    1,
+                    [
+                        new ColoredSegment(
+                            TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                            Fg: UIColors.Yellow,
+                            Bg: ErrorBannerBg,
+                            Bold: true,
+                            FallbackFg: ConsoleColor.Yellow,
+                            FallbackBg: ConsoleColor.DarkRed)
+                    ],
+                    width,
+                    padRight: true);
+                bodyStartRow = 2;
+            }
+            else if (data.IsSuccess && data.Diagnostics is { Count: > 0 })
             {
                 int warnCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
                 int errCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
-                if ((warnCount > 0 || errCount > 0) && bottomBarStartRow >= 5)
+                if ((warnCount > 0 || errCount > 0) && contentBottomRow >= 5)
                 {
                     string bannerText = " " + strings.SummaryDiagnosticsBanner(warnCount, errCount, useSideBySide);
                     Rgb bannerBg = errCount > 0 ? ErrorBannerBg : WarningBannerBg;
@@ -599,15 +680,56 @@ namespace SuperDownload.ConsoleApp.UI
                     bodyStartRow = 2;
                 }
             }
+            else if (state.CurrentVerification is { HasExpected: true, IsMatch: true } matchVer && contentBottomRow >= 5)
+            {
+                string alg = matchVer.Expected?.Algorithm ?? "HASH";
+                string bannerText = " " + strings.SummaryHashVerifyBannerMatch(alg);
+                AnsiWriter.WriteAt(
+                    0,
+                    1,
+                    [
+                        new ColoredSegment(
+                            TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                            Fg: UIColors.BrightGreen,
+                            Bg: SuccessBannerBg,
+                            Bold: true,
+                            FallbackFg: ConsoleColor.Green,
+                            FallbackBg: ConsoleColor.DarkGreen)
+                    ],
+                    width,
+                    padRight: true);
+                bodyStartRow = 2;
+            }
 
             if (useSideBySide)
             {
-                RenderDualSideBySide(data, strings, width, bodyStartRow, bottomBarStartRow, state);
+                RenderDualSideBySide(data, strings, width, bodyStartRow, contentBottomRow, state);
             }
             else
             {
                 bool showWorkers = !isClassic || workerMode == "always" || (workerMode == "ask" && state.ShowWorkersInClassic);
-                RenderSingleColumn(data, strings, width, bodyStartRow, bottomBarStartRow, showWorkers, state);
+                RenderSingleColumn(data, strings, width, bodyStartRow, contentBottomRow, showWorkers, state);
+            }
+
+            // 2.9 Optional transient status notice row (e.g. clipboard hash verification feedback)
+            if (hasStatusNotice)
+            {
+                Rgb noticeFg = state.StatusNoticeIsError ? UIColors.Red : UIColors.BrightGreen;
+                ConsoleColor noticeFallbackFg = state.StatusNoticeIsError ? ConsoleColor.Red : ConsoleColor.Green;
+                AnsiWriter.WriteAt(
+                    0,
+                    contentBottomRow,
+                    [
+                        new ColoredSegment(
+                            TextWidth.Fit(TextWidth.Ellipsize(" " + state.StatusNotice!, width), width, padRight: true),
+                            Fg: noticeFg,
+                            Bg: StatusNoticeBg,
+                            Bold: true,
+                            FallbackFg: noticeFallbackFg,
+                            FallbackBg: ConsoleColor.Black)
+                    ],
+                    width,
+                    padRight: true);
             }
 
             // 3. Render bottom htop bar
@@ -696,7 +818,7 @@ namespace SuperDownload.ConsoleApp.UI
             int leftContentWidth = Math.Max(20, leftPaneWidth - 2);
             int rightContentWidth = Math.Max(20, rightPaneWidth - 2);
 
-            List<IReadOnlyList<ColoredSegment>> leftLines = BuildLeftColumnLines(data, strings, leftContentWidth);
+            List<IReadOnlyList<ColoredSegment>> leftLines = BuildLeftColumnLines(data, strings, leftContentWidth, state.CurrentVerification);
             List<IReadOnlyList<ColoredSegment>> rightLines = BuildRightColumnLines(data, strings, rightContentWidth);
 
             int contentStartRow = headerRow + 1;
@@ -774,7 +896,7 @@ namespace SuperDownload.ConsoleApp.UI
             state.RightScrollbarCol = width - 1;
 
             int contentWidth = Math.Max(20, width - 2);
-            List<IReadOnlyList<ColoredSegment>> lines = BuildLeftColumnLines(data, strings, contentWidth);
+            List<IReadOnlyList<ColoredSegment>> lines = BuildLeftColumnLines(data, strings, contentWidth, state.CurrentVerification);
 
             lines.Add(Array.Empty<ColoredSegment>());
             if (showWorkers)
@@ -820,7 +942,8 @@ namespace SuperDownload.ConsoleApp.UI
         private static List<IReadOnlyList<ColoredSegment>> BuildLeftColumnLines(
             SummaryData data,
             ConsoleStrings strings,
-            int width)
+            int width,
+            HashVerificationResult? verification = null)
         {
             var lines = new List<IReadOnlyList<ColoredSegment>>();
             int labelColWidth = strings.IsZhCn ? 14 : 16;
@@ -898,6 +1021,34 @@ namespace SuperDownload.ConsoleApp.UI
             // Hash Checksums section
             lines.Add(Array.Empty<ColoredSegment>());
             lines.Add(MakeSectionHeader(strings.SummarySectionHashes, width));
+
+            if (verification is { HasExpected: true } ver && ver.Expected != null)
+            {
+                if (ver.IsMatch)
+                {
+                    AddField(
+                        lines,
+                        strings.SummaryLabelExpectedHash,
+                        strings.SummaryHashVerifyMatch(ver.Expected.Algorithm, ver.Expected.Source),
+                        labelColWidth,
+                        valueWidth,
+                        UIColors.BrightGreen,
+                        ConsoleColor.Green,
+                        bold: true);
+                }
+                else
+                {
+                    AddField(
+                        lines,
+                        strings.SummaryLabelExpectedHash,
+                        strings.SummaryHashVerifyMismatch(ver.Expected.Algorithm, ver.Expected.HexValue, ver.Actual?.Hex ?? "-"),
+                        labelColWidth,
+                        valueWidth,
+                        UIColors.Red,
+                        ConsoleColor.Red,
+                        bold: true);
+                }
+            }
 
             if (data.Hashes == null || data.Hashes.Count == 0)
             {
@@ -1142,6 +1293,11 @@ namespace SuperDownload.ConsoleApp.UI
                 new("R", strings.SummaryBarRedownload, "redownload", Enabled: true),
                 new("L", strings.SummaryBarShowLog, "show_log", Enabled: logExists)
             };
+
+            if (data.IsSuccess && data.Hashes is { Count: > 0 })
+            {
+                items.Add(new HtopItem("V", strings.SummaryBarVerifyPaste, "verify_paste", Enabled: true));
+            }
 
             if (isClassic && workerMode == "ask")
             {

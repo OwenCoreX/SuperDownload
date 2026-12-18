@@ -1327,7 +1327,43 @@ namespace SuperDownload.ConsoleApp.UI
                     "maxHedgedCopiesPerChunk", 2, 1,
                     "Maximum concurrent hedged backup racers per chunk (clamped to 1..4, default: 2).",
                     "单个分块允许同时发起的最大对冲备份竞速并发数（自动钳制在 1..4 范围内，默认 2）。",
-                    s => s.Download.MaxHedgedCopiesPerChunk, (s, v) => s.Download.MaxHedgedCopiesPerChunk = v)
+                    s => s.Download.MaxHedgedCopiesPerChunk, (s, v) => s.Download.MaxHedgedCopiesPerChunk = v),
+
+                MakeLongEntry(
+                    "maxBytesPerSecond", 2, 0,
+                    "Global download speed limit in bytes/sec (0 = unlimited).",
+                    "全局下载速率上限（单位：字节/秒，0 表示不限速）。",
+                    s => s.Download.MaxBytesPerSecond, (s, v) => s.Download.MaxBytesPerSecond = v),
+
+                MakeEnumEntry(
+                    "httpVersionMode", 2, ["auto", "http3", "http2", "http1.1"],
+                    "Preferred HTTP protocol version mode: \"auto\", \"http3\", \"http2\", or \"http1.1\".",
+                    "首选 HTTP 协议版本协商模式：\"auto\"、\"http3\"、\"http2\" 或 \"http1.1\"。",
+                    s => s.Download.HttpVersionMode, (s, v) => s.Download.HttpVersionMode = v),
+
+                MakeBoolEntry(
+                    "autoProbeCompanionHash", 2,
+                    "Automatically probe companion checksum files (e.g. .sha256, SHA256SUMS) when no hash is in headers/URL.",
+                    "当响应头与链接均未提供预期哈希时，自动探测伴随校验文件（如 .sha256、SHA256SUMS）。",
+                    s => s.Download.AutoProbeCompanionHash, (s, v) => s.Download.AutoProbeCompanionHash = v),
+
+                MakeNullableStringEntry(
+                    "referer", 2,
+                    "Optional default HTTP Referer header value, or empty/null.",
+                    "可选的默认 HTTP Referer 请求头（留空或 null 表示不设置）。",
+                    s => s.Download.Referer, (s, v) => s.Download.Referer = v),
+
+                MakeNullableStringEntry(
+                    "cookie", 2,
+                    "Optional default HTTP Cookie header value, or empty/null.",
+                    "可选的默认 HTTP Cookie 请求头（留空或 null 表示不设置）。",
+                    s => s.Download.Cookie, (s, v) => s.Download.Cookie = v),
+
+                MakeNullableStringEntry(
+                    "authorization", 2,
+                    "Optional default HTTP Authorization header value (e.g. \"Bearer <token>\"), or empty/null.",
+                    "可选的默认 HTTP Authorization 认证头（如 \"Bearer <token>\"；留空或 null 表示不设置）。",
+                    s => s.Download.Authorization, (s, v) => s.Download.Authorization = v)
             ];
         }
 

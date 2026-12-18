@@ -59,6 +59,23 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ActionBackKeepLabel => IsZhCn ? "挂起返回" : "Back(Keep)";
         public string ActionCancelLabel => IsZhCn ? "取消" : "Cancel";
         public string ActionExpandLog => IsZhCn ? "展开日志" : "Expand Logs";
+        public string ActionSpeedLimitLabel => IsZhCn ? "限速" : "Limit";
+
+        public string StatusSpeedLimitTag(string formattedLimit) => IsZhCn
+            ? $"限速:{formattedLimit}"
+            : $"Lim:{formattedLimit}";
+
+        public string StatusSpeedUnlimitedTag => IsZhCn
+            ? "不限速"
+            : "Unlimited";
+
+        public string SessionSpeedLimitChangedNotice(string formattedLimit) => IsZhCn
+            ? $"已将实时下载限速调整为 {formattedLimit}"
+            : $"Live speed limit set to {formattedLimit}";
+
+        public string SessionSpeedLimitRemovedNotice => IsZhCn
+            ? "已取消实时下载限速（全速下载）"
+            : "Live speed limit disabled (unlimited)";
 
         // Full-Screen Log Viewer / 全屏日志查看器
         public string LogViewerTitle(int entryCount, int currentLine, int totalLines) => IsZhCn

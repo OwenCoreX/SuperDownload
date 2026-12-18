@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 
 namespace SuperDownload.ConsoleApp.UI
@@ -30,7 +31,11 @@ namespace SuperDownload.ConsoleApp.UI
         ConfirmAction Action,
         string FileName,
         string? ProxyModeOverride = null,
-        string? ProxyUrlOverride = null);
+        string? ProxyUrlOverride = null,
+        bool? AllowInsecureTlsOverride = null,
+        IReadOnlyList<string>? MirrorUrlsOverride = null,
+        Dictionary<string, string>? CustomHeadersOverride = null,
+        ExpectedHashInfo? ExpectedHashOverride = null);
 
     /// <summary>
     /// Interactive htop-style pre-download confirmation screen with inline filename editing,
@@ -40,6 +45,7 @@ namespace SuperDownload.ConsoleApp.UI
     public static class ConfirmScreen
     {
         private static readonly HashSet<char> InvalidFileNameChars = new(Path.GetInvalidFileNameChars());
+        private static readonly Rgb TlsWarningBannerBg = new(127, 29, 29);
 
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
@@ -58,7 +64,20 @@ namespace SuperDownload.ConsoleApp.UI
             public bool Expanded { get; set; }
             public bool IsEditingFileName { get; set; }
             public bool IsEditingProxyUrl { get; set; }
-            public bool IsAnyInlineEdit => IsEditingFileName || IsEditingProxyUrl;
+            public bool IsEditingHeader { get; set; }
+            public bool IsEditingMirror { get; set; }
+            public bool IsEditingExpectedHash { get; set; }
+            public bool ConfirmingInsecureTls { get; set; }
+            public bool? AllowInsecureTlsOverride { get; set; }
+            public List<string> CurrentMirrors { get; set; } = [];
+            public bool MirrorsChanged { get; set; }
+            public int CompatibleMirrorCount { get; set; }
+            public Dictionary<string, string> CurrentHeaders { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+            public bool HeadersChanged { get; set; }
+            public ExpectedHashInfo? CurrentExpectedHash { get; set; }
+            public bool ExpectedHashChanged { get; set; }
+            public bool IsAnyInlineEdit =>
+                IsEditingFileName || IsEditingProxyUrl || IsEditingHeader || IsEditingMirror || IsEditingExpectedHash;
             public string EditBuffer { get; set; } = string.Empty;
             public int EditCursor { get; set; }
             public int ScrollOffset { get; set; }
@@ -81,7 +100,10 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleStrings strings,
             bool readOnlyFileName = false,
             double? resumeProgressPercent = null,
-            int estimatedChunkCount = 0)
+            int estimatedChunkCount = 0,
+            IReadOnlyList<string>? initialMirrors = null,
+            int compatibleMirrorCount = 0,
+            ExpectedHashInfo? initialExpectedHash = null)
         {
             ArgumentNullException.ThrowIfNull(probe);
             ArgumentNullException.ThrowIfNull(settings);
@@ -101,13 +123,44 @@ namespace SuperDownload.ConsoleApp.UI
             string initialProxyMode = NormalizeInitialProxyMode(settings.Download);
             string initialProxyUrl = settings.Download?.ProxyUrl?.Trim() ?? string.Empty;
 
+            var initialHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (settings.Download?.CustomHeaders != null)
+            {
+                foreach (KeyValuePair<string, string> kv in settings.Download.CustomHeaders)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key))
+                    {
+                        initialHeaders[kv.Key] = kv.Value;
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.Download?.Referer))
+            {
+                initialHeaders["Referer"] = settings.Download.Referer.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.Download?.Cookie))
+            {
+                initialHeaders["Cookie"] = settings.Download.Cookie.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(settings.Download?.Authorization))
+            {
+                initialHeaders["Authorization"] = settings.Download.Authorization.Trim();
+            }
+
             var state = new RenderState
             {
                 CurrentFileName = safeInitialName,
                 OriginalExtension = Path.GetExtension(safeInitialName),
                 CurrentProxyMode = initialProxyMode,
                 CurrentProxyUrl = initialProxyUrl,
-                PreviousProxyModeBeforeEdit = initialProxyMode
+                PreviousProxyModeBeforeEdit = initialProxyMode,
+                CurrentMirrors = initialMirrors != null ? [.. initialMirrors] : [],
+                CompatibleMirrorCount = Math.Max(0, compatibleMirrorCount),
+                CurrentHeaders = initialHeaders,
+                CurrentExpectedHash = initialExpectedHash ?? probe.DetectedExpectedHash
             };
 
             using var events = new BlockingCollection<ScreenEvent>();
@@ -282,10 +335,28 @@ namespace SuperDownload.ConsoleApp.UI
             bool readOnlyFileName,
             RenderState state)
         {
+            if (state.ConfirmingInsecureTls)
+            {
+                switch (key.ConsoleKey)
+                {
+                    case ConsoleKey.Y:
+                        state.ConfirmingInsecureTls = false;
+                        state.AllowInsecureTlsOverride = true;
+                        return BuildResult(ConfirmAction.Retry, state);
+
+                    case ConsoleKey.N:
+                    case ConsoleKey.Escape:
+                        state.ConfirmingInsecureTls = false;
+                        return null;
+
+                    default:
+                        return null;
+                }
+            }
+
             if (state.IsAnyInlineEdit)
             {
-                HandleEditKey(key, state);
-                return null;
+                return HandleEditKey(key, strings, state);
             }
 
             if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
@@ -310,6 +381,38 @@ namespace SuperDownload.ConsoleApp.UI
                     if (!probe.IsSuccess)
                     {
                         return BuildResult(ConfirmAction.Retry, state);
+                    }
+
+                    return null;
+
+                case ConsoleKey.I:
+                    if (!probe.IsSuccess && IsTlsError(probe))
+                    {
+                        state.ConfirmingInsecureTls = true;
+                        state.StatusMessage = null;
+                    }
+
+                    return null;
+
+                case ConsoleKey.H:
+                    state.StatusMessage = null;
+                    EnterHeaderEditMode(state);
+                    return null;
+
+                case ConsoleKey.M:
+                    if (probe.IsSuccess)
+                    {
+                        state.StatusMessage = null;
+                        EnterMirrorEditMode(state);
+                    }
+
+                    return null;
+
+                case ConsoleKey.V:
+                    if (probe.IsSuccess)
+                    {
+                        state.StatusMessage = null;
+                        EnterExpectedHashEditMode(state);
                     }
 
                     return null;
@@ -401,11 +504,51 @@ namespace SuperDownload.ConsoleApp.UI
                     return null;
 
                 case "edit_confirm":
-                    CommitEdit(state);
-                    return null;
+                    return CommitEdit(strings, state);
 
                 case "edit_cancel":
                     CancelEdit(state);
+                    return null;
+
+                case "edit_header":
+                    state.StatusMessage = null;
+                    EnterHeaderEditMode(state);
+                    return null;
+
+                case "add_mirror":
+                    if (probe.IsSuccess)
+                    {
+                        state.StatusMessage = null;
+                        EnterMirrorEditMode(state);
+                    }
+
+                    return null;
+
+                case "edit_hash":
+                    if (probe.IsSuccess)
+                    {
+                        state.StatusMessage = null;
+                        EnterExpectedHashEditMode(state);
+                    }
+
+                    return null;
+
+                case "ignore_tls":
+                    if (!probe.IsSuccess && IsTlsError(probe))
+                    {
+                        state.ConfirmingInsecureTls = true;
+                        state.StatusMessage = null;
+                    }
+
+                    return null;
+
+                case "confirm_insecure_tls":
+                    state.ConfirmingInsecureTls = false;
+                    state.AllowInsecureTlsOverride = true;
+                    return BuildResult(ConfirmAction.Retry, state);
+
+                case "cancel_insecure_tls":
+                    state.ConfirmingInsecureTls = false;
                     return null;
 
                 default:
@@ -415,21 +558,45 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static ConfirmResult BuildResult(ConfirmAction action, RenderState state)
         {
-            if (!state.ProxyChanged)
-            {
-                return new ConfirmResult(action, state.CurrentFileName);
-            }
-
-            string? urlOverride = string.Equals(state.CurrentProxyMode, "custom", StringComparison.OrdinalIgnoreCase)
+            string? proxyModeOverride = state.ProxyChanged ? state.CurrentProxyMode : null;
+            string? proxyUrlOverride = state.ProxyChanged &&
+                                       string.Equals(state.CurrentProxyMode, "custom", StringComparison.OrdinalIgnoreCase)
                 ? state.CurrentProxyUrl
                 : null;
-            return new ConfirmResult(action, state.CurrentFileName, state.CurrentProxyMode, urlOverride);
+            IReadOnlyList<string>? mirrorsOverride = state.MirrorsChanged
+                ? [.. state.CurrentMirrors]
+                : null;
+            Dictionary<string, string>? headersOverride = state.HeadersChanged
+                ? new Dictionary<string, string>(state.CurrentHeaders, StringComparer.OrdinalIgnoreCase)
+                : null;
+            ExpectedHashInfo? expectedHashOverride = state.ExpectedHashChanged
+                ? state.CurrentExpectedHash
+                : null;
+
+            return new ConfirmResult(
+                Action: action,
+                FileName: state.CurrentFileName,
+                ProxyModeOverride: proxyModeOverride,
+                ProxyUrlOverride: proxyUrlOverride,
+                AllowInsecureTlsOverride: state.AllowInsecureTlsOverride,
+                MirrorUrlsOverride: mirrorsOverride,
+                CustomHeadersOverride: headersOverride,
+                ExpectedHashOverride: expectedHashOverride);
+        }
+
+        private static void ClearAllInlineEdits(RenderState state)
+        {
+            state.IsEditingFileName = false;
+            state.IsEditingProxyUrl = false;
+            state.IsEditingHeader = false;
+            state.IsEditingMirror = false;
+            state.IsEditingExpectedHash = false;
         }
 
         private static void EnterFileNameEditMode(RenderState state)
         {
+            ClearAllInlineEdits(state);
             state.IsEditingFileName = true;
-            state.IsEditingProxyUrl = false;
             state.EditBuffer = state.CurrentFileName;
 
             // Place cursor right before the file extension (e.g. before ".iso").
@@ -443,6 +610,45 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 state.EditCursor = state.EditBuffer.Length;
             }
+        }
+
+        private static void EnterHeaderEditMode(RenderState state)
+        {
+            ClearAllInlineEdits(state);
+            state.IsEditingHeader = true;
+            state.EditBuffer = string.Empty;
+            state.EditCursor = 0;
+        }
+
+        private static void EnterMirrorEditMode(RenderState state)
+        {
+            ClearAllInlineEdits(state);
+            state.IsEditingMirror = true;
+            state.EditBuffer = string.Empty;
+            state.EditCursor = 0;
+        }
+
+        private static void EnterExpectedHashEditMode(RenderState state)
+        {
+            ClearAllInlineEdits(state);
+            state.IsEditingExpectedHash = true;
+
+            string? clip = ClipboardHelper.TryGetText();
+            ExpectedHashInfo? clipHash = ExpectedHashExtractor.TryParseUserInput(clip);
+            if (clipHash != null)
+            {
+                state.EditBuffer = $"{clipHash.Algorithm}:{clipHash.HexValue}";
+            }
+            else if (state.CurrentExpectedHash != null)
+            {
+                state.EditBuffer = $"{state.CurrentExpectedHash.Algorithm}:{state.CurrentExpectedHash.HexValue}";
+            }
+            else
+            {
+                state.EditBuffer = string.Empty;
+            }
+
+            state.EditCursor = state.EditBuffer.Length;
         }
 
         private static void CycleOrEditProxyMode(RenderState state, bool editIfAlreadyCustom)
@@ -475,13 +681,13 @@ namespace SuperDownload.ConsoleApp.UI
         {
             state.PreviousProxyModeBeforeEdit = previousMode;
             state.CurrentProxyMode = "custom";
+            ClearAllInlineEdits(state);
             state.IsEditingProxyUrl = true;
-            state.IsEditingFileName = false;
             state.EditBuffer = state.CurrentProxyUrl;
             state.EditCursor = state.EditBuffer.Length;
         }
 
-        private static void CommitEdit(RenderState state)
+        private static ConfirmResult? CommitEdit(ConsoleStrings strings, RenderState state)
         {
             if (state.IsEditingFileName)
             {
@@ -492,7 +698,7 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 state.IsEditingFileName = false;
-                return;
+                return null;
             }
 
             if (state.IsEditingProxyUrl)
@@ -501,7 +707,125 @@ namespace SuperDownload.ConsoleApp.UI
                 state.CurrentProxyMode = "custom";
                 state.ProxyChanged = true;
                 state.IsEditingProxyUrl = false;
+                return null;
             }
+
+            if (state.IsEditingHeader)
+            {
+                string raw = state.EditBuffer.Trim();
+                state.IsEditingHeader = false;
+                if (string.IsNullOrEmpty(raw))
+                {
+                    return null;
+                }
+
+                int colon = raw.IndexOf(':');
+                if (colon <= 0)
+                {
+                    state.StatusMessage = strings.IsZhCn
+                        ? "请求头格式无效，请使用 \"Key: Value\" 格式（如 Referer: https://...）。"
+                        : "Invalid header format. Use \"Key: Value\" (e.g. Referer: https://...).";
+                    state.StatusIsError = true;
+                    return null;
+                }
+
+                string key = raw[..colon].Trim();
+                string val = raw[(colon + 1)..].Trim();
+                if (string.IsNullOrEmpty(key))
+                {
+                    return null;
+                }
+
+                if (string.IsNullOrEmpty(val))
+                {
+                    state.CurrentHeaders.Remove(key);
+                }
+                else
+                {
+                    state.CurrentHeaders[key] = val;
+                }
+
+                state.HeadersChanged = true;
+                state.StatusMessage = strings.IsZhCn
+                    ? $"已更新请求头: {key}"
+                    : $"Updated header: {key}";
+                state.StatusIsError = false;
+                return null;
+            }
+
+            if (state.IsEditingMirror)
+            {
+                string raw = state.EditBuffer.Trim();
+                state.IsEditingMirror = false;
+                if (string.IsNullOrEmpty(raw))
+                {
+                    return null;
+                }
+
+                ParsedInputResult parsed = InputUrlParser.Parse(raw, strings.IsZhCn);
+                if (!parsed.IsValid)
+                {
+                    state.StatusMessage = strings.IsZhCn
+                        ? "无效的镜像 URL，请输入有效的 HTTP/HTTPS 链接。"
+                        : "Invalid mirror URL. Enter a valid HTTP/HTTPS URL.";
+                    state.StatusIsError = true;
+                    return null;
+                }
+
+                bool added = false;
+                var candidates = new List<string> { parsed.PrimaryUrl };
+                candidates.AddRange(parsed.MirrorUrls);
+                foreach (string url in candidates)
+                {
+                    if (!state.CurrentMirrors.Contains(url, StringComparer.Ordinal))
+                    {
+                        state.CurrentMirrors.Add(url);
+                        added = true;
+                    }
+                }
+
+                if (added)
+                {
+                    state.MirrorsChanged = true;
+                    return BuildResult(ConfirmAction.Retry, state);
+                }
+
+                state.StatusMessage = strings.IsZhCn
+                    ? "该镜像链接已存在于列表中。"
+                    : "Mirror URL is already in the list.";
+                state.StatusIsError = false;
+                return null;
+            }
+
+            if (state.IsEditingExpectedHash)
+            {
+                string raw = state.EditBuffer.Trim();
+                state.IsEditingExpectedHash = false;
+                if (string.IsNullOrEmpty(raw))
+                {
+                    state.CurrentExpectedHash = null;
+                    state.ExpectedHashChanged = true;
+                    return null;
+                }
+
+                ExpectedHashInfo? parsed = ExpectedHashExtractor.TryParseUserInput(raw);
+                if (parsed == null)
+                {
+                    state.StatusMessage = strings.SummaryVerifyPasteInvalid;
+                    state.StatusIsError = true;
+                    return null;
+                }
+
+                state.CurrentExpectedHash = parsed;
+                state.ExpectedHashChanged = true;
+                state.StatusMessage = strings.IsZhCn
+                    ? $"已设置预期哈希 ({parsed.Algorithm})"
+                    : $"Expected hash set ({parsed.Algorithm})";
+                state.StatusIsError = false;
+                return null;
+            }
+
+            return null;
         }
 
         private static void CancelEdit(RenderState state)
@@ -522,36 +846,72 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 state.EditBuffer = state.CurrentProxyUrl;
+                return;
             }
+
+            ClearAllInlineEdits(state);
+            state.EditBuffer = string.Empty;
+            state.EditCursor = 0;
         }
 
-        private static void HandleEditKey(ConsoleKeyEvent key, RenderState state)
+        private static ConfirmResult? HandleEditKey(ConsoleKeyEvent key, ConsoleStrings strings, RenderState state)
         {
+            if (key.Ctrl && key.ConsoleKey == ConsoleKey.V)
+            {
+                string? clip = ClipboardHelper.TryGetText();
+                if (!string.IsNullOrEmpty(clip))
+                {
+                    var sanitized = new StringBuilder(clip.Length);
+                    foreach (char c in clip)
+                    {
+                        if (c < 0x20 || char.IsControl(c))
+                        {
+                            continue;
+                        }
+
+                        if (state.IsEditingFileName && InvalidFileNameChars.Contains(c))
+                        {
+                            continue;
+                        }
+
+                        sanitized.Append(c);
+                    }
+
+                    if (sanitized.Length > 0)
+                    {
+                        string text = sanitized.ToString();
+                        state.EditBuffer = state.EditBuffer.Insert(state.EditCursor, text);
+                        state.EditCursor += text.Length;
+                    }
+                }
+
+                return null;
+            }
+
             switch (key.ConsoleKey)
             {
                 case ConsoleKey.Enter:
-                    CommitEdit(state);
-                    return;
+                    return CommitEdit(strings, state);
 
                 case ConsoleKey.Escape:
                     CancelEdit(state);
-                    return;
+                    return null;
 
                 case ConsoleKey.LeftArrow:
                     state.EditCursor = Math.Max(0, state.EditCursor - 1);
-                    return;
+                    return null;
 
                 case ConsoleKey.RightArrow:
                     state.EditCursor = Math.Min(state.EditBuffer.Length, state.EditCursor + 1);
-                    return;
+                    return null;
 
                 case ConsoleKey.Home:
                     state.EditCursor = 0;
-                    return;
+                    return null;
 
                 case ConsoleKey.End:
                     state.EditCursor = state.EditBuffer.Length;
-                    return;
+                    return null;
 
                 case ConsoleKey.Backspace:
                     if (state.EditCursor > 0 && state.EditBuffer.Length > 0)
@@ -560,7 +920,7 @@ namespace SuperDownload.ConsoleApp.UI
                         state.EditCursor--;
                     }
 
-                    return;
+                    return null;
 
                 case ConsoleKey.Delete:
                     if (state.EditCursor < state.EditBuffer.Length)
@@ -568,7 +928,7 @@ namespace SuperDownload.ConsoleApp.UI
                         state.EditBuffer = state.EditBuffer.Remove(state.EditCursor, 1);
                     }
 
-                    return;
+                    return null;
 
                 default:
                     char ch = key.UnicodeChar;
@@ -584,7 +944,7 @@ namespace SuperDownload.ConsoleApp.UI
                         state.EditCursor++;
                     }
 
-                    return;
+                    return null;
             }
         }
 
@@ -598,31 +958,16 @@ namespace SuperDownload.ConsoleApp.UI
             try
             {
                 string fullDir = Path.GetFullPath(saveDirectory);
-                if (!Directory.Exists(fullDir))
+                if (ShellLauncher.OpenFolder(fullDir, createIfMissing: true, out string? error))
                 {
-                    Directory.CreateDirectory(fullDir);
+                    state.StatusMessage = strings.ConfirmOpenFolderSuccess(fullDir);
+                    state.StatusIsError = false;
                 }
-
-                try
+                else
                 {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = fullDir,
-                        UseShellExecute = true
-                    });
+                    state.StatusMessage = strings.ConfirmOpenFolderFailed(error ?? "Unknown error");
+                    state.StatusIsError = true;
                 }
-                catch when (OperatingSystem.IsWindows())
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "explorer.exe",
-                        Arguments = $"\"{fullDir}\"",
-                        UseShellExecute = false
-                    });
-                }
-
-                state.StatusMessage = strings.ConfirmOpenFolderSuccess(fullDir);
-                state.StatusIsError = false;
             }
             catch (Exception ex)
             {
@@ -653,7 +998,10 @@ namespace SuperDownload.ConsoleApp.UI
             List<HtopItem> barItems = BuildBarItems(probe, saveDirectory, readOnlyFileName, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
 
-            bool hasStatusLine = !string.IsNullOrWhiteSpace(state.StatusMessage);
+            bool showTlsBanner = state.ConfirmingInsecureTls ||
+                                 (settings.Download?.AllowInsecureTls == true) ||
+                                 state.AllowInsecureTlsOverride == true;
+            bool hasStatusLine = !string.IsNullOrWhiteSpace(state.StatusMessage) || showTlsBanner;
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(2, height - barHeight);
             int statusRow = hasStatusLine && bottomBarStartRow > 2 ? bottomBarStartRow - 1 : -1;
@@ -734,21 +1082,41 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            // 5. Render optional transient status line right above bottom bar
-            if (statusRow >= 0 && !string.IsNullOrWhiteSpace(state.StatusMessage))
+            // 5. Render optional transient status / TLS warning banner right above bottom bar
+            if (statusRow >= 0)
             {
-                AnsiWriter.WriteAt(
-                    0,
-                    statusRow,
-                    [
-                        new ColoredSegment(
-                            " " + TextWidth.Ellipsize(state.StatusMessage, Math.Max(10, width - 2)),
-                            Fg: state.StatusIsError ? UIColors.Red : UIColors.Cyan,
-                            Bold: state.StatusIsError,
-                            FallbackFg: state.StatusIsError ? ConsoleColor.Red : ConsoleColor.Cyan)
-                    ],
-                    width,
-                    padRight: true);
+                if (showTlsBanner)
+                {
+                    AnsiWriter.WriteAt(
+                        0,
+                        statusRow,
+                        [
+                            new ColoredSegment(
+                                TextWidth.Fit(TextWidth.Ellipsize(" " + strings.ConfirmInsecureTlsWarning, width), width, padRight: true),
+                                Fg: UIColors.Yellow,
+                                Bg: TlsWarningBannerBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.Yellow,
+                                FallbackBg: ConsoleColor.DarkRed)
+                        ],
+                        width,
+                        padRight: true);
+                }
+                else if (!string.IsNullOrWhiteSpace(state.StatusMessage))
+                {
+                    AnsiWriter.WriteAt(
+                        0,
+                        statusRow,
+                        [
+                            new ColoredSegment(
+                                " " + TextWidth.Ellipsize(state.StatusMessage, Math.Max(10, width - 2)),
+                                Fg: state.StatusIsError ? UIColors.Red : UIColors.Cyan,
+                                Bold: state.StatusIsError,
+                                FallbackFg: state.StatusIsError ? ConsoleColor.Red : ConsoleColor.Cyan)
+                        ],
+                        width,
+                        padRight: true);
+                }
             }
 
             // 6. Render bottom htop bar
@@ -769,6 +1137,15 @@ namespace SuperDownload.ConsoleApp.UI
             RenderState state,
             ConsoleStrings strings)
         {
+            if (state.ConfirmingInsecureTls)
+            {
+                return
+                [
+                    new HtopItem("Y", strings.ConfirmBarConfirmInsecureTls, "confirm_insecure_tls", Enabled: true),
+                    new HtopItem("N/Esc", strings.ConfirmBarCancelInsecureTls, "cancel_insecure_tls", Enabled: true)
+                ];
+            }
+
             if (state.IsEditingFileName)
             {
                 return
@@ -787,19 +1164,36 @@ namespace SuperDownload.ConsoleApp.UI
                 ];
             }
 
+            if (state.IsAnyInlineEdit)
+            {
+                return
+                [
+                    new HtopItem("Enter", strings.SettingsEditorBarCommit, "edit_confirm", Enabled: true),
+                    new HtopItem("Esc", strings.ConfirmBarCancelEdit, "edit_cancel", Enabled: true)
+                ];
+            }
+
             string expandLabel = state.Expanded ? strings.ConfirmBarCollapse : strings.ConfirmBarExpand;
             bool hasSaveDir = !string.IsNullOrWhiteSpace(saveDirectory);
 
             if (!probe.IsSuccess)
             {
-                return
-                [
-                    new HtopItem("R", strings.ConfirmBarRetry, "retry", Enabled: true),
-                    new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true),
-                    new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir),
-                    new HtopItem("E", expandLabel, "expand", Enabled: true),
-                    new HtopItem("Esc", strings.ConfirmBarBack, "cancel", Enabled: true)
-                ];
+                var failItems = new List<HtopItem>
+                {
+                    new("R", strings.ConfirmBarRetry, "retry", Enabled: true)
+                };
+
+                if (IsTlsError(probe))
+                {
+                    failItems.Add(new HtopItem("I", strings.ConfirmBarIgnoreTls, "ignore_tls", Enabled: true));
+                }
+
+                failItems.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+                failItems.Add(new HtopItem("H", strings.ConfirmLabelHeaders, "edit_header", Enabled: true));
+                failItems.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
+                failItems.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
+                failItems.Add(new HtopItem("Esc", strings.ConfirmBarBack, "cancel", Enabled: true));
+                return failItems;
             }
 
             var items = new List<HtopItem>
@@ -813,6 +1207,9 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             items.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+            items.Add(new HtopItem("H", strings.ConfirmLabelHeaders, "edit_header", Enabled: true));
+            items.Add(new HtopItem("M", strings.ConfirmLabelMirrors, "add_mirror", Enabled: true));
+            items.Add(new HtopItem("V", strings.ConfirmLabelExpectedHash, "edit_hash", Enabled: true));
             items.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
             items.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
             items.Add(new HtopItem("Esc", strings.ConfirmBarCancel, "cancel", Enabled: true));
@@ -1095,6 +1492,107 @@ namespace SuperDownload.ConsoleApp.UI
                     : ConsoleColor.Red;
             AddWrappedField(lines, strings.ConfirmLabelHttpStatus, statusText, labelColWidth, valueWidth, statusColor, statusFallback);
 
+            // Custom Headers summary (or inline editor)
+            if (state.IsEditingHeader)
+            {
+                lines.Add(BuildInlineEditorRow(strings.ConfirmLabelHeaders, labelColWidth, valueWidth, state, strings));
+            }
+            else if (state.CurrentHeaders.Count > 0)
+            {
+                AddSimpleField(
+                    lines,
+                    strings.ConfirmLabelHeaders,
+                    strings.ConfirmHeadersSummary(state.CurrentHeaders.Count),
+                    labelColWidth,
+                    valueWidth,
+                    UIColors.Cyan,
+                    ConsoleColor.Cyan);
+
+                if (state.Expanded)
+                {
+                    foreach (KeyValuePair<string, string> kv in state.CurrentHeaders)
+                    {
+                        bool sensitive = kv.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+                                         kv.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase);
+                        string displayVal = sensitive && kv.Value.Length > 12
+                            ? kv.Value[..8] + "…"
+                            : kv.Value;
+                        lines.Add(
+                        [
+                            new ColoredSegment(new string(' ', labelColWidth + 4)),
+                            new ColoredSegment(TextWidth.Ellipsize($"{kv.Key}: {displayVal}", Math.Max(12, valueWidth - 2)), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+                        ]);
+                    }
+                }
+            }
+
+            // Mirror URLs summary (or inline editor)
+            if (state.IsEditingMirror)
+            {
+                lines.Add(BuildInlineEditorRow(strings.ConfirmLabelMirrors, labelColWidth, valueWidth, state, strings));
+            }
+            else if (state.CurrentMirrors.Count > 0)
+            {
+                AddSimpleField(
+                    lines,
+                    strings.ConfirmLabelMirrors,
+                    strings.ConfirmMirrorsSummary(state.CompatibleMirrorCount, state.CurrentMirrors.Count),
+                    labelColWidth,
+                    valueWidth,
+                    state.CompatibleMirrorCount > 0 ? UIColors.Green : UIColors.Yellow,
+                    state.CompatibleMirrorCount > 0 ? ConsoleColor.Green : ConsoleColor.Yellow);
+
+                if (state.Expanded)
+                {
+                    for (int i = 0; i < state.CurrentMirrors.Count; i++)
+                    {
+                        lines.Add(
+                        [
+                            new ColoredSegment(new string(' ', labelColWidth + 4)),
+                            new ColoredSegment(TextWidth.Ellipsize($"#{i + 1} {state.CurrentMirrors[i]}", Math.Max(12, valueWidth - 2)), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+                        ]);
+                    }
+                }
+            }
+
+            // Expected Hash row (or inline editor)
+            if (state.IsEditingExpectedHash)
+            {
+                lines.Add(BuildInlineEditorRow(strings.ConfirmLabelExpectedHash, labelColWidth, valueWidth, state, strings));
+            }
+            else if (state.CurrentExpectedHash != null)
+            {
+                string hexPreview = state.CurrentExpectedHash.HexValue.Length > 24 && !state.Expanded
+                    ? state.CurrentExpectedHash.HexValue[..24] + "…"
+                    : state.CurrentExpectedHash.HexValue;
+                string hashSummary = strings.ConfirmExpectedHashValue(
+                    state.CurrentExpectedHash.Algorithm,
+                    hexPreview,
+                    state.CurrentExpectedHash.Source);
+                AddWrappedField(
+                    lines,
+                    strings.ConfirmLabelExpectedHash,
+                    hashSummary,
+                    labelColWidth,
+                    valueWidth,
+                    UIColors.BrightGreen,
+                    ConsoleColor.Green);
+            }
+
+            // TLS Verification Mode row (highlighted red when insecure TLS is active)
+            if (settings.Download?.AllowInsecureTls == true || state.AllowInsecureTlsOverride == true)
+            {
+                AddSimpleField(
+                    lines,
+                    strings.ConfirmLabelTlsMode,
+                    strings.ConfirmTlsInsecure,
+                    labelColWidth,
+                    valueWidth,
+                    UIColors.Red,
+                    ConsoleColor.Red,
+                    bold: true);
+            }
+
             // Probe Failure Advice block
             if (!probe.IsSuccess)
             {
@@ -1281,6 +1779,20 @@ namespace SuperDownload.ConsoleApp.UI
                 "custom" => strings.ConfirmProxyModeCustom(state.CurrentProxyUrl),
                 _ => strings.ConfirmProxyModeSystem
             };
+        }
+
+        private static bool IsTlsError(HttpHeadRequestItem probe)
+        {
+            if (probe.ErrorCategory == DownloadErrorCategory.TlsCertificateError)
+            {
+                return true;
+            }
+
+            string msg = probe.ErrorMessage ?? string.Empty;
+            return msg.Contains("SSL", StringComparison.OrdinalIgnoreCase) ||
+                   msg.Contains("TLS", StringComparison.OrdinalIgnoreCase) ||
+                   msg.Contains("certificate", StringComparison.OrdinalIgnoreCase) ||
+                   msg.Contains("证书", StringComparison.Ordinal);
         }
 
         private static string BuildRedirectChainText(HttpHeadRequestItem probe)

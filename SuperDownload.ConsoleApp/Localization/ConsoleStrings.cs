@@ -67,6 +67,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "打开保存目录"
             : "Open Save Dir";
 
+        public string TaskBarHistoryLabel => IsZhCn
+            ? "历史"
+            : "History";
+
         public string TaskBarQuitLabel => IsZhCn
             ? "退出"
             : "Quit";

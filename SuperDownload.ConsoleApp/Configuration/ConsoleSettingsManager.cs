@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -82,6 +83,9 @@ namespace SuperDownload.ConsoleApp.Configuration
                 }
 
                 loaded.Download ??= new DownloadSettings();
+                loaded.Download.CustomHeaders = loaded.Download.CustomHeaders != null
+                    ? new Dictionary<string, string>(loaded.Download.CustomHeaders, StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 loaded.HashAlgorithms ??= ["SHA256"];
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
             }
@@ -104,6 +108,7 @@ namespace SuperDownload.ConsoleApp.Configuration
         {
             ArgumentNullException.ThrowIfNull(settings);
             settings.Download ??= new DownloadSettings();
+            settings.Download.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             settings.HashAlgorithms ??= ["SHA256"];
 
             string targetPath = string.IsNullOrWhiteSpace(filePath)
@@ -343,7 +348,50 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine();
             sb.AppendLine("    // Maximum concurrent hedged backup racers per chunk (clamped to 1..4, default: 2).");
             sb.AppendLine("    // 单个分块允许同时发起的最大对冲备份竞速并发数（自动钳制在 1..4 范围内，默认 2）。");
-            sb.AppendLine($"    \"maxHedgedCopiesPerChunk\": {d.MaxHedgedCopiesPerChunk}");
+            sb.AppendLine($"    \"maxHedgedCopiesPerChunk\": {d.MaxHedgedCopiesPerChunk},");
+            sb.AppendLine();
+            sb.AppendLine("    // Global download speed limit in bytes/second (0 = unlimited).");
+            sb.AppendLine("    // 全局下载速率上限（单位：字节/秒，0 表示不限速）。");
+            sb.AppendLine($"    \"maxBytesPerSecond\": {d.MaxBytesPerSecond},");
+            sb.AppendLine();
+            sb.AppendLine("    // Preferred HTTP protocol version mode: \"auto\" (default), \"http3\", \"http2\", or \"http1.1\".");
+            sb.AppendLine("    // 首选 HTTP 协议版本协商模式：\"auto\"（默认）、\"http3\"、\"http2\" 或 \"http1.1\"。");
+            sb.AppendLine($"    \"httpVersionMode\": {SerializeString(d.HttpVersionMode)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Automatically probe companion checksum files (e.g. .sha256, SHA256SUMS) when no hash is in headers/URL.");
+            sb.AppendLine("    // 当响应头与链接均未提供预期哈希时，自动探测伴随校验文件（如 .sha256、SHA256SUMS）。");
+            sb.AppendLine($"    \"autoProbeCompanionHash\": {SerializeBool(d.AutoProbeCompanionHash)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Optional default HTTP Referer header value (or null).");
+            sb.AppendLine("    // 可选的默认 HTTP Referer 请求头（可为 null）。");
+            sb.AppendLine($"    \"referer\": {SerializeString(d.Referer)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Optional default HTTP Cookie header value (or null).");
+            sb.AppendLine("    // 可选的默认 HTTP Cookie 请求头（可为 null）。");
+            sb.AppendLine($"    \"cookie\": {SerializeString(d.Cookie)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Optional default HTTP Authorization header value (e.g. \"Bearer <token>\" or \"Basic <b64>\", or null).");
+            sb.AppendLine("    // 可选的默认 HTTP Authorization 认证请求头（如 \"Bearer <token>\" 或 \"Basic <b64>\"，可为 null）。");
+            sb.AppendLine($"    \"authorization\": {SerializeString(d.Authorization)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Additional custom HTTP request headers as key-value pairs (e.g. { \"X-Custom\": \"value\" }).");
+            sb.AppendLine("    // 附加自定义 HTTP 请求头键值对（例如 { \"X-Custom\": \"value\" }）。");
+            if (d.CustomHeaders is { Count: > 0 })
+            {
+                string rawHeadersJson = JsonSerializer.Serialize(
+                    d.CustomHeaders,
+                    new JsonSerializerOptions { WriteIndented = true });
+                string[] headerLines = rawHeadersJson.Replace("\r\n", "\n").Split('\n');
+                sb.AppendLine($"    \"customHeaders\": {headerLines[0]}");
+                for (int i = 1; i < headerLines.Length; i++)
+                {
+                    sb.AppendLine($"    {headerLines[i]}");
+                }
+            }
+            else
+            {
+                sb.AppendLine("    \"customHeaders\": {}");
+            }
             sb.AppendLine("  }");
             sb.AppendLine("}");
 

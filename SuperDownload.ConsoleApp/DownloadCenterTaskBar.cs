@@ -19,7 +19,8 @@ namespace SuperDownload.ConsoleApp
         OpenSaveDirectory = 3,
         Quit = 4,
         EditSettings = 5,
-        Paste = 6
+        Paste = 6,
+        OpenHistory = 7
     }
 
     /// <summary>
@@ -84,6 +85,7 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkF2 = 0x71;
         private const ushort VkF3 = 0x72;
         private const ushort VkF4 = 0x73;
+        private const ushort VkF5 = 0x74;
 
         private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action);
 
@@ -267,8 +269,8 @@ namespace SuperDownload.ConsoleApp
                             continue;
                         }
 
-                        // F2 / F3 / F4 -> resolve against configured taskbar items with sensible defaults
-                        if (vk == VkF2 || vk == VkF3 || vk == VkF4)
+                        // F2 / F3 / F4 / F5 -> resolve against configured taskbar items with sensible defaults
+                        if (vk == VkF2 || vk == VkF3 || vk == VkF4 || vk == VkF5)
                         {
                             DownloadCenterAction fnAction = ResolveFunctionKeyAction(vk);
                             if (fnAction == DownloadCenterAction.Paste)
@@ -449,13 +451,14 @@ namespace SuperDownload.ConsoleApp
                         continue;
                     }
 
-                    if (key.Key is ConsoleKey.F2 or ConsoleKey.F3 or ConsoleKey.F4)
+                    if (key.Key is ConsoleKey.F2 or ConsoleKey.F3 or ConsoleKey.F4 or ConsoleKey.F5)
                     {
                         ushort mappedVk = key.Key switch
                         {
                             ConsoleKey.F2 => VkF2,
                             ConsoleKey.F3 => VkF3,
-                            _ => VkF4
+                            ConsoleKey.F4 => VkF4,
+                            _ => VkF5
                         };
                         DownloadCenterAction fnAction = ResolveFunctionKeyAction(mappedVk);
                         if (fnAction == DownloadCenterAction.Paste)
@@ -543,6 +546,7 @@ namespace SuperDownload.ConsoleApp
                 VkF2 => "F2",
                 VkF3 => "F3",
                 VkF4 => "F4",
+                VkF5 => "F5",
                 _ => string.Empty
             };
 
@@ -562,6 +566,7 @@ namespace SuperDownload.ConsoleApp
                 VkF2 => DownloadCenterAction.OpenSettings,
                 VkF3 => DownloadCenterAction.EditSettings,
                 VkF4 => DownloadCenterAction.OpenSaveDirectory,
+                VkF5 => DownloadCenterAction.OpenHistory,
                 _ => DownloadCenterAction.None
             };
         }

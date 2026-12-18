@@ -95,5 +95,40 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfirmBarConfirmEdit => IsZhCn ? "确认文件名" : "Apply Name";
         public string ConfirmBarConfirmProxy => IsZhCn ? "确认代理" : "Apply Proxy";
         public string ConfirmBarCancelEdit => IsZhCn ? "取消编辑" : "Cancel Edit";
+
+        // Extended metadata & TLS override strings
+        public string ConfirmLabelMirrors => IsZhCn ? "镜像源" : "Mirrors";
+        public string ConfirmLabelHeaders => IsZhCn ? "请求头/认证" : "Headers / Auth";
+        public string ConfirmLabelExpectedHash => IsZhCn ? "预期哈希" : "Expected Hash";
+        public string ConfirmLabelTlsMode => IsZhCn ? "TLS 证书校验" : "TLS Verification";
+
+        public string ConfirmTlsStrict => IsZhCn
+            ? "严格校验 (默认)"
+            : "Strict (Default)";
+
+        public string ConfirmTlsInsecure => IsZhCn
+            ? "⚠ 已忽略证书校验 (不安全)"
+            : "⚠ Certificate Check Bypassed (Insecure)";
+
+        public string ConfirmBarIgnoreTls => IsZhCn ? "忽略TLS" : "Ignore TLS";
+        public string ConfirmBarStrictTls => IsZhCn ? "恢复TLS" : "Strict TLS";
+        public string ConfirmBarConfirmInsecureTls => IsZhCn ? "确认忽略证书" : "Confirm Insecure TLS";
+        public string ConfirmBarCancelInsecureTls => IsZhCn ? "保持严格校验" : "Keep Strict TLS";
+
+        public string ConfirmInsecureTlsWarning => IsZhCn
+            ? "⚠ 安全警告：忽略 TLS 证书校验存在中间人攻击风险！确认仅对本次任务禁用证书校验吗？[Y] 确认 / [N] 取消"
+            : "⚠ Security Warning: Bypassing TLS certificate validation exposes this download to MITM attacks! Proceed for this task only? [Y] Yes / [N] No";
+
+        public string ConfirmMirrorsSummary(int compatible, int total) => IsZhCn
+            ? $"{compatible}/{total} 个镜像兼容可用"
+            : $"{compatible}/{total} mirror(s) compatible";
+
+        public string ConfirmHeadersSummary(int count) => IsZhCn
+            ? $"已配置 {count} 项请求头/认证"
+            : $"{count} header/auth item(s) configured";
+
+        public string ConfirmExpectedHashValue(string algorithm, string hexValue, string source) => IsZhCn
+            ? $"{algorithm}: {hexValue} (来源: {source})"
+            : $"{algorithm}: {hexValue} (source: {source})";
     }
 }

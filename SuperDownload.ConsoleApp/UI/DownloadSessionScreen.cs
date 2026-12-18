@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.Core.Helpers;
 
 namespace SuperDownload.ConsoleApp.UI
 {
@@ -35,7 +36,8 @@ namespace SuperDownload.ConsoleApp.UI
         int TotalChunks,
         int WarningCount,
         int ErrorCount,
-        int? LastHttpStatusCode);
+        int? LastHttpStatusCode,
+        long SpeedLimitBytesPerSecond = 0);
 
     /// <summary>
     /// Full-frame htop-style live download session screen with strict non-overlapping regions,
@@ -764,6 +766,18 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             };
 
+            if (status.SpeedLimitBytesPerSecond > 0)
+            {
+                leftGroups.Add(
+                [
+                    new ColoredSegment(
+                        _strings.StatusSpeedLimitTag(FileHelper.FormatSpeed(status.SpeedLimitBytesPerSecond)),
+                        Fg: UIColors.Yellow,
+                        Bold: true,
+                        FallbackFg: ConsoleColor.Yellow)
+                ]);
+            }
+
             List<ColoredSegment> rightSegments = BuildRightHealthAndHttpSegments(status);
             int rightWidth = MeasureSegments(rightSegments);
 
@@ -1220,6 +1234,13 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             string? matchedActionId = MatchActionByKey(actions, evt);
+            if (matchedActionId == null &&
+                !evt.Ctrl && !evt.Alt &&
+                (evt.ConsoleKey == ConsoleKey.L || char.ToUpperInvariant(evt.UnicodeChar) == 'L'))
+            {
+                matchedActionId = "speed_limit";
+            }
+
             if (matchedActionId == null)
             {
                 return;

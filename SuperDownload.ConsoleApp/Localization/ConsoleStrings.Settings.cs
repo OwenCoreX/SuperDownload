@@ -101,5 +101,29 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SettingsEditorValidationInvalidHash(string algorithm) => IsZhCn
             ? $"不支持的哈希算法: {algorithm}"
             : $"Unsupported hash algorithm: {algorithm}";
+
+        public string SettingsDescMaxBytesPerSecond => IsZhCn
+            ? "全局下载速率上限（字节/秒，0 表示不限速）"
+            : "Global download speed limit in bytes/sec (0 = unlimited)";
+
+        public string SettingsDescHttpVersionMode => IsZhCn
+            ? "首选 HTTP 协议版本模式 (auto / http3 / http2 / http1.1)"
+            : "Preferred HTTP version mode (auto / http3 / http2 / http1.1)";
+
+        public string SettingsDescAutoProbeCompanionHash => IsZhCn
+            ? "自动探测伴随校验文件 (.sha256 / SHA256SUMS)"
+            : "Auto-probe companion checksum files (.sha256 / SHA256SUMS)";
+
+        public string SettingsDescReferer => IsZhCn
+            ? "默认 HTTP Referer 请求头"
+            : "Default HTTP Referer request header";
+
+        public string SettingsDescCookie => IsZhCn
+            ? "默认 HTTP Cookie 请求头"
+            : "Default HTTP Cookie request header";
+
+        public string SettingsDescAuthorization => IsZhCn
+            ? "默认 HTTP Authorization 认证请求头"
+            : "Default HTTP Authorization request header";
     }
 }

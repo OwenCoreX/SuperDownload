@@ -109,5 +109,42 @@ namespace SuperDownload.ConsoleApp.Localization
         // Delete confirmation bar
         public string SummaryBarConfirmDelete => IsZhCn ? "确认移入回收站" : "Confirm Recycle";
         public string SummaryBarCancelDelete => IsZhCn ? "取消" : "Cancel";
+
+        // Expected hash verification & clipboard paste-verify
+        public string SummaryLabelExpectedHash => IsZhCn ? "预期哈希校验" : "Expected Hash";
+
+        public string SummaryHashVerifyMatch(string algorithm, string source) => IsZhCn
+            ? $"✓ 校验通过 MATCH ({algorithm}，来源: {source})"
+            : $"✓ MATCH ({algorithm}, source: {source})";
+
+        public string SummaryHashVerifyMismatch(string algorithm, string expectedHex, string actualHex) => IsZhCn
+            ? $"✗ 校验不匹配 MISMATCH ({algorithm}) 预期: {expectedHex} | 实际: {actualHex}"
+            : $"✗ MISMATCH ({algorithm}) Expected: {expectedHex} | Actual: {actualHex}";
+
+        public string SummaryHashVerifyBannerMatch(string algorithm) => IsZhCn
+            ? $"✓ 完整性校验通过：{algorithm} 与预期哈希完全一致！"
+            : $"✓ Integrity Verified: {algorithm} matches expected checksum!";
+
+        public string SummaryHashVerifyBannerMismatch(string algorithm) => IsZhCn
+            ? $"✗ 严重警告：{algorithm} 与预期哈希不匹配，文件可能已损坏或被篡改！"
+            : $"✗ INTEGRITY MISMATCH: {algorithm} does NOT match expected checksum — file may be corrupted or tampered!";
+
+        public string SummaryBarVerifyPaste => IsZhCn ? "粘贴校验" : "Verify Hash";
+
+        public string SummaryVerifyPasteMatched(string algorithm) => IsZhCn
+            ? $"✓ 剪贴板哈希校验通过 ({algorithm} MATCH)"
+            : $"✓ Clipboard hash verified ({algorithm} MATCH)";
+
+        public string SummaryVerifyPasteMismatched(string algorithm) => IsZhCn
+            ? $"✗ 剪贴板哈希不匹配 ({algorithm} MISMATCH)"
+            : $"✗ Clipboard hash mismatch ({algorithm} MISMATCH)";
+
+        public string SummaryVerifyPasteInvalid => IsZhCn
+            ? "剪贴板中未检测到有效哈希值（支持 MD5/SHA1/SHA256/SHA384/SHA512/CRC32）"
+            : "No valid hash detected in clipboard (supports MD5/SHA1/SHA256/SHA384/SHA512/CRC32)";
+
+        public string SummaryVerifyPasteNotComputed(string algorithm) => IsZhCn
+            ? $"当前任务未计算 {algorithm} 哈希，无法直接比对"
+            : $"{algorithm} was not computed for this task";
     }
 }

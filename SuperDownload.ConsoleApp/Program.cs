@@ -13,6 +13,7 @@ using SuperDownload.ConsoleApp;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.Logging;
+using SuperDownload.ConsoleApp.Persistence;
 using SuperDownload.ConsoleApp.UI;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
@@ -57,11 +58,32 @@ public class Program
             Console.WriteLine(strings.ConfigLoadWarning(configResult.FilePath, configResult.WarningMessage));
         }
 
-        // Direct CLI mode when a URL argument is provided (non-interactive).
-        // 当命令行直接传入 URL 参数时，以非交互模式执行单次下载任务。
+        // Direct CLI mode when a URL or curl command argument is provided (non-interactive).
+        // 当命令行直接传入 URL 或 curl 命令参数时，以非交互模式执行单次下载任务。
         if (args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]))
         {
-            await RunNewDownloadFlowAsync(args[0].Trim(), configResult.Settings, strings, isInteractive: false);
+            string rawCliInput = args.Length == 1 ? args[0].Trim() : string.Join(' ', args).Trim();
+            ParsedInputResult cliParsed = InputUrlParser.Parse(rawCliInput, strings.IsZhCn);
+            if (cliParsed.IsValid)
+            {
+                if (!string.IsNullOrWhiteSpace(cliParsed.Notice))
+                {
+                    Console.WriteLine(cliParsed.Notice);
+                }
+
+                ConsoleAppSettings cliSettings = ApplyParsedInputOverrides(configResult.Settings, cliParsed);
+                await RunNewDownloadFlowAsync(
+                    cliParsed.PrimaryUrl,
+                    cliSettings,
+                    strings,
+                    isInteractive: false,
+                    initialMirrors: cliParsed.MirrorUrls);
+            }
+            else
+            {
+                await RunNewDownloadFlowAsync(args[0].Trim(), configResult.Settings, strings, isInteractive: false);
+            }
+
             return;
         }
 
@@ -99,6 +121,7 @@ public class Program
                 new HtopTaskBarItem("F2", strings.TaskBarOpenSettingsLabel, DownloadCenterAction.OpenSettings),
                 new HtopTaskBarItem("F3", strings.TaskBarEditSettingsLabel, DownloadCenterAction.EditSettings),
                 new HtopTaskBarItem("F4", strings.TaskBarOpenSaveDirLabel, DownloadCenterAction.OpenSaveDirectory),
+                new HtopTaskBarItem("F5", strings.TaskBarHistoryLabel, DownloadCenterAction.OpenHistory),
                 new HtopTaskBarItem("Ctrl+V", strings.TaskBarPasteLabel, DownloadCenterAction.Paste),
                 new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit));
 
@@ -143,6 +166,29 @@ public class Program
                 continue;
             }
 
+            if (promptResult.Action == DownloadCenterAction.OpenHistory)
+            {
+                HistoryScreenResult historyResult = HistoryScreen.Show(strings);
+                ClearConsoleSafe();
+                if (historyResult.Action == HistoryAction.Redownload &&
+                    historyResult.SelectedEntry != null &&
+                    !string.IsNullOrWhiteSpace(historyResult.SelectedEntry.Url))
+                {
+                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                        historyResult.SelectedEntry.Url,
+                        configResult.Settings,
+                        strings,
+                        isInteractive,
+                        initialMirrors: historyResult.SelectedEntry.MirrorUrls);
+                    if (outcome == SessionFlowOutcome.QuitApp)
+                    {
+                        return;
+                    }
+                }
+
+                continue;
+            }
+
             string? rawInput = promptResult.InputText;
             if (rawInput == null)
             {
@@ -164,17 +210,6 @@ public class Program
                 input.Equals("q", StringComparison.OrdinalIgnoreCase))
             {
                 break;
-            }
-
-            if (IsValidHttpUrl(input))
-            {
-                SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(input, configResult.Settings, strings, isInteractive);
-                if (outcome == SessionFlowOutcome.QuitApp)
-                {
-                    return;
-                }
-
-                continue;
             }
 
             if (input.Equals("all", StringComparison.OrdinalIgnoreCase))
@@ -214,6 +249,32 @@ public class Program
                 {
                     Console.WriteLine(strings.NoValidResumableTasksNotice);
                     WaitEnterAndClear(strings);
+                }
+
+                continue;
+            }
+
+            ParsedInputResult parsedInput = InputUrlParser.Parse(input, strings.IsZhCn);
+            if (parsedInput.IsValid)
+            {
+                if (!string.IsNullOrWhiteSpace(parsedInput.Notice))
+                {
+                    var prevFg = Console.ForegroundColor;
+                    Console.ForegroundColor = ConsoleColor.Cyan;
+                    Console.WriteLine(parsedInput.Notice);
+                    Console.ForegroundColor = prevFg;
+                }
+
+                ConsoleAppSettings taskSettings = ApplyParsedInputOverrides(configResult.Settings, parsedInput);
+                SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                    parsedInput.PrimaryUrl,
+                    taskSettings,
+                    strings,
+                    isInteractive,
+                    initialMirrors: parsedInput.MirrorUrls);
+                if (outcome == SessionFlowOutcome.QuitApp)
+                {
+                    return;
                 }
 
                 continue;
@@ -401,171 +462,51 @@ public class Program
 
     private static string TryOpenSaveDirectory(string saveDirectory, ConsoleStrings strings)
     {
+        string fullPath;
         try
         {
-            string fullPath = Path.GetFullPath(saveDirectory);
-            Directory.CreateDirectory(fullPath);
-
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = fullPath,
-                    UseShellExecute = true
-                });
-                return strings.SaveDirOpenedNotice(fullPath);
-            }
-            catch when (OperatingSystem.IsWindows())
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = $"\"{fullPath}\"",
-                    UseShellExecute = true
-                });
-                return strings.SaveDirOpenedNotice(fullPath);
-            }
+            fullPath = Path.GetFullPath(saveDirectory);
         }
         catch (Exception ex)
         {
             return strings.SaveDirOpenFailedNotice(saveDirectory, ex.Message);
         }
+
+        return ShellLauncher.OpenFolder(fullPath, createIfMissing: true, out string? error)
+            ? strings.SaveDirOpenedNotice(fullPath)
+            : strings.SaveDirOpenFailedNotice(saveDirectory, error ?? "Unknown error");
     }
 
     private static string TryOpenSettingsFile(string filePath, ConsoleStrings strings)
     {
+        string fullPath;
         try
         {
-            string fullPath = Path.GetFullPath(filePath);
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = fullPath,
-                    UseShellExecute = true
-                });
-                return strings.SettingsFileOpenedNotice(fullPath);
-            }
-            catch when (OperatingSystem.IsWindows())
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "notepad.exe",
-                    Arguments = $"\"{fullPath}\"",
-                    UseShellExecute = true
-                });
-                return strings.SettingsFileOpenedNotice(fullPath);
-            }
+            fullPath = Path.GetFullPath(filePath);
         }
         catch (Exception ex)
         {
             return strings.SettingsFileOpenFailedNotice(filePath, ex.Message);
         }
+
+        return ShellLauncher.OpenFile(fullPath, fallbackToNotepadOnWindows: true, out string? error)
+            ? strings.SettingsFileOpenedNotice(fullPath)
+            : strings.SettingsFileOpenFailedNotice(filePath, error ?? "Unknown error");
     }
 
     private static void TryOpenFile(string filePath)
     {
-        try
-        {
-            string fullPath = Path.GetFullPath(filePath);
-            if (!File.Exists(fullPath))
-            {
-                return;
-            }
-
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = fullPath,
-                UseShellExecute = true
-            });
-        }
-        catch
-        {
-            // Ignore shell launch errors.
-        }
+        ShellLauncher.OpenFile(filePath, fallbackToNotepadOnWindows: false, out _);
     }
 
     private static void TryOpenFolderAndSelectFile(string fullFilePath, string fullFolderPath)
     {
-        try
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                if (File.Exists(fullFilePath))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "explorer.exe",
-                        Arguments = $"/select,\"{fullFilePath}\"",
-                        UseShellExecute = true
-                    });
-                    return;
-                }
-
-                if (Directory.Exists(fullFolderPath))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "explorer.exe",
-                        Arguments = $"\"{fullFolderPath}\"",
-                        UseShellExecute = true
-                    });
-                }
-
-                return;
-            }
-
-            if (Directory.Exists(fullFolderPath))
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = fullFolderPath,
-                    UseShellExecute = true
-                });
-            }
-        }
-        catch
-        {
-            // Ignore shell launch errors.
-        }
+        ShellLauncher.OpenFolderAndSelectFile(fullFilePath, fullFolderPath);
     }
 
     private static void TryOpenLogFile(string? logFilePath)
     {
-        if (string.IsNullOrWhiteSpace(logFilePath) || !File.Exists(logFilePath))
-        {
-            return;
-        }
-
-        string fullPath = Path.GetFullPath(logFilePath);
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = fullPath,
-                UseShellExecute = true
-            });
-        }
-        catch when (OperatingSystem.IsWindows())
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "notepad.exe",
-                    Arguments = $"\"{fullPath}\"",
-                    UseShellExecute = true
-                });
-            }
-            catch
-            {
-                // Ignore fallback launch errors.
-            }
-        }
-        catch
-        {
-            // Ignore shell launch errors.
-        }
+        ShellLauncher.OpenFile(logFilePath, fallbackToNotepadOnWindows: true, out _);
     }
 
     private static void ClearConsoleSafe()
@@ -676,7 +617,8 @@ public class Program
         string initialUrl,
         ConsoleAppSettings settings,
         ConsoleStrings strings,
-        bool isInteractive)
+        bool isInteractive,
+        IReadOnlyList<string>? initialMirrors = null)
     {
         string saveDirectory = SaveDirectoryResolver.Resolve(settings.SaveDirectory);
         string? pendingUrl = initialUrl;
@@ -690,6 +632,10 @@ public class Program
             HttpHeadRequestItem? probe = null;
             string? confirmedFileName = null;
             ConsoleAppSettings effectiveSettings = settings;
+            List<string> activeMirrors = initialMirrors != null ? [.. initialMirrors] : [];
+            List<string> compatibleMirrors = [];
+            ExpectedHashInfo? manualExpectedHash = null;
+            ExpectedHashInfo? activeExpectedHash = null;
 
             if (isInteractive)
             {
@@ -701,6 +647,13 @@ public class Program
                     WriteProbingNotice(currentUrl, strings);
 
                     probe = await ProbeUrlAsync(currentUrl, effectiveSettings);
+                    compatibleMirrors = [];
+                    if (probe.IsSuccess && activeMirrors.Count > 0)
+                    {
+                        compatibleMirrors = await ProbeCompatibleMirrorsAsync(activeMirrors, probe, effectiveSettings);
+                    }
+
+                    activeExpectedHash = manualExpectedHash ?? probe.DetectedExpectedHash;
                     int estimatedChunks = EstimateChunkCount(probe, effectiveSettings);
                     string initialFileName = !string.IsNullOrWhiteSpace(probe.FileName)
                         ? probe.FileName
@@ -714,7 +667,10 @@ public class Program
                         strings: strings,
                         readOnlyFileName: false,
                         resumeProgressPercent: null,
-                        estimatedChunkCount: estimatedChunks);
+                        estimatedChunkCount: estimatedChunks,
+                        initialMirrors: activeMirrors,
+                        compatibleMirrorCount: compatibleMirrors.Count,
+                        initialExpectedHash: activeExpectedHash);
 
                     if (confirmResult.Action == ConfirmAction.Cancel)
                     {
@@ -722,7 +678,17 @@ public class Program
                         return SessionFlowOutcome.ReturnHome;
                     }
 
-                    effectiveSettings = ApplyConfirmProxyOverride(effectiveSettings, confirmResult);
+                    effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirmResult);
+
+                    if (confirmResult.MirrorUrlsOverride != null)
+                    {
+                        activeMirrors = [.. confirmResult.MirrorUrlsOverride];
+                    }
+
+                    if (confirmResult.ExpectedHashOverride != null)
+                    {
+                        manualExpectedHash = confirmResult.ExpectedHashOverride;
+                    }
 
                     if (confirmResult.Action == ConfirmAction.Retry)
                     {
@@ -741,11 +707,34 @@ public class Program
                 prepareTaskAsync: async (service, ct) =>
                 {
                     HttpHeadRequestItem effectiveProbe = probe ?? await service.ProbeAsync(currentUrl, ct);
+                    if (!isInteractive && activeMirrors.Count > 0 && effectiveProbe.IsSuccess)
+                    {
+                        IReadOnlyList<MirrorProbeResult> mirrorResults = await service.ProbeMirrorsAsync(activeMirrors, effectiveProbe, ct);
+                        compatibleMirrors = mirrorResults.Where(r => r.IsCompatible).Select(r => r.Url).ToList();
+                    }
+
                     DownloadTask prepared = await service.PrepareTaskAsync(
                         effectiveProbe,
                         saveDirectory,
                         customFileName: confirmedFileName,
                         cancellationToken: ct);
+
+                    if (compatibleMirrors.Count > 0)
+                    {
+                        foreach (string mirrorUrl in compatibleMirrors)
+                        {
+                            if (!prepared.MirrorUrls.Contains(mirrorUrl, StringComparer.Ordinal))
+                            {
+                                prepared.MirrorUrls.Add(mirrorUrl);
+                            }
+                        }
+                    }
+
+                    ExpectedHashInfo? finalExpectedHash = activeExpectedHash ?? effectiveProbe.DetectedExpectedHash ?? prepared.ExpectedHash;
+                    if (finalExpectedHash != null)
+                    {
+                        prepared.ExpectedHash = finalExpectedHash;
+                    }
 
                     string? renamedFrom = null;
                     if (!skipUniqueRename)
@@ -830,7 +819,7 @@ public class Program
                 return SessionFlowOutcome.ReturnHome;
             }
 
-            effectiveSettings = ApplyConfirmProxyOverride(effectiveSettings, confirm);
+            effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirm);
         }
 
         SessionFlowOutcome outcome = await RunDownloadSessionAsync(
@@ -878,21 +867,146 @@ public class Program
         }
     }
 
-    private static ConsoleAppSettings ApplyConfirmProxyOverride(ConsoleAppSettings baseSettings, ConfirmResult confirmResult)
+    private static async Task<List<string>> ProbeCompatibleMirrorsAsync(
+        IReadOnlyList<string> mirrorUrls,
+        HttpHeadRequestItem primaryProbe,
+        ConsoleAppSettings settings)
     {
-        if (confirmResult.ProxyModeOverride == null && confirmResult.ProxyUrlOverride == null)
+        if (mirrorUrls.Count == 0 || !primaryProbe.IsSuccess)
+        {
+            return [];
+        }
+
+        try
+        {
+            DownloadOption option = settings.ToDownloadOption();
+            await using IDownloadService probeService = new DownloadService(option);
+            IReadOnlyList<MirrorProbeResult> results = await probeService.ProbeMirrorsAsync(mirrorUrls, primaryProbe);
+            return results.Where(r => r.IsCompatible).Select(r => r.Url).ToList();
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static ConsoleAppSettings ApplyParsedInputOverrides(ConsoleAppSettings baseSettings, ParsedInputResult parsed)
+    {
+        bool hasAnyOverride =
+            parsed.Headers.Count > 0 ||
+            !string.IsNullOrWhiteSpace(parsed.Referer) ||
+            !string.IsNullOrWhiteSpace(parsed.Cookie) ||
+            !string.IsNullOrWhiteSpace(parsed.UserAgent) ||
+            !string.IsNullOrWhiteSpace(parsed.Authorization);
+
+        if (!hasAnyOverride)
         {
             return baseSettings;
         }
 
         ConsoleAppSettings effective = baseSettings.Clone();
         effective.Download ??= new DownloadSettings();
+        effective.Download.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (KeyValuePair<string, string> kv in parsed.Headers)
+        {
+            if (kv.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase) ||
+                kv.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
+                kv.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase) ||
+                kv.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            effective.Download.CustomHeaders[kv.Key] = kv.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(parsed.Referer))
+        {
+            effective.Download.Referer = parsed.Referer;
+        }
+
+        if (!string.IsNullOrWhiteSpace(parsed.Cookie))
+        {
+            effective.Download.Cookie = parsed.Cookie;
+        }
+
+        if (!string.IsNullOrWhiteSpace(parsed.UserAgent))
+        {
+            effective.Download.UserAgent = parsed.UserAgent;
+        }
+
+        if (!string.IsNullOrWhiteSpace(parsed.Authorization))
+        {
+            effective.Download.Authorization = parsed.Authorization;
+        }
+
+        return effective;
+    }
+
+    private static ConsoleAppSettings ApplyConfirmOverrides(ConsoleAppSettings baseSettings, ConfirmResult confirmResult)
+    {
+        bool hasAnyOverride =
+            confirmResult.ProxyModeOverride != null ||
+            confirmResult.ProxyUrlOverride != null ||
+            confirmResult.AllowInsecureTlsOverride.HasValue ||
+            confirmResult.CustomHeadersOverride != null;
+
+        if (!hasAnyOverride)
+        {
+            return baseSettings;
+        }
+
+        ConsoleAppSettings effective = baseSettings.Clone();
+        effective.Download ??= new DownloadSettings();
+
         if (!string.IsNullOrWhiteSpace(confirmResult.ProxyModeOverride))
         {
             effective.Download.ProxyMode = confirmResult.ProxyModeOverride;
+            effective.Download.ProxyUrl = confirmResult.ProxyUrlOverride;
+        }
+        else if (confirmResult.ProxyUrlOverride != null)
+        {
+            effective.Download.ProxyUrl = confirmResult.ProxyUrlOverride;
         }
 
-        effective.Download.ProxyUrl = confirmResult.ProxyUrlOverride;
+        if (confirmResult.AllowInsecureTlsOverride.HasValue)
+        {
+            effective.Download.AllowInsecureTls = confirmResult.AllowInsecureTlsOverride.Value;
+        }
+
+        if (confirmResult.CustomHeadersOverride != null)
+        {
+            effective.Download.CustomHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            effective.Download.Referer = null;
+            effective.Download.Cookie = null;
+            effective.Download.Authorization = null;
+
+            foreach (KeyValuePair<string, string> kv in confirmResult.CustomHeadersOverride)
+            {
+                if (kv.Key.Equals("Referer", StringComparison.OrdinalIgnoreCase))
+                {
+                    effective.Download.Referer = kv.Value;
+                }
+                else if (kv.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
+                {
+                    effective.Download.Cookie = kv.Value;
+                }
+                else if (kv.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+                {
+                    effective.Download.Authorization = kv.Value;
+                }
+                else if (kv.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
+                {
+                    effective.Download.UserAgent = kv.Value;
+                }
+                else
+                {
+                    effective.Download.CustomHeaders[kv.Key] = kv.Value;
+                }
+            }
+        }
+
         return effective;
     }
 
@@ -1060,13 +1174,15 @@ public class Program
                 TotalChunks: totalChunks,
                 WarningCount: downloadService.Diagnostics.WarningCount,
                 ErrorCount: downloadService.Diagnostics.ErrorCount,
-                LastHttpStatusCode: downloadService.Diagnostics.LastHttpStatusCode));
+                LastHttpStatusCode: downloadService.Diagnostics.LastHttpStatusCode,
+                SpeedLimitBytesPerSecond: downloadService.CurrentSpeedLimitBytesPerSecond));
         }
 
         void SetDownloadingActions()
         {
             screen.SetActions(
                 new HtopItem("P", strings.ActionPauseLabel, "pause"),
+                new HtopItem("L", strings.ActionSpeedLimitLabel, "speed_limit"),
                 new HtopItem("C", strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", strings.ActionExpandLog, "expand"));
         }
@@ -1075,6 +1191,7 @@ public class Program
         {
             screen.SetActions(
                 new HtopItem("P", strings.ActionResumeLabel, "pause"),
+                new HtopItem("L", strings.ActionSpeedLimitLabel, "speed_limit"),
                 new HtopItem("B", strings.ActionBackKeepLabel, "back"),
                 new HtopItem("C", strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", strings.ActionExpandLog, "expand"));
@@ -1301,8 +1418,39 @@ public class Program
         int actionBusyFlag = 0;
         bool exitAfterPause = false;
 
+        long[] speedLimitPresets =
+        [
+            0L,
+            5L * 1024 * 1024,
+            10L * 1024 * 1024,
+            20L * 1024 * 1024,
+            50L * 1024 * 1024
+        ];
+
         void HandleSessionAction(string actionId)
         {
+            if (string.Equals(actionId, "speed_limit", StringComparison.OrdinalIgnoreCase))
+            {
+                long currentLimit = downloadService.CurrentSpeedLimitBytesPerSecond;
+                long nextLimit = 0L;
+                for (int i = 0; i < speedLimitPresets.Length; i++)
+                {
+                    if (speedLimitPresets[i] > currentLimit)
+                    {
+                        nextLimit = speedLimitPresets[i];
+                        break;
+                    }
+                }
+
+                downloadService.SetSpeedLimit(nextLimit);
+                string notice = nextLimit > 0
+                    ? strings.SessionSpeedLimitChangedNotice(FileHelper.FormatSpeed(nextLimit))
+                    : strings.SessionSpeedLimitRemovedNotice;
+                appLogger.LogInformation("{Notice}", notice);
+                RefreshStatusBar();
+                return;
+            }
+
             DownloadState curState = downloadService.State;
 
             if (curState == DownloadState.Paused)
@@ -1468,7 +1616,14 @@ public class Program
             // 下载完成后在会话屏幕内实时显示多算法哈希校验进度条。
             if (downloadSuccess && File.Exists(task.DestinationPath))
             {
-                List<string> algorithms = settings.HashAlgorithms ?? [];
+                List<string> algorithms = [.. (settings.HashAlgorithms ?? [])];
+                if (task.ExpectedHash != null &&
+                    !string.IsNullOrWhiteSpace(task.ExpectedHash.Algorithm) &&
+                    !algorithms.Any(a => string.Equals(a, task.ExpectedHash.Algorithm, StringComparison.OrdinalIgnoreCase)))
+                {
+                    algorithms.Add(task.ExpectedHash.Algorithm);
+                }
+
                 if (algorithms.Count > 0)
                 {
                     Volatile.Write(ref stateTextOverride, strings.IsZhCn ? "校验中" : "Hashing");
@@ -1588,6 +1743,10 @@ public class Program
             WriteErrorAdviceToFileLog(fileLogger, failureAdvice, failureException);
         }
 
+        HashVerificationResult? hashVerification = !isFailure && task.ExpectedHash != null
+            ? ExpectedHashExtractor.Verify(task.ExpectedHash, hashResults)
+            : null;
+
         var summaryData = new SummaryData(
             Task: task,
             FullFilePath: fullFilePath,
@@ -1603,7 +1762,52 @@ public class Program
             Workers: workers,
             Diagnostics: diagnostics,
             IsSuccess: !isFailure,
-            FailureAdvice: failureAdvice);
+            FailureAdvice: failureAdvice,
+            HashVerification: hashVerification);
+
+        // Record completed or failed download in persistent history store.
+        // 将已完成或失败的下载任务写入持久化历史记录。
+        try
+        {
+            var hashMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (HashResult hr in hashResults)
+            {
+                if (hr.Supported && !string.IsNullOrWhiteSpace(hr.Hex))
+                {
+                    hashMap[hr.Algorithm] = hr.Hex;
+                }
+            }
+
+            string verifyStatus = hashVerification is { HasExpected: true }
+                ? (hashVerification.IsMatch ? "Match" : "Mismatch")
+                : "None";
+
+            DownloadHistoryStore.Append(new DownloadHistoryEntry
+            {
+                Id = string.IsNullOrWhiteSpace(task.Id) ? Guid.NewGuid().ToString("N") : task.Id,
+                TimestampUtc = DateTimeOffset.UtcNow,
+                FileName = task.FileName ?? Path.GetFileName(fullFilePath),
+                Url = task.Url,
+                MirrorUrls = [.. task.MirrorUrls],
+                DestinationPath = fullFilePath,
+                TotalBytes = task.ContentLength ?? task.DownloadBytes,
+                DownloadedBytes = transferredBytes,
+                AverageSpeedBps = avgSpeedBps,
+                DurationMs = (long)Math.Round(totalTransferDuration.TotalMilliseconds),
+                IsSuccess = !isFailure,
+                ErrorSummary = isFailure
+                    ? (failureAdvice?.Title ?? downloadException?.Message ?? task.ErrorMessage)
+                    : null,
+                Hashes = hashMap,
+                ExpectedHashAlgorithm = task.ExpectedHash?.Algorithm,
+                ExpectedHashValue = task.ExpectedHash?.HexValue,
+                HashVerificationStatus = verifyStatus
+            });
+        }
+        catch
+        {
+            // Never fail the summary flow if history persistence encounters an I/O error.
+        }
 
         // GUARANTEED full file logging: always write report, hashes, all worker stats, and all diagnostics.
         // 保证完整写入文件日志：无论界面布局或 workerSummaryMode 如何设置，始终写入完整报告、哈希、全部工人统计与诊断告警。
@@ -2077,7 +2281,9 @@ public class Program
             LastChunkSize = source.LastChunkSize,
             UsedMultiThread = source.UsedMultiThread,
             IsResumedTask = source.IsResumedTask,
-            AccumulatedElapsedMilliseconds = source.AccumulatedElapsedMilliseconds
+            AccumulatedElapsedMilliseconds = source.AccumulatedElapsedMilliseconds,
+            MirrorUrls = [.. source.MirrorUrls],
+            ExpectedHash = source.ExpectedHash
         };
     }
 }
