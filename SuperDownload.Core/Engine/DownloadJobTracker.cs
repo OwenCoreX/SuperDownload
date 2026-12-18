@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Models;
@@ -6,17 +7,97 @@ using SuperDownload.Core.Models;
 namespace SuperDownload.Core.Engine
 {
     /// <summary>
-    /// Per-task execution tracker and work-stealing coordinator that monitors active chunks,
-    /// splits slow chunks for idle workers, and signals completion once all initial and stolen chunks finish.
-    /// 单任务执行追踪器与工作窃取协调器：负责追踪当前任务正在下载的活跃分块、支持空闲 Worker 从慢速分块窃取剩余区间，
-    /// 并在所有初始分块与动态窃取分块全部落盘或退出后发出任务完成信号。
+    /// Work item representing a hedged backup request racing an active slow tail chunk.
+    /// 表示针对活跃慢速尾块发起的对冲备份竞速工单。
+    /// </summary>
+    public sealed record HedgedChunkWork(
+        string Url,
+        Chunk Chunk,
+        long StartOffset,
+        long EndByte,
+        SafeFileHandle FileHandle,
+        DownloadJobTracker.ActiveChunkEntry Entry,
+        int OriginalWorkerId,
+        DownloadJobTracker JobTracker);
+
+    /// <summary>
+    /// Per-task execution tracker, work-stealing coordinator, and hedged-race coordinator that monitors active chunks,
+    /// splits slow chunks for idle workers, coordinates endgame hedged backup races, and signals completion once all chunks finish.
+    /// 单任务执行追踪器、工作窃取与对冲竞速协调器：负责追踪当前任务正在下载的活跃分块、支持空闲 Worker 从慢速分块窃取剩余区间、
+    /// 协调收尾阶段的对冲备份竞速，并在所有初始分块与动态窃取分块全部落盘或退出后发出任务完成信号。
     /// </summary>
     public sealed class DownloadJobTracker
     {
+        private const long MaxHedgeChunkBytes = 4L * 1024 * 1024;
+        private static readonly TimeSpan MinVictimAgeBeforeSteal = TimeSpan.FromMilliseconds(250);
+
         private readonly ConcurrentDictionary<string, ActiveChunkEntry> _activeChunks = new();
         private readonly TaskCompletionSource _completionTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private sealed record ActiveChunkEntry(Chunk Chunk, int OwnerWorkerId);
+        public sealed class ActiveChunkEntry
+        {
+            private int _unregistered;
+            private int _raceCtsDisposed;
+
+            public Chunk Chunk { get; }
+            public int OwnerWorkerId { get; }
+            public long StartedTimestamp { get; }
+            public CancellationTokenSource RaceCts { get; }
+            public CancellationToken RaceToken { get; }
+            public object SyncRoot { get; } = new();
+            public int ActiveHedgeCount;
+            public int WinnerClaimed;
+            public string? CurrentUrl;
+
+            public ActiveChunkEntry(Chunk chunk, int ownerWorkerId, CancellationToken taskToken)
+            {
+                Chunk = chunk;
+                OwnerWorkerId = ownerWorkerId;
+                StartedTimestamp = Stopwatch.GetTimestamp();
+                RaceCts = CancellationTokenSource.CreateLinkedTokenSource(taskToken);
+                RaceToken = RaceCts.Token;
+            }
+
+            public bool IsUnregistered => Volatile.Read(ref _unregistered) != 0;
+
+            public void CancelRace()
+            {
+                try
+                {
+                    RaceCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Ignore already-disposed CancellationTokenSource.
+                    // 忽略已释放的 CTS。
+                }
+            }
+
+            public void MarkUnregistered()
+            {
+                Interlocked.Exchange(ref _unregistered, 1);
+                CancelRace();
+                TryDisposeRaceCts();
+            }
+
+            public void TryDisposeRaceCts()
+            {
+                if (Volatile.Read(ref _unregistered) != 0 &&
+                    Volatile.Read(ref ActiveHedgeCount) == 0 &&
+                    Interlocked.CompareExchange(ref _raceCtsDisposed, 1, 0) == 0)
+                {
+                    try
+                    {
+                        RaceCts.Dispose();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Ignore already-disposed CancellationTokenSource.
+                        // 忽略已释放的 CTS。
+                    }
+                }
+            }
+        }
 
         // Initialized to 1 representing the enqueue phase; decremented by MarkEnqueueCompleted() so fast chunks cannot complete the job prematurely.
         // 初始值为 1，代表“入队阶段”本身；入队结束后调用 MarkEnqueueCompleted() 减 1，避免首批分块极快完成时计数器提前归零。
@@ -28,6 +109,7 @@ namespace SuperDownload.Core.Engine
         public DownloadTask Task { get; }
         public SafeFileHandle FileHandle { get; }
         public CancellationTokenSource TaskCts { get; }
+        public MirrorSourceManager? MirrorManager { get; }
 
         /// <summary>
         /// Number of chunks dynamically created via work stealing during this download.
@@ -43,6 +125,15 @@ namespace SuperDownload.Core.Engine
             FileHandle = fileHandle ?? throw new ArgumentNullException(nameof(fileHandle));
             TaskCts = taskCts ?? throw new ArgumentNullException(nameof(taskCts));
             _nextChunkIndex = (task.Chunks?.Count ?? 0) - 1;
+
+            if (task.MirrorUrls is { Count: > 0 } && !string.IsNullOrWhiteSpace(task.Url))
+            {
+                var manager = new MirrorSourceManager(task.Url, task.MirrorUrls);
+                if (manager.HasMirrors)
+                {
+                    MirrorManager = manager;
+                }
+            }
         }
 
         public void TrackEnqueuedChunk()
@@ -55,15 +146,34 @@ namespace SuperDownload.Core.Engine
             DecrementPending();
         }
 
-        public void RegisterActiveChunk(Chunk chunk, int ownerWorkerId)
+        public CancellationToken RegisterActiveChunk(Chunk chunk, int ownerWorkerId)
         {
+            chunk.AssignedWorkerId = ownerWorkerId;
             chunk.MarkDownloading();
-            _activeChunks[chunk.Uuid] = new ActiveChunkEntry(chunk, ownerWorkerId);
+            var entry = new ActiveChunkEntry(chunk, ownerWorkerId, TaskCts.Token);
+            if (_activeChunks.TryGetValue(chunk.Uuid, out var previous))
+            {
+                previous.MarkUnregistered();
+            }
+
+            _activeChunks[chunk.Uuid] = entry;
+            return entry.RaceToken;
+        }
+
+        public void SetActiveChunkUrl(Chunk chunk, string url)
+        {
+            if (_activeChunks.TryGetValue(chunk.Uuid, out var entry))
+            {
+                Volatile.Write(ref entry.CurrentUrl, url);
+            }
         }
 
         public void UnregisterActiveChunk(Chunk chunk)
         {
-            _activeChunks.TryRemove(chunk.Uuid, out _);
+            if (_activeChunks.TryRemove(chunk.Uuid, out var entry))
+            {
+                entry.MarkUnregistered();
+            }
         }
 
         public void CompleteChunk(Chunk chunk)
@@ -120,51 +230,265 @@ namespace SuperDownload.Core.Engine
             long minThreshold = minRemainingPerChunk * 2;
 
             // Sort candidate victim chunks by remaining bytes descending to prioritize helping the slowest/largest chunk.
-            // 按剩余字节数从大到小筛选候选受害分块，优先帮最慢 / 剩余最多的分块分担。
+            // Skip chunks currently participating in a hedged race so EndByte never mutates mid-race,
+            // and skip freshly registered chunks with 0 downloaded bytes (under grace period) to prevent recursive split storms.
+            // 按剩余字节数从大到小筛选候选受害分块，优先帮最慢 / 剩余最多的分块分担；跳过正在进行对冲竞速的分块以确保右边界稳定，
+            // 并跳过刚启动且尚未收到首字节的新分块，避免空闲线程在同一毫秒内连续递归切片引发请求风暴。
             var candidates = _activeChunks.Values
-                .Select(entry => (entry.Chunk, entry.OwnerWorkerId, Remaining: entry.Chunk.GetRemainingBytesSnapshot()))
+                .Where(entry =>
+                    !entry.IsUnregistered &&
+                    Volatile.Read(ref entry.ActiveHedgeCount) == 0 &&
+                    Volatile.Read(ref entry.WinnerClaimed) == 0 &&
+                    (entry.Chunk.DownloadedBytes > 0 || Stopwatch.GetElapsedTime(entry.StartedTimestamp) >= MinVictimAgeBeforeSteal))
+                .Select(entry => (Entry: entry, Remaining: entry.Chunk.GetRemainingBytesSnapshot()))
                 .Where(x => x.Remaining >= minThreshold)
                 .OrderByDescending(x => x.Remaining);
 
-            foreach (var (victim, victimWorkerId, _) in candidates)
+            foreach (var (entry, _) in candidates)
             {
                 if (TaskCts.IsCancellationRequested)
                 {
                     return false;
                 }
 
-                if (victim.TrySplit(minRemainingPerChunk, 0, out var stolenChunk) && stolenChunk != null)
+                Chunk? stolenChunk = null;
+                lock (entry.SyncRoot)
                 {
-                    stolenChunk.Index = Interlocked.Increment(ref _nextChunkIndex);
+                    if (entry.IsUnregistered ||
+                        Volatile.Read(ref entry.ActiveHedgeCount) > 0 ||
+                        Volatile.Read(ref entry.WinnerClaimed) != 0)
+                    {
+                        continue;
+                    }
 
-                    // Increment pending count while victim is still active (_pendingChunks >= 1) so the counter cannot prematurely reach 0.
-                    // 必须在 victim 仍在执行中（_pendingChunks >= 1）时先递增计数，确保计数器不会提前归零。
-                    Interlocked.Increment(ref _pendingChunks);
-                    Interlocked.Increment(ref _stolenChunkCount);
-                    Task.AddChunk(stolenChunk);
+                    if (!entry.Chunk.TrySplit(minRemainingPerChunk, 0, out stolenChunk) || stolenChunk == null)
+                    {
+                        continue;
+                    }
+                }
 
-                    stolenTask = new DownloadChunkTask(
-                        Url: Task.Url,
-                        Chunk: stolenChunk,
-                        FileHandle: FileHandle,
-                        CancellationToken: TaskCts.Token,
-                        Completion: null,
-                        JobTracker: this);
+                stolenChunk.Index = Interlocked.Increment(ref _nextChunkIndex);
 
-                    stealEvent = new WorkStealEventArgs(
-                        ThiefWorkerId: thiefWorkerId,
-                        VictimWorkerId: victimWorkerId,
-                        VictimChunkIndex: victim.Index,
-                        StolenChunkIndex: stolenChunk.Index,
-                        StolenBytes: stolenChunk.TotalBytes,
-                        StartByte: stolenChunk.StartByte,
-                        EndByte: stolenChunk.EndByte);
+                // Increment pending count while victim is still active (_pendingChunks >= 1) so the counter cannot prematurely reach 0.
+                // 必须在 victim 仍在执行中（_pendingChunks >= 1）时先递增计数，确保计数器不会提前归零。
+                Interlocked.Increment(ref _pendingChunks);
+                Interlocked.Increment(ref _stolenChunkCount);
+                Task.AddChunk(stolenChunk);
 
+                stolenTask = new DownloadChunkTask(
+                    Url: Task.Url,
+                    Chunk: stolenChunk,
+                    FileHandle: FileHandle,
+                    CancellationToken: TaskCts.Token,
+                    Completion: null,
+                    JobTracker: this);
+
+                stealEvent = new WorkStealEventArgs(
+                    ThiefWorkerId: thiefWorkerId,
+                    VictimWorkerId: entry.OwnerWorkerId,
+                    VictimChunkIndex: entry.Chunk.Index,
+                    StolenChunkIndex: stolenChunk.Index,
+                    StolenBytes: stolenChunk.TotalBytes,
+                    StartByte: stolenChunk.StartByte,
+                    EndByte: stolenChunk.EndByte);
+
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Checks whether any active chunk qualifies as a slow tail straggler eligible for a hedged backup request.
+        /// 检查当前是否存在符合对冲备份竞速条件的慢速尾块。
+        /// </summary>
+        public bool HasHedgeableStraggler(TimeSpan triggerDelay, int maxHedgedCopies)
+        {
+            if (TaskCts.IsCancellationRequested || _activeChunks.IsEmpty || maxHedgedCopies <= 0)
+            {
+                return false;
+            }
+
+            foreach (var entry in _activeChunks.Values)
+            {
+                if (entry.IsUnregistered ||
+                    Volatile.Read(ref entry.WinnerClaimed) != 0 ||
+                    Volatile.Read(ref entry.ActiveHedgeCount) >= maxHedgedCopies)
+                {
+                    continue;
+                }
+
+                long remaining = entry.Chunk.GetRemainingBytesSnapshot();
+                if (remaining > 0 &&
+                    remaining <= MaxHedgeChunkBytes &&
+                    Stopwatch.GetElapsedTime(entry.StartedTimestamp) >= triggerDelay)
+                {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Attempts to acquire a hedged backup race assignment for a slow tail straggler chunk.
+        /// 尝试为慢速尾块获取一份对冲备份竞速任务。
+        /// </summary>
+        public bool TryAcquireHedgedTask(
+            int racerWorkerId,
+            TimeSpan triggerDelay,
+            int maxHedgedCopies,
+            out HedgedChunkWork? work)
+        {
+            work = null;
+
+            if (TaskCts.IsCancellationRequested || _activeChunks.IsEmpty || maxHedgedCopies <= 0)
+            {
+                return false;
+            }
+
+            var candidates = _activeChunks.Values
+                .Where(entry =>
+                    !entry.IsUnregistered &&
+                    entry.OwnerWorkerId != racerWorkerId &&
+                    Volatile.Read(ref entry.WinnerClaimed) == 0 &&
+                    Volatile.Read(ref entry.ActiveHedgeCount) < maxHedgedCopies &&
+                    Stopwatch.GetElapsedTime(entry.StartedTimestamp) >= triggerDelay)
+                .OrderBy(entry => entry.StartedTimestamp);
+
+            foreach (var entry in candidates)
+            {
+                if (TaskCts.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                lock (entry.SyncRoot)
+                {
+                    int newCount = Interlocked.Increment(ref entry.ActiveHedgeCount);
+                    if (entry.IsUnregistered ||
+                        Volatile.Read(ref entry.WinnerClaimed) != 0 ||
+                        newCount > maxHedgedCopies)
+                    {
+                        Interlocked.Decrement(ref entry.ActiveHedgeCount);
+                        entry.TryDisposeRaceCts();
+                        continue;
+                    }
+
+                    entry.Chunk.GetRangeSnapshot(out long startOffset, out long endByte);
+                    long remaining = endByte - startOffset + 1;
+                    if (remaining <= 0 || remaining > MaxHedgeChunkBytes || entry.Chunk.IsCompleted)
+                    {
+                        Interlocked.Decrement(ref entry.ActiveHedgeCount);
+                        entry.TryDisposeRaceCts();
+                        continue;
+                    }
+
+                    work = new HedgedChunkWork(
+                        Url: Task.Url,
+                        Chunk: entry.Chunk,
+                        StartOffset: startOffset,
+                        EndByte: endByte,
+                        FileHandle: FileHandle,
+                        Entry: entry,
+                        OriginalWorkerId: entry.OwnerWorkerId,
+                        JobTracker: this);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Atomically claims completion of a chunk on behalf of a winning hedged racer and cancels the slow original worker.
+        /// 由获胜的对冲竞速 Worker 原子认领分块完成权，并立即取消慢速原 Worker。
+        /// </summary>
+        public bool TryCompleteByHedge(HedgedChunkWork work)
+        {
+            ArgumentNullException.ThrowIfNull(work);
+
+            if (Interlocked.CompareExchange(ref work.Entry.WinnerClaimed, 1, 0) != 0)
+            {
+                return false;
+            }
+
+            work.Chunk.MarkCompleted();
+            work.Entry.CancelRace();
+            return true;
+        }
+
+        /// <summary>
+        /// Atomically claims completion of a chunk on behalf of the original worker and cancels any in-flight hedged racers.
+        /// 由原 Worker 原子认领分块完成权，并立即取消所有在途的对冲竞速 Worker。
+        /// </summary>
+        public bool TryClaimOriginalCompletion(Chunk chunk)
+        {
+            ArgumentNullException.ThrowIfNull(chunk);
+
+            if (!_activeChunks.TryGetValue(chunk.Uuid, out var entry))
+            {
+                return true;
+            }
+
+            if (Interlocked.CompareExchange(ref entry.WinnerClaimed, 1, 0) != 0)
+            {
+                return false;
+            }
+
+            entry.CancelRace();
+            return true;
+        }
+
+        /// <summary>
+        /// Finds the active chunk with the largest remaining byte count (tail straggler) for scheduler telemetry.
+        /// 查找当前活跃分块中剩余字节最多的慢速尾块，用于调度器遥测展示。
+        /// </summary>
+        public (int? ChunkIndex, long RemainingBytes) GetSlowestActiveChunkSnapshot()
+        {
+            if (_activeChunks.IsEmpty)
+            {
+                return (null, 0L);
+            }
+
+            int? slowestIndex = null;
+            long maxRemaining = -1;
+            long oldestStart = long.MaxValue;
+
+            foreach (var entry in _activeChunks.Values)
+            {
+                if (entry.IsUnregistered)
+                {
+                    continue;
+                }
+
+                long remaining = entry.Chunk.GetRemainingBytesSnapshot();
+                if (remaining <= 0)
+                {
+                    continue;
+                }
+
+                if (remaining > maxRemaining || (remaining == maxRemaining && entry.StartedTimestamp < oldestStart))
+                {
+                    maxRemaining = remaining;
+                    oldestStart = entry.StartedTimestamp;
+                    slowestIndex = entry.Chunk.Index;
+                }
+            }
+
+            return slowestIndex.HasValue ? (slowestIndex, maxRemaining) : (null, 0L);
+        }
+
+        /// <summary>
+        /// Releases an active hedged attempt count and disposes the race CTS if the chunk has already unregistered.
+        /// 释放对冲竞速计数，并在原分块已注销时安全释放竞速 CTS。
+        /// </summary>
+        public void ReleaseHedgeAttempt(HedgedChunkWork work)
+        {
+            ArgumentNullException.ThrowIfNull(work);
+
+            Interlocked.Decrement(ref work.Entry.ActiveHedgeCount);
+            work.Entry.TryDisposeRaceCts();
         }
 
         private void DecrementPending()

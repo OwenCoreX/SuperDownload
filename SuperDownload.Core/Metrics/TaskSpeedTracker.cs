@@ -41,11 +41,15 @@ namespace SuperDownload.Core.Metrics
         /// Whether to apply Exponential Moving Average (EMA) smoothing.
         /// 是否使用指数移动平均 (EMA) 进行平滑。
         /// </param>
+        /// <param name="smoothingAlpha">
+        /// EMA smoothing factor clamped to [0.05, 1.0]; higher values are more responsive.
+        /// EMA 平滑系数（钳制在 [0.05, 1.0]），数值越大响应越快。
+        /// </param>
         /// <returns>
         /// Sampled speed in Bytes/s.
         /// 当前采样的计算速度 (Bytes/s)。
         /// </returns>
-        public double SampleSpeed(long currentDownloadBytes, bool useSmoothedSpeed = true)
+        public double SampleSpeed(long currentDownloadBytes, bool useSmoothedSpeed = true, double smoothingAlpha = 0.2)
         {
             long elapsedMs = _stopwatch.ElapsedMilliseconds;
 
@@ -77,10 +81,13 @@ namespace SuperDownload.Core.Metrics
                 return instantSpeed;
             }
 
+            double alpha = double.IsFinite(smoothingAlpha)
+                ? Math.Clamp(smoothingAlpha, 0.05, 1.0)
+                : 0.2;
             double lastSpeed = Volatile.Read(ref _currentSpeedBps);
             double smoothedSpeed = (lastSpeed <= 0)
                 ? instantSpeed
-                : (lastSpeed * 0.8 + instantSpeed * 0.2);
+                : (lastSpeed * (1.0 - alpha) + instantSpeed * alpha);
 
             Volatile.Write(ref _currentSpeedBps, smoothedSpeed);
             return smoothedSpeed;

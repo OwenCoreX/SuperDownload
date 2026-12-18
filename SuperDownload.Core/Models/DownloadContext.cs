@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32.SafeHandles;
+using Microsoft.Win32.SafeHandles;
 
 namespace SuperDownload.Core.Models
 {
@@ -8,13 +8,13 @@ namespace SuperDownload.Core.Models
         /// Unique task identifier for tracking worker logs and chunk routing.
         /// 任务唯一标识（用于跟踪 Worker 日志与工单分流）。
         /// </summary>
-        public string Id { get; init; }
+        public string Id { get; init; } = string.Empty;
         
         /// <summary>
         /// Physical file handle for lock-free RandomAccess writes (owned and disposed by the caller).
         /// 物理文件写入句柄（供 RandomAccess 执行无锁落盘；由调用方打开并持有，本类不负责释放）。
         /// </summary>
-        public SafeFileHandle FileHandle { get; init; }
+        public SafeFileHandle FileHandle { get; init; } = null!;
 
         /// <summary>
         /// Absolute physical path of the destination file (for checksum calculation and resume pre-check).
@@ -68,7 +68,7 @@ namespace SuperDownload.Core.Models
         /// Target resource download URL.
         /// 目标资源下载 URL。
         /// </summary>
-        public string Url { get; init; }
+        public string Url { get; init; } = string.Empty;
         
         /// <summary>
         /// Pipeline lifecycle cancellation token supporting cascading Pause/Cancel shutdown.

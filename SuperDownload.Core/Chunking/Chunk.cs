@@ -1,4 +1,4 @@
-﻿namespace SuperDownload.Core.Chunking
+namespace SuperDownload.Core.Chunking
 {
     public enum ChunkState
     {
@@ -14,6 +14,11 @@
     {
         public string Uuid = Guid.NewGuid().ToString();
         public int Index { get; set; }
+        /// <summary>
+        /// 1-based ID of the worker currently or most recently assigned to download this chunk (0 if unassigned).
+        /// 当前或最近负责下载该分块的 Worker 编号（从 1 开始，未分配时为 0）。
+        /// </summary>
+        public int AssignedWorkerId { get; set; }
         public ChunkState State { get; set; } = ChunkState.Pending;
         
         public long StartByte { get; set; }
@@ -77,6 +82,19 @@
         }
 
         /// <summary>
+        /// Atomically snapshots the current write offset and upper byte bound under the chunk lock.
+        /// 在分块锁保护下原子快照当前的写入偏移量与右边界字节位置。
+        /// </summary>
+        public void GetRangeSnapshot(out long currentOffset, out long endByte)
+        {
+            lock (_syncRoot)
+            {
+                currentOffset = StartByte + DownloadedBytes;
+                endByte = EndByte;
+            }
+        }
+
+        /// <summary>
         /// Attempts to steal half of the remaining byte range from this actively downloading chunk and split it into a new Chunk.
         /// 尝试从当前正在下载的分块尾部窃取一半剩余区间，拆分为一个新的 Chunk。
         /// Thread-safe: synchronized via _syncRoot with AdvanceProgress so ranges remain contiguous with zero overlap.
@@ -130,6 +148,25 @@
             {
                 LastErrorMessage = errorMessage;
                 State = ChunkState.Failed;
+            }
+        }
+
+        /// <summary>
+        /// Resets an incomplete chunk back to Pending state for clean pause/resume scheduling while keeping DownloadedBytes intact.
+        /// 将未完成的分块状态重置为 Pending（保留已下载字节数），以便暂停后干净地恢复调度。
+        /// </summary>
+        public void ResetToPendingIfIncomplete()
+        {
+            lock (_syncRoot)
+            {
+                if (IsCompleted)
+                {
+                    State = ChunkState.Completed;
+                }
+                else
+                {
+                    State = ChunkState.Pending;
+                }
             }
         }
     }

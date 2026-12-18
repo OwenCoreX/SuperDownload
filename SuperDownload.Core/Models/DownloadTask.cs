@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32.SafeHandles;
+using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
@@ -9,14 +9,53 @@ namespace SuperDownload.Core.Models
     public class DownloadTask
     {
         public string Id { get; init; } = Guid.NewGuid().ToString();
-        public string Url { get; init; }
+        public string Url { get; init; } = string.Empty;
+        public List<string> MirrorUrls { get; init; } = [];
 
-        public string DestinationPath { get; init; }
+        public string DestinationPath { get; init; } = string.Empty;
+
+        /// <summary>
+        /// Temporary partial download file path (*.superdownload.downloading).
+        /// 下载中的临时数据文件路径（*.superdownload.downloading）。
+        /// </summary>
+        public string TemporaryFilePath => $"{DestinationPath}.superdownload.downloading";
+
+        /// <summary>
+        /// Companion resumable checkpoint metadata file path (*.superdownload.downloading.json).
+        /// 断点续传元数据校验文件路径（*.superdownload.downloading.json）。
+        /// </summary>
+        public string CheckpointFilePath => $"{DestinationPath}.superdownload.downloading.json";
+
+        /// <summary>
+        /// Indicates whether this task executed using multi-threaded chunked downloading (false if single-stream fallback was used).
+        /// 指示本次任务是否采用多线程分块下载（若触发单流降级则为 false）。
+        /// </summary>
+        public bool UsedMultiThread { get; set; }
+
+        /// <summary>
+        /// Indicates whether this task was restored from an existing checkpoint.
+        /// 指示该任务是否从已有断点续传文件恢复。
+        /// </summary>
+        public bool IsResumedTask { get; set; }
+
+        /// <summary>
+        /// Accumulated active transfer duration (in milliseconds) from previous paused sessions.
+        /// 此前已暂停会话累计的有效传输耗时（毫秒）。
+        /// </summary>
+        public long AccumulatedElapsedMilliseconds { get; set; }
         
-        public string FileName { get; set; }
-        public string MimeType { get; init; }
+        public string FileName { get; set; } = string.Empty;
+        public string MimeType { get; init; } = string.Empty;
 
         public string? Etag { get; set; }
+        public ExpectedHashInfo? ExpectedHash { get; set; }
+
+    /// <summary>
+    /// Cached physical location of the download server (e.g. "(London, England, United Kingdom)"),
+    /// shared across confirmation, live session, and summary screens.
+    /// 下载服务器物理位置缓存（如 "(London, England, United Kingdom)"），在确认页、会话底部栏与总结页之间统一共享。
+    /// </summary>
+    public string? ServerLocation { get; set; }
         public DateTime LastModified { get; set; }
 
         public long? ContentLength { get; set; }
@@ -31,6 +70,8 @@ namespace SuperDownload.Core.Models
 
         private readonly object _chunksLock = new();
         public List<Chunk>? Chunks { get; set; } = [];
+        public long InitialChunkSize { get; set; }
+        public long LastChunkSize { get; set; }
 
         private long _singleStreamDownloadedBytes;
 
@@ -41,6 +82,26 @@ namespace SuperDownload.Core.Models
             {
                 Chunks ??= [];
                 Chunks.Add(chunk);
+            }
+        }
+
+        public void ClearChunks()
+        {
+            lock (_chunksLock)
+            {
+                Chunks?.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Returns a thread-safe shallow snapshot of all chunks belonging to this task.
+        /// 返回当前任务所有分块的线程安全快照。
+        /// </summary>
+        public List<Chunk> GetChunksSnapshot()
+        {
+            lock (_chunksLock)
+            {
+                return Chunks != null ? [.. Chunks] : [];
             }
         }
 
@@ -96,6 +157,18 @@ namespace SuperDownload.Core.Models
         /// 人类可读的速度格式化输出（如：12.50 MB/s）。
         /// </summary>
         public string FormattedSpeed => FileHelper.FormatSpeed(SpeedBytesPerSecond);
+
+        /// <summary>
+        /// Human-readable formatted network bandwidth (e.g., 100.00 Mbps, 1.00 Gbps).
+        /// 人类可读的带宽格式化输出（如：100.00 Mbps、1.00 Gbps）。
+        /// </summary>
+        public string FormattedBandwidth => FileHelper.FormatBandwidth(SpeedBytesPerSecond);
+
+        /// <summary>
+        /// Human-readable formatted download speed with equivalent bandwidth in parentheses (e.g., 125.00 MB/s (1.05 Gbps)).
+        /// 人类可读的速度与括号内换算带宽组合输出（如：125.00 MB/s (1.05 Gbps)）。
+        /// </summary>
+        public string FormattedSpeedWithBandwidth => FileHelper.FormatSpeedWithBandwidth(SpeedBytesPerSecond);
 
         /// <summary>
         /// Estimated Time of Arrival (ETA) for the remaining bytes.

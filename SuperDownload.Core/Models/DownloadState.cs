@@ -1,4 +1,4 @@
-﻿namespace SuperDownload.Core.Models
+namespace SuperDownload.Core.Models
 {
     public enum DownloadState
     {
@@ -22,6 +22,9 @@
         Completed = 5,
         // Failed.
         // 失败。
-        Failed = 6
+        Failed = 6,
+        // Cancelled by user.
+        // 已取消。
+        Cancelled = 7
     }
 }
