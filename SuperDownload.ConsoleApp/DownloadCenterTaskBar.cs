@@ -17,7 +17,9 @@ namespace SuperDownload.ConsoleApp
         SubmitInput = 1,
         OpenSettings = 2,
         OpenSaveDirectory = 3,
-        Quit = 4
+        Quit = 4,
+        EditSettings = 5,
+        Paste = 6
     }
 
     /// <summary>
@@ -60,7 +62,9 @@ namespace SuperDownload.ConsoleApp
         private const ushort WindowBufferSizeEvent = 0x0004;
 
         private const uint FromLeft1stButtonPressed = 0x0001;
+        private const uint RightmostButtonPressed = 0x0002;
         private const uint MouseMoved = 0x0001;
+        private const uint MouseWheeled = 0x0004;
 
         private const uint RightAltPressed = 0x0001;
         private const uint LeftAltPressed = 0x0002;
@@ -76,8 +80,10 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkRight = 0x27;
         private const ushort VkDelete = 0x2E;
         private const ushort VkQ = 0x51;
+        private const ushort VkV = 0x56;
         private const ushort VkF2 = 0x71;
         private const ushort VkF3 = 0x72;
+        private const ushort VkF4 = 0x73;
 
         private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action);
 
@@ -134,6 +140,7 @@ namespace SuperDownload.ConsoleApp
             int cursorIndex = 0;
             int previousRenderedDisplayWidth = 0;
             bool wasLeftButtonDown = false;
+            bool wasRightButtonDown = false;
 
             int inputStartCol = Console.CursorLeft;
             int inputStartRow = Console.CursorTop;
@@ -188,15 +195,43 @@ namespace SuperDownload.ConsoleApp
 
                         if (rec.EventType == MouseEvent)
                         {
-                            bool isLeftDown = (rec.MouseEvent.dwButtonState & FromLeft1stButtonPressed) != 0;
-                            bool isClickPress = isLeftDown && !wasLeftButtonDown && (rec.MouseEvent.dwEventFlags & MouseMoved) == 0;
-                            wasLeftButtonDown = isLeftDown;
-
-                            if (isClickPress && TryHitTest(rec.MouseEvent.dwMousePosition.X, rec.MouseEvent.dwMousePosition.Y, out DownloadCenterAction clickedAction))
+                            if ((rec.MouseEvent.dwEventFlags & MouseWheeled) != 0)
                             {
+                                continue;
+                            }
+
+                            bool isLeftDown = (rec.MouseEvent.dwButtonState & FromLeft1stButtonPressed) != 0;
+                            bool isRightDown = (rec.MouseEvent.dwButtonState & RightmostButtonPressed) != 0;
+                            bool isMoved = (rec.MouseEvent.dwEventFlags & MouseMoved) != 0;
+
+                            bool isLeftPress = isLeftDown && !wasLeftButtonDown && !isMoved;
+                            bool isRightPress = isRightDown && !wasRightButtonDown && !isMoved;
+                            wasLeftButtonDown = isLeftDown;
+                            wasRightButtonDown = isRightDown;
+
+                            if (isLeftPress && TryHitTest(rec.MouseEvent.dwMousePosition.X, rec.MouseEvent.dwMousePosition.Y, out DownloadCenterAction clickedAction))
+                            {
+                                if (clickedAction == DownloadCenterAction.Paste)
+                                {
+                                    if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                    {
+                                        bufferChanged = true;
+                                    }
+
+                                    continue;
+                                }
+
                                 ClearTaskBar();
                                 RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
                                 return new DownloadCenterPromptResult(clickedAction);
+                            }
+
+                            if (isRightPress)
+                            {
+                                if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                {
+                                    bufferChanged = true;
+                                }
                             }
 
                             continue;
@@ -221,20 +256,37 @@ namespace SuperDownload.ConsoleApp
                             return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
                         }
 
-                        // F2 -> Open Settings (.jsonc)
-                        if (vk == VkF2)
+                        // Ctrl+V -> Paste inline from clipboard
+                        if (ctrlPressed && !altPressed && (vk == VkV || ch == '\u0016'))
                         {
-                            ClearTaskBar();
-                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                            return new DownloadCenterPromptResult(DownloadCenterAction.OpenSettings);
+                            if (TryInsertClipboardText(buffer, ref cursorIndex))
+                            {
+                                bufferChanged = true;
+                            }
+
+                            continue;
                         }
 
-                        // F3 -> Open Save Directory
-                        if (vk == VkF3)
+                        // F2 / F3 / F4 -> resolve against configured taskbar items with sensible defaults
+                        if (vk == VkF2 || vk == VkF3 || vk == VkF4)
                         {
-                            ClearTaskBar();
-                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                            return new DownloadCenterPromptResult(DownloadCenterAction.OpenSaveDirectory);
+                            DownloadCenterAction fnAction = ResolveFunctionKeyAction(vk);
+                            if (fnAction == DownloadCenterAction.Paste)
+                            {
+                                if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                {
+                                    bufferChanged = true;
+                                }
+
+                                continue;
+                            }
+
+                            if (fnAction != DownloadCenterAction.None)
+                            {
+                                ClearTaskBar();
+                                RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                                return new DownloadCenterPromptResult(fnAction);
+                            }
                         }
 
                         // Enter -> Submit
@@ -387,18 +439,41 @@ namespace SuperDownload.ConsoleApp
                         return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
                     }
 
-                    if (key.Key == ConsoleKey.F2)
+                    if ((key.Modifiers & ConsoleModifiers.Control) != 0 && key.Key == ConsoleKey.V)
                     {
-                        ClearTaskBar();
-                        RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                        return new DownloadCenterPromptResult(DownloadCenterAction.OpenSettings);
+                        if (TryInsertClipboardText(buffer, ref cursorIndex))
+                        {
+                            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        }
+
+                        continue;
                     }
 
-                    if (key.Key == ConsoleKey.F3)
+                    if (key.Key is ConsoleKey.F2 or ConsoleKey.F3 or ConsoleKey.F4)
                     {
-                        ClearTaskBar();
-                        RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                        return new DownloadCenterPromptResult(DownloadCenterAction.OpenSaveDirectory);
+                        ushort mappedVk = key.Key switch
+                        {
+                            ConsoleKey.F2 => VkF2,
+                            ConsoleKey.F3 => VkF3,
+                            _ => VkF4
+                        };
+                        DownloadCenterAction fnAction = ResolveFunctionKeyAction(mappedVk);
+                        if (fnAction == DownloadCenterAction.Paste)
+                        {
+                            if (TryInsertClipboardText(buffer, ref cursorIndex))
+                            {
+                                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                            }
+
+                            continue;
+                        }
+
+                        if (fnAction != DownloadCenterAction.None)
+                        {
+                            ClearTaskBar();
+                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                            return new DownloadCenterPromptResult(fnAction);
+                        }
                     }
 
                     if (key.Key == ConsoleKey.Enter)
@@ -459,6 +534,61 @@ namespace SuperDownload.ConsoleApp
             {
                 ClearTaskBar();
             }
+        }
+
+        private DownloadCenterAction ResolveFunctionKeyAction(ushort vk)
+        {
+            string keyLabel = vk switch
+            {
+                VkF2 => "F2",
+                VkF3 => "F3",
+                VkF4 => "F4",
+                _ => string.Empty
+            };
+
+            if (!string.IsNullOrEmpty(keyLabel))
+            {
+                for (int i = 0; i < _items.Length; i++)
+                {
+                    if (string.Equals(_items[i].KeyLabel, keyLabel, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return _items[i].Action;
+                    }
+                }
+            }
+
+            return vk switch
+            {
+                VkF2 => DownloadCenterAction.OpenSettings,
+                VkF3 => DownloadCenterAction.EditSettings,
+                VkF4 => DownloadCenterAction.OpenSaveDirectory,
+                _ => DownloadCenterAction.None
+            };
+        }
+
+        private static bool TryInsertClipboardText(List<char> buffer, ref int cursorIndex)
+        {
+            string? clipText = ClipboardHelper.TryGetText();
+            if (string.IsNullOrEmpty(clipText))
+            {
+                return false;
+            }
+
+            bool inserted = false;
+            for (int i = 0; i < clipText.Length; i++)
+            {
+                char c = clipText[i];
+                if (c is '\r' or '\n' || c < ' ' || c == '\u007F')
+                {
+                    continue;
+                }
+
+                buffer.Insert(cursorIndex, c);
+                cursorIndex++;
+                inserted = true;
+            }
+
+            return inserted;
         }
 
         private void CheckWindowResize(

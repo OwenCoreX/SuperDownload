@@ -12,6 +12,13 @@ namespace SuperDownload.ConsoleApp.UI
     public readonly record struct ConsoleMouseClick(int X, int Y, bool IsLeftButton);
 
     /// <summary>
+    /// Represents a mouse wheel scroll event captured from the console input buffer.
+    /// <c>Delta &gt; 0</c> indicates scrolling up; <c>Delta &lt; 0</c> indicates scrolling down.
+    /// 表示从控制台输入缓冲区捕获的鼠标滚轮事件。<c>Delta &gt; 0</c> 为向上滚动，<c>Delta &lt; 0</c> 为向下滚动。
+    /// </summary>
+    public readonly record struct ConsoleMouseWheel(int X, int Y, int Delta);
+
+    /// <summary>
     /// Represents a keyboard press event with virtual key code, Unicode character, and modifier flags.
     /// 表示包含虚拟键码、Unicode 字符与修饰键状态的键盘按键事件。
     /// </summary>
@@ -49,6 +56,7 @@ namespace SuperDownload.ConsoleApp.UI
         private const uint FromLeft1stButtonPressed = 0x0001;
         private const uint RightmostButtonPressed = 0x0002;
         private const uint MouseMoved = 0x0001;
+        private const uint MouseWheeled = 0x0004;
 
         private const uint RightAltPressed = 0x0001;
         private const uint LeftAltPressed = 0x0002;
@@ -72,6 +80,9 @@ namespace SuperDownload.ConsoleApp.UI
 
         public event Action<ConsoleKeyEvent>? KeyPressed;
         public event Action<ConsoleMouseClick>? MouseClicked;
+        public event Action<ConsoleMouseWheel>? MouseWheelScrolled;
+        public event Action<ConsoleMouseClick>? MouseRightClicked;
+        public event Action<ConsoleMouseClick>? MouseDragged;
         public event Action<int, int>? Resized;
 
         /// <summary>
@@ -193,12 +204,24 @@ namespace SuperDownload.ConsoleApp.UI
 
         private void HandleWindowsMouseRecord(ref MouseEventRecord mouse)
         {
+            if ((mouse.dwEventFlags & MouseWheeled) != 0)
+            {
+                int delta = unchecked((short)(mouse.dwButtonState >> 16));
+                if (delta != 0)
+                {
+                    MouseWheelScrolled?.Invoke(new ConsoleMouseWheel(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, delta));
+                }
+
+                return;
+            }
+
             bool isLeftDown = (mouse.dwButtonState & FromLeft1stButtonPressed) != 0;
             bool isRightDown = (mouse.dwButtonState & RightmostButtonPressed) != 0;
             bool isMoved = (mouse.dwEventFlags & MouseMoved) != 0;
 
             bool isLeftPress = isLeftDown && !_wasLeftButtonDown && !isMoved;
             bool isRightPress = isRightDown && !_wasRightButtonDown && !isMoved;
+            bool isLeftDrag = isLeftDown && isMoved;
 
             _wasLeftButtonDown = isLeftDown;
             _wasRightButtonDown = isRightDown;
@@ -209,7 +232,13 @@ namespace SuperDownload.ConsoleApp.UI
             }
             else if (isRightPress)
             {
-                MouseClicked?.Invoke(new ConsoleMouseClick(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, IsLeftButton: false));
+                var rightClick = new ConsoleMouseClick(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, IsLeftButton: false);
+                MouseClicked?.Invoke(rightClick);
+                MouseRightClicked?.Invoke(rightClick);
+            }
+            else if (isLeftDrag)
+            {
+                MouseDragged?.Invoke(new ConsoleMouseClick(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, IsLeftButton: true));
             }
         }
 

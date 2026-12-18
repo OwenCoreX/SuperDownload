@@ -54,6 +54,23 @@ namespace SuperDownload.ConsoleApp.Configuration
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
+        /// Creates a deep copy of this <see cref="ConsoleAppSettings"/> instance.
+        /// 创建当前 <see cref="ConsoleAppSettings"/> 实例的深拷贝。
+        /// </summary>
+        public ConsoleAppSettings Clone() => new()
+        {
+            Language = Language,
+            SaveDirectory = SaveDirectory,
+            WorkerSummaryMode = WorkerSummaryMode,
+            SaveDownloadLog = SaveDownloadLog,
+            PerformanceBarStyle = PerformanceBarStyle,
+            SummaryLayout = SummaryLayout,
+            HashAlgorithms = HashAlgorithms != null ? [.. HashAlgorithms] : ["SHA256"],
+            RedownloadConflict = RedownloadConflict,
+            Download = (Download ?? new DownloadSettings()).Clone()
+        };
+
+        /// <summary>
         /// Converts ConsoleApp settings into a Core <see cref="DownloadOption"/> instance.
         /// 将控制台应用设置转换为 Core 层的 <see cref="DownloadOption"/> 实例。
         /// </summary>
@@ -208,5 +225,47 @@ namespace SuperDownload.ConsoleApp.Configuration
         public bool EnableWorkStealing { get; set; } = true;
 
         public long MinStealChunkSize { get; set; } = 256 * 1024;
+
+        public bool EnableSpeedSmoothing { get; set; } = true;
+
+        public double SpeedSmoothingAlpha { get; set; } = 0.2;
+
+        public int ProgressReportIntervalMs { get; set; } = 500;
+
+        public int CheckpointSaveIntervalSeconds { get; set; } = 2;
+
+        public int MaxAutomaticRedirections { get; set; } = 10;
+
+        public long MinChunkSize { get; set; } = 512 * 1024;
+
+        public long MaxChunkSize { get; set; } = 32L * 1024 * 1024;
+
+        /// <summary>
+        /// Creates a deep copy of this <see cref="DownloadSettings"/> instance.
+        /// 创建当前 <see cref="DownloadSettings"/> 实例的深拷贝。
+        /// </summary>
+        public DownloadSettings Clone() => new()
+        {
+            MaxDegreeOfParallelism = MaxDegreeOfParallelism,
+            HeaderTimeoutSeconds = HeaderTimeoutSeconds,
+            ReadIdleTimeoutSeconds = ReadIdleTimeoutSeconds,
+            MaxConsecutiveRetries = MaxConsecutiveRetries,
+            MaxRetryDelaySeconds = MaxRetryDelaySeconds,
+            BufferSize = BufferSize,
+            EnablePreAllocation = EnablePreAllocation,
+            FlushToDiskWhenCompleted = FlushToDiskWhenCompleted,
+            UserAgent = UserAgent,
+            ProxyMode = ProxyMode,
+            ProxyUrl = ProxyUrl,
+            EnableWorkStealing = EnableWorkStealing,
+            MinStealChunkSize = MinStealChunkSize,
+            EnableSpeedSmoothing = EnableSpeedSmoothing,
+            SpeedSmoothingAlpha = SpeedSmoothingAlpha,
+            ProgressReportIntervalMs = ProgressReportIntervalMs,
+            CheckpointSaveIntervalSeconds = CheckpointSaveIntervalSeconds,
+            MaxAutomaticRedirections = MaxAutomaticRedirections,
+            MinChunkSize = MinChunkSize,
+            MaxChunkSize = MaxChunkSize
+        };
     }
 }

@@ -95,7 +95,37 @@ namespace SuperDownload.ConsoleApp.Configuration
             }
         }
 
-        private static ConsoleAppSettings CreateDefaultSettings()
+        /// <summary>
+        /// Saves <paramref name="settings"/> to the JSONC configuration file with full bilingual comments,
+        /// preserving any existing Created At / Config GUID header metadata when overwriting an existing file.
+        /// 将 <paramref name="settings"/> 保存为带完整双语注释的 JSONC 配置文件，覆盖旧文件时保留原有的创建时间与配置 GUID。
+        /// </summary>
+        public static void Save(ConsoleAppSettings settings, string? filePath = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            settings.Download ??= new DownloadSettings();
+            settings.HashAlgorithms ??= ["SHA256"];
+
+            string targetPath = string.IsNullOrWhiteSpace(filePath)
+                ? GetConfigFilePath()
+                : filePath;
+
+            string? directory = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            TryReadExistingHeaderMetadata(targetPath, out DateTimeOffset createdAt, out Guid configGuid);
+            string jsoncContent = BuildJsoncTemplate(settings, createdAt, configGuid);
+            File.WriteAllText(targetPath, jsoncContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        /// <summary>
+        /// Creates a fresh <see cref="ConsoleAppSettings"/> instance populated with default values.
+        /// 创建一个填充了默认值的全新 <see cref="ConsoleAppSettings"/> 实例。
+        /// </summary>
+        public static ConsoleAppSettings CreateDefaultSettings()
         {
             string defaultLanguage = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
                 ? "zh-cn"
@@ -106,6 +136,59 @@ namespace SuperDownload.ConsoleApp.Configuration
                 Language = defaultLanguage,
                 Download = new DownloadSettings()
             };
+        }
+
+        private static void TryReadExistingHeaderMetadata(string filePath, out DateTimeOffset createdAt, out Guid configGuid)
+        {
+            createdAt = DateTimeOffset.Now;
+            configGuid = Guid.NewGuid();
+
+            if (!File.Exists(filePath))
+            {
+                return;
+            }
+
+            try
+            {
+                const string createdPrefix = "// Created At(创建时间):";
+                const string guidPrefix = "// Config GUID(配置唯一标识):";
+
+                int linesRead = 0;
+                foreach (string line in File.ReadLines(filePath, Encoding.UTF8))
+                {
+                    if (++linesRead > 16)
+                    {
+                        break;
+                    }
+
+                    string trimmed = line.Trim();
+                    if (trimmed.StartsWith(createdPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string rawDate = trimmed[createdPrefix.Length..].Trim();
+                        if (DateTimeOffset.TryParseExact(
+                            rawDate,
+                            "yyyy-MM-dd HH:mm:ss 'UTC'zzz",
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.None,
+                            out DateTimeOffset parsedDate))
+                        {
+                            createdAt = parsedDate;
+                        }
+                    }
+                    else if (trimmed.StartsWith(guidPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string rawGuid = trimmed[guidPrefix.Length..].Trim();
+                        if (Guid.TryParse(rawGuid, out Guid parsedGuid))
+                        {
+                            configGuid = parsedGuid;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Keep newly generated metadata on read/parse error.
+            }
         }
 
         private static string BuildJsoncTemplate(ConsoleAppSettings settings, DateTimeOffset createdAt, Guid configGuid)
@@ -212,7 +295,35 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine();
             sb.AppendLine("    // Minimum byte size per chunk after a work-stealing split (stealing requires remaining bytes >= 2x this value).");
             sb.AppendLine("    // 工作窃取拆分后每个分块的最小字节数（仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。");
-            sb.AppendLine($"    \"minStealChunkSize\": {d.MinStealChunkSize}");
+            sb.AppendLine($"    \"minStealChunkSize\": {d.MinStealChunkSize},");
+            sb.AppendLine();
+            sb.AppendLine("    // Whether to apply Exponential Moving Average (EMA) smoothing to reported download speed.");
+            sb.AppendLine("    // 是否对实时下载速度启用指数移动平均（EMA）平滑处理，减少速度跳变。");
+            sb.AppendLine($"    \"enableSpeedSmoothing\": {SerializeBool(d.EnableSpeedSmoothing)},");
+            sb.AppendLine();
+            sb.AppendLine("    // EMA smoothing factor alpha in range (0, 1]; smaller values produce smoother speed curves (default: 0.2).");
+            sb.AppendLine("    // EMA 速度平滑系数 alpha，范围 (0, 1]；值越小曲线越平滑，值越大响应越快（默认 0.2）。");
+            sb.AppendLine($"    \"speedSmoothingAlpha\": {d.SpeedSmoothingAlpha.ToString("0.####", CultureInfo.InvariantCulture)},");
+            sb.AppendLine();
+            sb.AppendLine("    // Interval in milliseconds between progress reporting updates (default: 500 ms).");
+            sb.AppendLine("    // 下载进度事件上报的时间间隔（单位：毫秒，默认 500 毫秒）。");
+            sb.AppendLine($"    \"progressReportIntervalMs\": {d.ProgressReportIntervalMs},");
+            sb.AppendLine();
+            sb.AppendLine("    // Interval in seconds between periodic checkpoint saves for crash-safe resumption (default: 2 s).");
+            sb.AppendLine("    // 断点续传校验文件周期性落盘间隔（单位：秒，默认 2 秒）。");
+            sb.AppendLine($"    \"checkpointSaveIntervalSeconds\": {d.CheckpointSaveIntervalSeconds},");
+            sb.AppendLine();
+            sb.AppendLine("    // Maximum number of HTTP 3xx redirections followed automatically per request (default: 10).");
+            sb.AppendLine("    // 单次请求允许自动跟随的最大 HTTP 3xx 重定向次数（默认 10 次）。");
+            sb.AppendLine($"    \"maxAutomaticRedirections\": {d.MaxAutomaticRedirections},");
+            sb.AppendLine();
+            sb.AppendLine("    // Minimum chunk size in bytes when splitting a file for multi-threaded download (default: 524288 = 512 KiB).");
+            sb.AppendLine("    // 多线程分块策略的最小分块字节数（默认 524288 = 512 KiB）。");
+            sb.AppendLine($"    \"minChunkSize\": {d.MinChunkSize},");
+            sb.AppendLine();
+            sb.AppendLine("    // Maximum chunk size in bytes when splitting a file for multi-threaded download (default: 33554432 = 32 MiB).");
+            sb.AppendLine("    // 多线程分块策略的最大分块字节数（默认 33554432 = 32 MiB）。");
+            sb.AppendLine($"    \"maxChunkSize\": {d.MaxChunkSize}");
             sb.AppendLine("  }");
             sb.AppendLine("}");
 
