@@ -28,6 +28,12 @@ public class HttpHeadRequestItem
     public string? OssMetaMd5 { get; set; }
     public ExpectedHashInfo? DetectedExpectedHash { get; set; }
 
+    /// <summary>
+    /// Compatible alternative mirror URLs automatically discovered via RFC 6249 headers or companion Metalink files.
+    /// 通过 RFC 6249 响应头或伴随 Metalink 文件自动发现并验证兼容的等价镜像 URL 列表。
+    /// </summary>
+    public IReadOnlyList<string> DetectedMirrorUrls { get; set; } = [];
+
     public bool IsSuccess { get; init; }
     public HttpStatusCode HttpStatusCode { get; init; }
     public int HttpStatusCodeInt => (int)HttpStatusCode;

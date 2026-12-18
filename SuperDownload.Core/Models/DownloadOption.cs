@@ -247,6 +247,13 @@ namespace SuperDownload.Core.Models
         public bool AutoProbeCompanionHash { get; init; } = true;
 
         /// <summary>
+        /// Whether to automatically discover equivalent mirrors via RFC 6249 (<c>Link: rel="duplicate"</c>) headers
+        /// and companion Metalink files (<c>.meta4</c> / <c>.metalink</c>).
+        /// 是否自动通过 RFC 6249 响应头与伴随 Metalink 文件（.meta4 / .metalink）发现并验证等价镜像源。
+        /// </summary>
+        public bool AutoProbeMetalinkMirrors { get; init; } = true;
+
+        /// <summary>
         /// Whether to enable adaptive worker probing above <see cref="MaxDegreeOfParallelism"/> when throughput scales cleanly.
         /// 是否启用自适应并发探测：在带宽未饱和且无服务端限流时动态试探更高并发数。
         /// </summary>

@@ -24,6 +24,7 @@ public enum DiagnosticKind
     StallTimeout,
     DiskOrPermission,
     HedgedRaceWon,
+    StragglerEvicted,
     Other
 }
 

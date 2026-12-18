@@ -7,24 +7,32 @@ using Microsoft.Extensions.Logging;
 namespace SuperDownload.Core.Requests
 {
     /// <summary>
-    /// RFC 8305-inspired dual-stack IPv4/IPv6 Happy Eyeballs TCP connector with winning-IP latency caching.
-    /// Prevents stalling on slow or black-holed IPv6 routes by racing candidate addresses and caching the fastest endpoint.
-    /// 参照 RFC 8305 的 IPv4/IPv6 双栈竞速连接器（Happy Eyeballs），并缓存最快获胜 IP：
-    /// 避免在黑洞或高延迟 IPv6 路由上阻塞，通过竞速挑选握手 RTT 最低的端点。
+    /// RFC 8305-inspired dual-stack IPv4/IPv6 Happy Eyeballs connector with Multi-IP CDN Striping.
+    /// Maintains a per-host health pool tracking connect RTT, live socket throughput (EMA bytes/s),
+    /// active connection leases, and failure cooldowns so concurrent workers automatically stripe across
+    /// all fast edge IPs instead of pinning onto a single IP or stalling on slow/black-holed routes.
+    /// 参照 RFC 8305 的 IPv4/IPv6 双栈竞速连接器，并内置多 IP CDN 条带化健康池：
+    /// 按主机维度追踪每个边缘 IP 的握手 RTT、实时吞吐量（EMA 字节/秒）、活跃连接数与故障冷却，
+    /// 让并发 Worker 自动分散到多个高速边缘 IP 上，突破单 IP 限速并规避慢节点。
     /// </summary>
     internal sealed class HappyEyeballsConnector
     {
-        private static readonly TimeSpan WinnerCacheTtl = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan DualStackStaggerDelay = TimeSpan.FromMilliseconds(50);
         private static readonly TimeSpan SubsequentAttemptDelay = TimeSpan.FromMilliseconds(250);
-        private static readonly TimeSpan CachedWinnerMinHeadStart = TimeSpan.FromMilliseconds(120);
-        private static readonly TimeSpan CachedWinnerMaxHeadStart = TimeSpan.FromMilliseconds(350);
+        private static readonly TimeSpan PrimaryMinHeadStart = TimeSpan.FromMilliseconds(120);
+        private static readonly TimeSpan PrimaryMaxHeadStart = TimeSpan.FromMilliseconds(350);
+        private static readonly TimeSpan EndpointStaleTtl = TimeSpan.FromMinutes(10);
         private const int MaxRaceCandidates = 6;
-
-        private sealed record CachedWinner(IPAddress Address, double ConnectRttMs, DateTimeOffset ExpiresAtUtc);
+        private const double RttEmaAlpha = 0.3;
+        private const double SpeedEmaAlpha = 0.3;
+        private const double BaseFailureCooldownSeconds = 5.0;
+        private const double MaxFailureCooldownSeconds = 30.0;
+        private const double FailureSpeedDecayFactor = 0.6;
+        private const long MinFlushBytes = 256 * 1024;
+        private const double MinFlushSeconds = 1.0;
 
         private readonly ILogger _logger;
-        private readonly ConcurrentDictionary<string, CachedWinner> _winnerCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, HostIpPool> _hostPools = new(StringComparer.OrdinalIgnoreCase);
 
         public HappyEyeballsConnector(ILogger logger)
         {
@@ -66,31 +74,27 @@ namespace SuperDownload.Core.Requests
                 throw new SocketException((int)SocketError.HostNotFound);
             }
 
-            IPAddress[] ordered = BuildInterleavedCandidates(resolved, host, out bool hasCachedWinner, out double cachedRttMs);
+            HostIpPool pool = GetOrCreatePool(host);
+            IPAddress[] ordered = pool.SelectCandidates(resolved, out bool primaryIsProbed, out double primaryRttMs);
             if (ordered.Length == 1)
             {
-                long start = Stopwatch.GetTimestamp();
-                Stream stream = await ConnectSingleEndpointAsync(
-                    new IPEndPoint(ordered[0], port),
-                    configureSocket: null,
-                    cancellationToken).ConfigureAwait(false);
-                RecordWinner(host, ordered[0], Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-                return stream;
+                return await ConnectSingleTrackedAsync(host, pool, ordered[0], port, configureSocket: null, cancellationToken).ConfigureAwait(false);
             }
 
-            return await RaceAndCacheAsync(
-                cacheKey: host,
+            return await RaceAndTrackAsync(
+                host: host,
+                pool: pool,
                 candidates: ordered,
                 port: port,
-                hasCachedWinner: hasCachedWinner,
-                cachedRttMs: cachedRttMs,
+                primaryIsProbed: primaryIsProbed,
+                primaryRttMs: primaryRttMs,
                 configureSocket: null,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Races a pre-resolved list of target IPs (for example, direct physical-NIC IPv4 edges)
-        /// and caches the lowest-RTT winner for subsequent connections to the same host.
+        /// Races and stripes a pre-resolved list of target IPs (for example, direct physical-NIC IPv4 edges)
+        /// across the host's IP health pool.
         /// </summary>
         public ValueTask<Stream> RaceTargetsAsync(
             string host,
@@ -104,44 +108,79 @@ namespace SuperDownload.Core.Requests
                 throw new SocketException((int)SocketError.HostNotFound);
             }
 
-            IPAddress[] ordered = BuildInterleavedCandidates(targets, host, out bool hasCachedWinner, out double cachedRttMs);
+            HostIpPool pool = GetOrCreatePool(host);
+            IPAddress[] ordered = pool.SelectCandidates(targets, out bool primaryIsProbed, out double primaryRttMs);
             if (ordered.Length == 1)
             {
-                return ConnectSingleAndCacheAsync(host, ordered[0], port, configureSocket, cancellationToken);
+                return new ValueTask<Stream>(ConnectSingleTrackedAsync(host, pool, ordered[0], port, configureSocket, cancellationToken));
             }
 
-            return new ValueTask<Stream>(RaceAndCacheAsync(
-                cacheKey: host,
+            return new ValueTask<Stream>(RaceAndTrackAsync(
+                host: host,
+                pool: pool,
                 candidates: ordered,
                 port: port,
-                hasCachedWinner: hasCachedWinner,
-                cachedRttMs: cachedRttMs,
+                primaryIsProbed: primaryIsProbed,
+                primaryRttMs: primaryRttMs,
                 configureSocket: configureSocket,
                 cancellationToken: cancellationToken));
         }
 
-        private async ValueTask<Stream> ConnectSingleAndCacheAsync(
+        /// <summary>
+        /// Records a soft throughput penalty against a remote IP (used when relative straggler eviction
+        /// detects an unusually slow socket so subsequent connections favor healthier edges).
+        /// </summary>
+        public void ReportSlowIp(string? host, IPAddress? ip, double observedBps)
+        {
+            if (string.IsNullOrWhiteSpace(host) || ip == null)
+            {
+                return;
+            }
+
+            if (_hostPools.TryGetValue(host, out HostIpPool? pool))
+            {
+                pool.RecordSlowPenalty(ip, observedBps);
+            }
+        }
+
+        private HostIpPool GetOrCreatePool(string host)
+        {
+            return _hostPools.GetOrAdd(host, static _ => new HostIpPool());
+        }
+
+        private async Task<Stream> ConnectSingleTrackedAsync(
             string host,
+            HostIpPool pool,
             IPAddress ip,
             int port,
             Action<Socket>? configureSocket,
             CancellationToken cancellationToken)
         {
             long start = Stopwatch.GetTimestamp();
-            Stream stream = await ConnectSingleEndpointAsync(
-                new IPEndPoint(ip, port),
-                configureSocket,
-                cancellationToken).ConfigureAwait(false);
-            RecordWinner(host, ip, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-            return stream;
+            try
+            {
+                var networkStream = await ConnectSingleEndpointAsync(
+                    new IPEndPoint(ip, port),
+                    configureSocket,
+                    cancellationToken).ConfigureAwait(false);
+                double elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                IpEndpointStats stats = pool.RecordConnectSuccess(ip, elapsedMs);
+                return new TrackedIpStream(networkStream, pool, stats, ip);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                pool.RecordConnectFailure(ip);
+                throw;
+            }
         }
 
-        private async Task<Stream> RaceAndCacheAsync(
-            string cacheKey,
+        private async Task<Stream> RaceAndTrackAsync(
+            string host,
+            HostIpPool pool,
             IPAddress[] candidates,
             int port,
-            bool hasCachedWinner,
-            double cachedRttMs,
+            bool primaryIsProbed,
+            double primaryRttMs,
             Action<Socket>? configureSocket,
             CancellationToken cancellationToken)
         {
@@ -156,7 +195,7 @@ namespace SuperDownload.Core.Requests
                 {
                     if (i > 0)
                     {
-                        TimeSpan stagger = GetStaggerDelay(i, hasCachedWinner, cachedRttMs, candidates[0], candidates[i]);
+                        TimeSpan stagger = GetStaggerDelay(i, primaryIsProbed, primaryRttMs, candidates[0], candidates[i]);
                         using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(raceCts.Token);
                         Task delayTask = Task.Delay(stagger, delayCts.Token);
 
@@ -170,26 +209,20 @@ namespace SuperDownload.Core.Requests
 
                             var attemptTask = (Task<(Socket Socket, IPAddress Ip, double ElapsedMs)>)completed;
                             activeTasks.Remove(attemptTask);
-                            if (TryConsumeWinner(attemptTask, out var winner, ref lastException))
+                            if (TryConsumeWinner(attemptTask, pool, out var winner, ref lastException, cancellationToken.IsCancellationRequested))
                             {
                                 await delayCts.CancelAsync().ConfigureAwait(false);
                                 raceCts.Cancel();
                                 CleanupLosingAttempts(activeTasks);
-                                RecordWinner(cacheKey, winner.Ip, winner.ElapsedMs);
-                                LogRaceResultIfChanged(cacheKey, candidates[0], winner.Ip, winner.ElapsedMs, hasCachedWinner);
-                                return new NetworkStream(winner.Socket, ownsSocket: true);
+                                return WrapWinner(host, pool, candidates[0], winner, primaryIsProbed);
                             }
                         }
 
-                        if (delayTask.IsCompleted && activeTasks.Count == 0 && cancellationToken.IsCancellationRequested)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                        }
-
                         await delayCts.CancelAsync().ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
                     }
 
-                    activeTasks.Add(ConnectAttemptAsync(candidates[i], port, configureSocket, raceCts.Token));
+                    activeTasks.Add(ConnectAttemptAsync(pool, candidates[i], port, configureSocket, raceCts.Token));
                 }
 
                 // All candidates launched; wait for the first one to succeed or all to fail.
@@ -197,13 +230,11 @@ namespace SuperDownload.Core.Requests
                 {
                     var finished = await Task.WhenAny(activeTasks).ConfigureAwait(false);
                     activeTasks.Remove(finished);
-                    if (TryConsumeWinner(finished, out var winner, ref lastException))
+                    if (TryConsumeWinner(finished, pool, out var winner, ref lastException, cancellationToken.IsCancellationRequested))
                     {
                         raceCts.Cancel();
                         CleanupLosingAttempts(activeTasks);
-                        RecordWinner(cacheKey, winner.Ip, winner.ElapsedMs);
-                        LogRaceResultIfChanged(cacheKey, candidates[0], winner.Ip, winner.ElapsedMs, hasCachedWinner);
-                        return new NetworkStream(winner.Socket, ownsSocket: true);
+                        return WrapWinner(host, pool, candidates[0], winner, primaryIsProbed);
                     }
                 }
             }
@@ -223,24 +254,47 @@ namespace SuperDownload.Core.Requests
             throw new SocketException((int)SocketError.ConnectionRefused);
         }
 
+        private Stream WrapWinner(
+            string host,
+            HostIpPool pool,
+            IPAddress firstCandidate,
+            (Socket Socket, IPAddress Ip, double ElapsedMs) winner,
+            bool hadProbedPrimary)
+        {
+            IpEndpointStats stats = pool.RecordConnectSuccess(winner.Ip, winner.ElapsedMs);
+            if (!hadProbedPrimary || !firstCandidate.Equals(winner.Ip))
+            {
+                _logger.LogDebug(
+                    "Multi-IP race selected {WinnerIp} ({Family}, inFlight={InFlight}) for {Host} in {ConnectMs:F0}ms (first={FirstIp}).",
+                    winner.Ip,
+                    winner.Ip.AddressFamily == AddressFamily.InterNetworkV6 ? "IPv6" : "IPv4",
+                    stats.InFlight,
+                    host,
+                    winner.ElapsedMs,
+                    firstCandidate);
+            }
+
+            return new TrackedIpStream(new NetworkStream(winner.Socket, ownsSocket: true), pool, stats, winner.Ip);
+        }
+
         private static TimeSpan GetStaggerDelay(
             int candidateIndex,
-            bool hasCachedWinner,
-            double cachedRttMs,
+            bool primaryIsProbed,
+            double primaryRttMs,
             IPAddress firstCandidate,
             IPAddress nextCandidate)
         {
-            // Give a previously proven winning IP a bounded head start to avoid redundant SYN bursts.
-            if (hasCachedWinner && candidateIndex == 1)
+            // Give an already-proven healthy primary a bounded head start to avoid unnecessary duplicate SYNs.
+            if (primaryIsProbed && candidateIndex == 1)
             {
-                double headStartMs = cachedRttMs > 0
-                    ? Math.Clamp(cachedRttMs * 1.5, CachedWinnerMinHeadStart.TotalMilliseconds, CachedWinnerMaxHeadStart.TotalMilliseconds)
-                    : CachedWinnerMaxHeadStart.TotalMilliseconds;
+                double headStartMs = primaryRttMs > 0
+                    ? Math.Clamp(primaryRttMs * 1.5, PrimaryMinHeadStart.TotalMilliseconds, PrimaryMaxHeadStart.TotalMilliseconds)
+                    : PrimaryMaxHeadStart.TotalMilliseconds;
                 return TimeSpan.FromMilliseconds(headStartMs);
             }
 
             // On cold start across IPv4 vs IPv6, race aggressively so the lower-RTT family wins immediately.
-            if (!hasCachedWinner && candidateIndex == 1 && firstCandidate.AddressFamily != nextCandidate.AddressFamily)
+            if (!primaryIsProbed && candidateIndex == 1 && firstCandidate.AddressFamily != nextCandidate.AddressFamily)
             {
                 return DualStackStaggerDelay;
             }
@@ -248,101 +302,12 @@ namespace SuperDownload.Core.Requests
             return SubsequentAttemptDelay;
         }
 
-        private IPAddress[] BuildInterleavedCandidates(
-            IPAddress[] addresses,
-            string cacheKey,
-            out bool hasCachedWinner,
-            out double cachedRttMs)
-        {
-            hasCachedWinner = false;
-            cachedRttMs = 0;
-
-            IPAddress? cachedIp = null;
-            if (_winnerCache.TryGetValue(cacheKey, out CachedWinner? cached) &&
-                cached.ExpiresAtUtc > DateTimeOffset.UtcNow)
-            {
-                cachedIp = cached.Address;
-                cachedRttMs = cached.ConnectRttMs;
-            }
-
-            // Deduplicate while separating families.
-            var ipv4 = new List<IPAddress>();
-            var ipv6 = new List<IPAddress>();
-            var seen = new HashSet<IPAddress>();
-
-            foreach (IPAddress ip in addresses)
-            {
-                if (!seen.Add(ip))
-                {
-                    continue;
-                }
-
-                if (ip.AddressFamily == AddressFamily.InterNetwork)
-                {
-                    ipv4.Add(ip);
-                }
-                else if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-                {
-                    ipv6.Add(ip);
-                }
-            }
-
-            var ordered = new List<IPAddress>(ipv4.Count + ipv6.Count);
-            if (cachedIp != null && seen.Contains(cachedIp))
-            {
-                hasCachedWinner = true;
-                ordered.Add(cachedIp);
-                ipv4.Remove(cachedIp);
-                ipv6.Remove(cachedIp);
-            }
-
-            // Interleave IPv4 and IPv6 (preferring IPv4 slightly on cold start ties avoids broken/high-RTT IPv6 tunnels,
-            // while the 50ms stagger ensures IPv6 still wins whenever it is genuinely faster).
-            int maxLen = Math.Max(ipv4.Count, ipv6.Count);
-            for (int i = 0; i < maxLen; i++)
-            {
-                if (i < ipv4.Count)
-                {
-                    ordered.Add(ipv4[i]);
-                }
-
-                if (i < ipv6.Count)
-                {
-                    ordered.Add(ipv6[i]);
-                }
-            }
-
-            return ordered.ToArray();
-        }
-
-        private void RecordWinner(string cacheKey, IPAddress ip, double elapsedMs)
-        {
-            _winnerCache[cacheKey] = new CachedWinner(ip, elapsedMs, DateTimeOffset.UtcNow + WinnerCacheTtl);
-        }
-
-        private void LogRaceResultIfChanged(
-            string host,
-            IPAddress firstCandidate,
-            IPAddress winnerIp,
-            double elapsedMs,
-            bool hadCachedWinner)
-        {
-            if (!hadCachedWinner || !firstCandidate.Equals(winnerIp))
-            {
-                _logger.LogDebug(
-                    "Happy Eyeballs selected {WinnerIp} ({Family}) for {Host} in {ConnectMs:F0}ms (first={FirstIp}).",
-                    winnerIp,
-                    winnerIp.AddressFamily == AddressFamily.InterNetworkV6 ? "IPv6" : "IPv4",
-                    host,
-                    elapsedMs,
-                    firstCandidate);
-            }
-        }
-
         private static bool TryConsumeWinner(
             Task<(Socket Socket, IPAddress Ip, double ElapsedMs)> task,
+            HostIpPool pool,
             out (Socket Socket, IPAddress Ip, double ElapsedMs) winner,
-            ref Exception? lastException)
+            ref Exception? lastException,
+            bool outerCancelled)
         {
             if (task.IsCompletedSuccessfully)
             {
@@ -389,6 +354,7 @@ namespace SuperDownload.Core.Requests
         }
 
         private static async Task<(Socket Socket, IPAddress Ip, double ElapsedMs)> ConnectAttemptAsync(
+            HostIpPool pool,
             IPAddress ip,
             int port,
             Action<Socket>? configureSocket,
@@ -407,6 +373,12 @@ namespace SuperDownload.Core.Requests
                 double elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 return (socket, ip, elapsedMs);
             }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                pool.RecordConnectFailure(ip);
+                socket.Dispose();
+                throw;
+            }
             catch
             {
                 socket.Dispose();
@@ -414,7 +386,7 @@ namespace SuperDownload.Core.Requests
             }
         }
 
-        private static async Task<Stream> ConnectSingleEndpointAsync(
+        private static async Task<NetworkStream> ConnectSingleEndpointAsync(
             IPEndPoint endPoint,
             Action<Socket>? configureSocket,
             CancellationToken cancellationToken)
@@ -475,6 +447,406 @@ namespace SuperDownload.Core.Requests
 
             literalIp = null;
             return false;
+        }
+
+        internal sealed class IpEndpointStats
+        {
+            public readonly object Sync = new();
+            public IPAddress Address { get; }
+            public int InFlight;
+            public bool HasRttSample;
+            public double ConnectRttMs;
+            public bool HasSpeedSample;
+            public double EmaBytesPerSecond;
+            public int ConsecutiveFailures;
+            public long CooldownUntilTimestamp;
+            public long LastUpdatedTimestamp;
+
+            public IpEndpointStats(IPAddress address)
+            {
+                Address = address;
+            }
+
+            public bool IsCoolingDown(long nowTimestamp) =>
+                CooldownUntilTimestamp > 0 && nowTimestamp < CooldownUntilTimestamp;
+
+            public bool IsStale(long nowTimestamp) =>
+                LastUpdatedTimestamp > 0 && Stopwatch.GetElapsedTime(LastUpdatedTimestamp, nowTimestamp) > EndpointStaleTtl;
+        }
+
+        internal sealed class HostIpPool
+        {
+            private readonly ConcurrentDictionary<IPAddress, IpEndpointStats> _endpoints = new();
+            private int _exploreCursor;
+
+            public IPAddress[] SelectCandidates(IPAddress[] addresses, out bool primaryIsProbed, out double primaryRttMs)
+            {
+                primaryIsProbed = false;
+                primaryRttMs = 0;
+
+                long now = Stopwatch.GetTimestamp();
+                var seen = new HashSet<IPAddress>();
+                var untriedV4 = new List<IPAddress>();
+                var untriedV6 = new List<IPAddress>();
+                var probed = new List<(IPAddress Ip, double Score, double RttMs)>();
+                var coolingDown = new List<(IPAddress Ip, long CooldownUntil)>();
+
+                foreach (IPAddress ip in addresses)
+                {
+                    if (!seen.Add(ip) ||
+                        ip.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+                    {
+                        continue;
+                    }
+
+                    if (!_endpoints.TryGetValue(ip, out IpEndpointStats? stats))
+                    {
+                        if (ip.AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            untriedV4.Add(ip);
+                        }
+                        else
+                        {
+                            untriedV6.Add(ip);
+                        }
+                        continue;
+                    }
+
+                    lock (stats.Sync)
+                    {
+                        if (stats.IsCoolingDown(now))
+                        {
+                            coolingDown.Add((ip, stats.CooldownUntilTimestamp));
+                            continue;
+                        }
+
+                        if (!stats.HasRttSample || stats.IsStale(now))
+                        {
+                            if (ip.AddressFamily == AddressFamily.InterNetwork)
+                            {
+                                untriedV4.Add(ip);
+                            }
+                            else
+                            {
+                                untriedV6.Add(ip);
+                            }
+                            continue;
+                        }
+
+                        // Multi-IP striping score:
+                        // Once real transfer throughput samples exist, route to highest (EMA B/s) / (inFlight + 1).
+                        // Before throughput samples arrive, stripe across lowest-RTT edges via (1000 / rttMs) / (inFlight + 1).
+                        double baseQuality = stats.HasSpeedSample
+                            ? Math.Max(stats.EmaBytesPerSecond, 1.0)
+                            : 1000.0 / Math.Max(stats.ConnectRttMs, 1.0);
+                        double score = baseQuality / (stats.InFlight + 1);
+                        probed.Add((ip, score, stats.ConnectRttMs));
+                    }
+                }
+
+                // Prefer throughput-scored probed edges when all have throughput samples; otherwise keep RTT scores comparable.
+                probed.Sort(static (a, b) => b.Score.CompareTo(a.Score));
+                coolingDown.Sort(static (a, b) => a.CooldownUntil.CompareTo(b.CooldownUntil));
+
+                var untried = new List<IPAddress>(untriedV4.Count + untriedV6.Count);
+                int maxUntried = Math.Max(untriedV4.Count, untriedV6.Count);
+                for (int i = 0; i < maxUntried; i++)
+                {
+                    if (i < untriedV4.Count) untried.Add(untriedV4[i]);
+                    if (i < untriedV6.Count) untried.Add(untriedV6[i]);
+                }
+
+                // Rotate untried candidates slightly so concurrent workers probe distinct CDN edges instead of slamming the same one.
+                if (untried.Count > 1)
+                {
+                    int offset = (Interlocked.Increment(ref _exploreCursor) & int.MaxValue) % untried.Count;
+                    if (offset > 0)
+                    {
+                        var rotated = new List<IPAddress>(untried.Count);
+                        for (int i = 0; i < untried.Count; i++)
+                        {
+                            rotated.Add(untried[(i + offset) % untried.Count]);
+                        }
+                        untried = rotated;
+                    }
+                }
+
+                var ordered = new List<IPAddress>(untried.Count + probed.Count + coolingDown.Count);
+
+                // Exploration vs exploitation:
+                // When we still have untried CDN edge IPs, let every new connection try one untried edge first
+                // (backed up by our best probed IP via Happy Eyeballs stagger) so the pool discovers all fast edges quickly.
+                if (untried.Count > 0)
+                {
+                    ordered.Add(untried[0]);
+                    if (probed.Count > 0)
+                    {
+                        ordered.Add(probed[0].Ip);
+                    }
+
+                    for (int i = 1; i < untried.Count; i++) ordered.Add(untried[i]);
+                    for (int i = 1; i < probed.Count; i++) ordered.Add(probed[i].Ip);
+                }
+                else if (probed.Count > 0)
+                {
+                    primaryIsProbed = true;
+                    primaryRttMs = probed[0].RttMs;
+                    for (int i = 0; i < probed.Count; i++) ordered.Add(probed[i].Ip);
+                }
+
+                for (int i = 0; i < coolingDown.Count; i++) ordered.Add(coolingDown[i].Ip);
+
+                return ordered.ToArray();
+            }
+
+            public IpEndpointStats RecordConnectSuccess(IPAddress ip, double connectRttMs)
+            {
+                long now = Stopwatch.GetTimestamp();
+                var stats = _endpoints.GetOrAdd(ip, static addr => new IpEndpointStats(addr));
+                lock (stats.Sync)
+                {
+                    stats.InFlight++;
+                    stats.ConsecutiveFailures = 0;
+                    stats.CooldownUntilTimestamp = 0;
+                    stats.LastUpdatedTimestamp = now;
+                    if (double.IsFinite(connectRttMs) && connectRttMs >= 0)
+                    {
+                        stats.ConnectRttMs = stats.HasRttSample
+                            ? (RttEmaAlpha * connectRttMs) + ((1.0 - RttEmaAlpha) * stats.ConnectRttMs)
+                            : connectRttMs;
+                        stats.HasRttSample = true;
+                    }
+                }
+
+                return stats;
+            }
+
+            public void RecordConnectFailure(IPAddress ip)
+            {
+                long now = Stopwatch.GetTimestamp();
+                var stats = _endpoints.GetOrAdd(ip, static addr => new IpEndpointStats(addr));
+                lock (stats.Sync)
+                {
+                    stats.ConsecutiveFailures++;
+                    stats.LastUpdatedTimestamp = now;
+                    double cooldownSec = Math.Min(MaxFailureCooldownSeconds, BaseFailureCooldownSeconds * Math.Pow(2, Math.Min(stats.ConsecutiveFailures - 1, 3)));
+                    stats.CooldownUntilTimestamp = now + (long)(cooldownSec * Stopwatch.Frequency);
+                    if (stats.HasSpeedSample)
+                    {
+                        stats.EmaBytesPerSecond = Math.Max(1.0, stats.EmaBytesPerSecond * FailureSpeedDecayFactor);
+                    }
+                }
+            }
+
+            public void RecordThroughputSample(IpEndpointStats stats, long bytesRead, double elapsedSeconds)
+            {
+                if (bytesRead <= 0 || !double.IsFinite(elapsedSeconds) || elapsedSeconds <= 0.001)
+                {
+                    return;
+                }
+
+                double sampleBps = bytesRead / elapsedSeconds;
+                if (!double.IsFinite(sampleBps) || sampleBps <= 0)
+                {
+                    return;
+                }
+
+                long now = Stopwatch.GetTimestamp();
+                lock (stats.Sync)
+                {
+                    stats.EmaBytesPerSecond = stats.HasSpeedSample
+                        ? (SpeedEmaAlpha * sampleBps) + ((1.0 - SpeedEmaAlpha) * stats.EmaBytesPerSecond)
+                        : sampleBps;
+                    stats.HasSpeedSample = true;
+                    stats.LastUpdatedTimestamp = now;
+                }
+            }
+
+            public void RecordSlowPenalty(IPAddress ip, double observedBps)
+            {
+                if (!_endpoints.TryGetValue(ip, out IpEndpointStats? stats))
+                {
+                    return;
+                }
+
+                long now = Stopwatch.GetTimestamp();
+                lock (stats.Sync)
+                {
+                    stats.LastUpdatedTimestamp = now;
+                    double penalized = stats.HasSpeedSample
+                        ? Math.Min(stats.EmaBytesPerSecond * FailureSpeedDecayFactor, observedBps > 0 ? observedBps : stats.EmaBytesPerSecond * FailureSpeedDecayFactor)
+                        : Math.Max(1.0, observedBps);
+                    stats.EmaBytesPerSecond = Math.Max(1.0, penalized);
+                    stats.HasSpeedSample = true;
+                    // Brief soft cooldown so the immediate reconnect chooses a different edge IP.
+                    stats.CooldownUntilTimestamp = Math.Max(
+                        stats.CooldownUntilTimestamp,
+                        now + (long)(BaseFailureCooldownSeconds * Stopwatch.Frequency));
+                }
+            }
+
+            public void ReleaseLease(IpEndpointStats stats, long pendingBytes, double pendingElapsedSeconds)
+            {
+                long now = Stopwatch.GetTimestamp();
+                lock (stats.Sync)
+                {
+                    if (stats.InFlight > 0)
+                    {
+                        stats.InFlight--;
+                    }
+
+                    if (pendingBytes > 0 && pendingElapsedSeconds > 0.01)
+                    {
+                        double sampleBps = pendingBytes / pendingElapsedSeconds;
+                        if (double.IsFinite(sampleBps) && sampleBps > 0)
+                        {
+                            stats.EmaBytesPerSecond = stats.HasSpeedSample
+                                ? (SpeedEmaAlpha * sampleBps) + ((1.0 - SpeedEmaAlpha) * stats.EmaBytesPerSecond)
+                                : sampleBps;
+                            stats.HasSpeedSample = true;
+                        }
+                    }
+
+                    stats.LastUpdatedTimestamp = now;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Lightweight pass-through stream wrapper that reports live socket throughput and active lease lifetime
+        /// back into <see cref="HostIpPool"/> for Multi-IP CDN striping.
+        /// </summary>
+        internal sealed class TrackedIpStream : Stream
+        {
+            private readonly NetworkStream _inner;
+            private readonly HostIpPool _pool;
+            private readonly IpEndpointStats _stats;
+            private long _windowStartTimestamp;
+            private long _windowBytesRead;
+            private int _disposed;
+
+            public IPAddress RemoteIp { get; }
+            public NetworkStream InnerStream => _inner;
+
+            public TrackedIpStream(NetworkStream inner, HostIpPool pool, IpEndpointStats stats, IPAddress remoteIp)
+            {
+                _inner = inner;
+                _pool = pool;
+                _stats = stats;
+                RemoteIp = remoteIp;
+                _windowStartTimestamp = Stopwatch.GetTimestamp();
+            }
+
+            public override bool CanRead => _inner.CanRead;
+            public override bool CanSeek => _inner.CanSeek;
+            public override bool CanWrite => _inner.CanWrite;
+            public override bool CanTimeout => _inner.CanTimeout;
+            public override long Length => _inner.Length;
+            public override long Position
+            {
+                get => _inner.Position;
+                set => _inner.Position = value;
+            }
+            public override int ReadTimeout
+            {
+                get => _inner.ReadTimeout;
+                set => _inner.ReadTimeout = value;
+            }
+            public override int WriteTimeout
+            {
+                get => _inner.WriteTimeout;
+                set => _inner.WriteTimeout = value;
+            }
+
+            public override void Flush() => _inner.Flush();
+            public override Task FlushAsync(CancellationToken cancellationToken) => _inner.FlushAsync(cancellationToken);
+            public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+            public override void SetLength(long value) => _inner.SetLength(value);
+            public override void Write(byte[] buffer, int offset, int count) => _inner.Write(buffer, offset, count);
+            public override void Write(ReadOnlySpan<byte> buffer) => _inner.Write(buffer);
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                _inner.WriteAsync(buffer, offset, count, cancellationToken);
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+                _inner.WriteAsync(buffer, cancellationToken);
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int read = _inner.Read(buffer, offset, count);
+                if (read > 0) RecordBytes(read);
+                return read;
+            }
+
+            public override int Read(Span<byte> buffer)
+            {
+                int read = _inner.Read(buffer);
+                if (read > 0) RecordBytes(read);
+                return read;
+            }
+
+            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                int read = await _inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+                if (read > 0) RecordBytes(read);
+                return read;
+            }
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                int read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (read > 0) RecordBytes(read);
+                return read;
+            }
+
+            private void RecordBytes(int bytesRead)
+            {
+                long total = Interlocked.Add(ref _windowBytesRead, bytesRead);
+                if (total < MinFlushBytes)
+                {
+                    return;
+                }
+
+                long start = Interlocked.Read(ref _windowStartTimestamp);
+                long now = Stopwatch.GetTimestamp();
+                double elapsedSec = Stopwatch.GetElapsedTime(start, now).TotalSeconds;
+                if (elapsedSec >= MinFlushSeconds &&
+                    Interlocked.CompareExchange(ref _windowStartTimestamp, now, start) == start)
+                {
+                    long flushed = Interlocked.Exchange(ref _windowBytesRead, 0);
+                    _pool.RecordThroughputSample(_stats, flushed, elapsedSec);
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                {
+                    ReleasePoolLease();
+                    if (disposing)
+                    {
+                        _inner.Dispose();
+                    }
+                }
+
+                base.Dispose(disposing);
+            }
+
+            public override async ValueTask DisposeAsync()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                {
+                    ReleasePoolLease();
+                    await _inner.DisposeAsync().ConfigureAwait(false);
+                }
+
+                await base.DisposeAsync().ConfigureAwait(false);
+            }
+
+            private void ReleasePoolLease()
+            {
+                long pendingBytes = Interlocked.Exchange(ref _windowBytesRead, 0);
+                double pendingElapsed = Stopwatch.GetElapsedTime(Interlocked.Read(ref _windowStartTimestamp)).TotalSeconds;
+                _pool.ReleaseLease(_stats, pendingBytes, pendingElapsed);
+            }
         }
     }
 }

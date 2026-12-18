@@ -48,15 +48,20 @@ namespace SuperDownload.Core.Engine
         private static readonly TimeSpan LockedMonitorWindow = TimeSpan.FromSeconds(3.0);
         private static readonly TimeSpan ThrottleRecoveryCooldown = TimeSpan.FromSeconds(8.0);
         private const int SlowStartMaxStepSize = 16;
-        private const int HighRttSlowStartStepSize = 2;
+        private const int HighRttSlowStartStepSize = 4;
+        private const int VeryHighRttSlowStartStepSize = 2;
         private const int WorkerStepSize = 4;
-        private const int HighRttWorkerStepSize = 2;
+        private const int HighRttWorkerStepSize = 4;
+        private const int VeryHighRttWorkerStepSize = 2;
         private const int ThrottleRecoveryStepSize = 2;
         private const double HighRttThresholdMs = 300.0;
         private const double VeryHighRttThresholdMs = 800.0;
-        private const int HighRttConcurrencyCap = 16;
-        private const int VeryHighRttConcurrencyCap = 12;
-        private const int HighRttConcurrencyFloor = 6;
+        private const int StragglerMinSteadyWorkers = 6;
+        private const double StragglerMinMedianBps = 128.0 * 1024.0;
+        private const double StragglerMedianRatio = 0.25;
+        private const long StragglerMinRemainingBytes = 1024L * 1024L;
+        private const int StragglerConsecutiveTicksRequired = 2;
+        private const int MaxStragglerEvictionsPerChunk = 2;
         private const double AdaptiveImprovementThreshold = 1.05;
         private const double DegradationPullbackThreshold = 0.85;
         private const double PullbackFactor = 0.75;
@@ -118,6 +123,7 @@ namespace SuperDownload.Core.Engine
         private int _activeWorkers;
         private int _serverHintCaptured;
         private long _lastThroughputSampleTimestamp;
+        private long _lastStragglerEvalTimestamp;
         private double _lastFastestWorkerBps;
         private double _lastSlowestWorkerBps;
         private int _disposed;
@@ -343,25 +349,6 @@ namespace SuperDownload.Core.Engine
                 bool hasEnoughWork = _channel.Reader.Count > 0 || remainingBytes >= _effectiveMinStealChunkSize * 4;
                 int floor = Math.Min(4, _configuredWorkers);
                 double effectiveRttMs = GetEffectiveRttMs(telemetry, headerLatencyMs);
-                int? rttCap = ComputeHighRttConcurrencyCap(telemetry, effectiveRttMs);
-
-                // If measured RTT climbed into high-latency territory after initial slow-start scaled up,
-                // gently cap effective concurrency into the high-RTT sweet spot (6..16 workers) to reduce queueing delay.
-                if (rttCap.HasValue && _effectiveMaxWorkers > rttCap.Value)
-                {
-                    int target = rttCap.Value;
-                    _logger.LogDebug(
-                        "High-RTT concurrency cap active (rtt={RttMs:F0}ms, connections={Connections}): capping workers {Previous} -> {Target}.",
-                        effectiveRttMs,
-                        telemetry.NewConnections,
-                        _effectiveMaxWorkers,
-                        target);
-                    _probeInFlight = false;
-                    _bestWorkers = Math.Min(_bestWorkers, target);
-                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
-                    ApplyWorkerLimitChangeLocked(target, now, telemetry.TotalRetryCount, totalDownloadedBytes, out newWorkerTarget, out slotToRelease);
-                    goto ReleaseAndExit;
-                }
 
                 // Stage 1: Handshake Warmup Cooldown (lets new TCP/TLS/HTTP 206 connections reach steady state).
                 // Emergency abort if retries or severe RTT spike appear during warmup.
@@ -439,7 +426,6 @@ namespace SuperDownload.Core.Engine
                         anyCongestion,
                         hasNewRetries,
                         floor,
-                        rttCap,
                         effectiveRttMs,
                         telemetry.TotalRetryCount,
                         totalDownloadedBytes,
@@ -455,7 +441,6 @@ namespace SuperDownload.Core.Engine
                         anyCongestion,
                         hasNewRetries,
                         floor,
-                        rttCap,
                         effectiveRttMs,
                         telemetry.TotalRetryCount,
                         totalDownloadedBytes,
@@ -483,7 +468,6 @@ namespace SuperDownload.Core.Engine
                         measuredBps,
                         hasEnoughWork,
                         anyCongestion,
-                        rttCap,
                         telemetry.TotalRetryCount,
                         totalDownloadedBytes,
                         out newWorkerTarget,
@@ -502,6 +486,145 @@ namespace SuperDownload.Core.Engine
                 slotToRelease.TrySetResult();
                 NotifyWorkAvailable();
             }
+
+            EvaluateRelativeStragglers(now);
+        }
+
+        /// <summary>
+        /// IDM-style relative straggler eviction: compares every steady-state active worker against the pool median
+        /// speed and softly cancels/reconnects persistent bottom outliers (&lt; 25% of median for 2 consecutive checks)
+        /// without penalizing adaptive concurrency or depleting hard retry budgets.
+        /// 相对慢速淘汰算法：对比所有已过慢启动期的活跃 Worker 速率与全局中位数速度，
+        /// 当某条连接连续两次低于中位数的 25% 且仍有足够剩余字节时，温和断开重连至更优节点/边缘 IP，
+        /// 且不计入错误重试、不触发自适应降并发。
+        /// </summary>
+        private void EvaluateRelativeStragglers(long now)
+        {
+            if (CurrentSpeedLimitBytesPerSecond > 0)
+            {
+                Interlocked.Exchange(ref _lastStragglerEvalTimestamp, now);
+                return;
+            }
+
+            double effectiveRttMs = GetLiveEffectiveRttMs();
+            TimeSpan evalInterval = TimeSpan.FromSeconds(Math.Clamp(Math.Max(1.5, effectiveRttMs / 1000.0 * 3.0), 1.5, 6.0));
+            long lastEval = Interlocked.Read(ref _lastStragglerEvalTimestamp);
+            if (lastEval != 0 && Stopwatch.GetElapsedTime(lastEval, now) < evalInterval)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _lastStragglerEvalTimestamp, now, lastEval) != lastEval)
+            {
+                return;
+            }
+
+            int spawned = Math.Clamp(Volatile.Read(ref _spawnedWorkerCount), 0, _workerMetrics.Length);
+            if (spawned < StragglerMinSteadyWorkers)
+            {
+                return;
+            }
+
+            TimeSpan graceWindow = GetEffectiveLowSpeedGraceWindow(GetEffectiveChunkReadTimeout());
+            var eligible = new List<(int WorkerIndex, WorkerMetricSlot Slot, double SpeedBps, int ChunkIndex)>(spawned);
+
+            for (int i = 0; i < spawned; i++)
+            {
+                WorkerMetricSlot slot = _workerMetrics[i];
+                if (Volatile.Read(ref slot.IsWorking) == 0)
+                {
+                    Volatile.Write(ref slot.ConsecutiveSlowTicks, 0);
+                    continue;
+                }
+
+                long attemptStart = Interlocked.Read(ref slot.ActiveAttemptStartTimestamp);
+                if (attemptStart <= 0 || Stopwatch.GetElapsedTime(attemptStart, now) < graceWindow)
+                {
+                    Volatile.Write(ref slot.ConsecutiveSlowTicks, 0);
+                    continue;
+                }
+
+                long remaining = Interlocked.Read(ref slot.ActiveChunkRemainingBytes);
+                if (remaining < StragglerMinRemainingBytes)
+                {
+                    Volatile.Write(ref slot.ConsecutiveSlowTicks, 0);
+                    continue;
+                }
+
+                if (Volatile.Read(ref slot.ActiveAttemptChunkIndex) < 0)
+                {
+                    continue;
+                }
+
+                double elapsedSec = Stopwatch.GetElapsedTime(attemptStart, now).TotalSeconds;
+                long attemptBytes = Interlocked.Read(ref slot.ActiveAttemptBytes);
+                double avgBps = elapsedSec > 0.1 ? attemptBytes / elapsedSec : 0;
+                double liveBps = slot.RecentBps > 0 ? Math.Min(avgBps, slot.RecentBps) : avgBps;
+                if (!double.IsFinite(liveBps) || liveBps < 0)
+                {
+                    continue;
+                }
+
+                eligible.Add((i, slot, liveBps, Volatile.Read(ref slot.ActiveAttemptChunkIndex)));
+            }
+
+            if (eligible.Count < StragglerMinSteadyWorkers)
+            {
+                for (int i = 0; i < eligible.Count; i++)
+                {
+                    Volatile.Write(ref eligible[i].Slot.ConsecutiveSlowTicks, 0);
+                }
+
+                return;
+            }
+
+            double[] speeds = new double[eligible.Count];
+            for (int i = 0; i < eligible.Count; i++)
+            {
+                speeds[i] = eligible[i].SpeedBps;
+            }
+
+            Array.Sort(speeds);
+            int mid = speeds.Length / 2;
+            double medianBps = speeds.Length % 2 == 0
+                ? (speeds[mid - 1] + speeds[mid]) * 0.5
+                : speeds[mid];
+
+            if (medianBps < StragglerMinMedianBps)
+            {
+                for (int i = 0; i < eligible.Count; i++)
+                {
+                    Volatile.Write(ref eligible[i].Slot.ConsecutiveSlowTicks, 0);
+                }
+
+                return;
+            }
+
+            double slowThresholdBps = medianBps * StragglerMedianRatio;
+            for (int i = 0; i < eligible.Count; i++)
+            {
+                var item = eligible[i];
+                if (item.SpeedBps < slowThresholdBps)
+                {
+                    int slowTicks = Interlocked.Increment(ref item.Slot.ConsecutiveSlowTicks);
+                    if (slowTicks >= StragglerConsecutiveTicksRequired)
+                    {
+                        if (item.Slot.TryRequestEviction(out int chunkIdx))
+                        {
+                            Volatile.Write(ref item.Slot.ConsecutiveSlowTicks, 0);
+                            _diagnostics.Report(
+                                DiagnosticSeverity.Info,
+                                DiagnosticKind.StragglerEvicted,
+                                $"Chunk #{chunkIdx} evicted slow connection ({item.SpeedBps / 1024.0:F0} KB/s < 25% of median {medianBps / 1024.0:F0} KB/s); reconnecting on fresh socket/IP.",
+                                chunkIndex: chunkIdx);
+                        }
+                    }
+                }
+                else
+                {
+                    Volatile.Write(ref item.Slot.ConsecutiveSlowTicks, 0);
+                }
+            }
         }
 
         private void EvaluateSlowStartLocked(
@@ -511,7 +634,6 @@ namespace SuperDownload.Core.Engine
             bool anyCongestion,
             bool hasNewRetries,
             int floor,
-            int? rttCap,
             double effectiveRttMs,
             int currentRetries,
             long currentDownloadedBytes,
@@ -522,10 +644,6 @@ namespace SuperDownload.Core.Engine
             slotToRelease = null;
 
             int upperCap = Math.Min(_configuredWorkers, _adaptiveUpperBound);
-            if (rttCap.HasValue)
-            {
-                upperCap = Math.Min(upperCap, rttCap.Value);
-            }
 
             // First valid steady-state sample establishes baseline at initial low concurrency.
             if (!_probeInFlight)
@@ -553,15 +671,13 @@ namespace SuperDownload.Core.Engine
 
                 if (_effectiveMaxWorkers >= upperCap)
                 {
-                    FinishSlowStartToNextPhaseLocked(now, currentRetries, currentDownloadedBytes, rttCap);
+                    FinishSlowStartToNextPhaseLocked(now, currentRetries, currentDownloadedBytes);
                     return;
                 }
 
                 if (hasEnoughWork)
                 {
-                    int step = effectiveRttMs > HighRttThresholdMs
-                        ? HighRttSlowStartStepSize
-                        : Math.Clamp(_effectiveMaxWorkers, WorkerStepSize, SlowStartMaxStepSize);
+                    int step = GetSlowStartStepSize(effectiveRttMs, _effectiveMaxWorkers);
                     int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
                     _probeInFlight = true;
                     ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
@@ -621,13 +737,11 @@ namespace SuperDownload.Core.Engine
             if (_effectiveMaxWorkers >= upperCap)
             {
                 _probeInFlight = false;
-                FinishSlowStartToNextPhaseLocked(now, currentRetries, currentDownloadedBytes, rttCap);
+                FinishSlowStartToNextPhaseLocked(now, currentRetries, currentDownloadedBytes);
             }
             else if (hasEnoughWork)
             {
-                int step = effectiveRttMs > HighRttThresholdMs
-                    ? HighRttSlowStartStepSize
-                    : Math.Clamp(_effectiveMaxWorkers, WorkerStepSize, SlowStartMaxStepSize);
+                int step = GetSlowStartStepSize(effectiveRttMs, _effectiveMaxWorkers);
                 int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
                 _probeInFlight = true;
                 ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
@@ -639,11 +753,10 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private void FinishSlowStartToNextPhaseLocked(long now, int currentRetries, long currentDownloadedBytes, int? rttCap)
+        private void FinishSlowStartToNextPhaseLocked(long now, int currentRetries, long currentDownloadedBytes)
         {
             _probeInFlight = false;
-            int effectiveMax = rttCap.HasValue ? Math.Min(_adaptiveUpperBound, rttCap.Value) : _adaptiveUpperBound;
-            if (_downloadOption.EnableAdaptiveWorkers && effectiveMax > _effectiveMaxWorkers)
+            if (_downloadOption.EnableAdaptiveWorkers && _adaptiveUpperBound > _effectiveMaxWorkers)
             {
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
@@ -666,7 +779,6 @@ namespace SuperDownload.Core.Engine
             bool anyCongestion,
             bool hasNewRetries,
             int floor,
-            int? rttCap,
             double effectiveRttMs,
             int currentRetries,
             long currentDownloadedBytes,
@@ -677,12 +789,7 @@ namespace SuperDownload.Core.Engine
             slotToRelease = null;
 
             int upperCap = Math.Min(_maxAdaptiveWorkers, _adaptiveUpperBound);
-            if (rttCap.HasValue)
-            {
-                upperCap = Math.Min(upperCap, rttCap.Value);
-            }
-
-            if (!_downloadOption.EnableAdaptiveWorkers || (!rttCap.HasValue && upperCap <= _configuredWorkers))
+            if (!_downloadOption.EnableAdaptiveWorkers || upperCap <= _configuredWorkers)
             {
                 _probeInFlight = false;
                 Volatile.Write(ref _adaptivePhase, (int)(_downloadOption.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Locked : AdaptiveScalingPhase.Disabled));
@@ -718,7 +825,7 @@ namespace SuperDownload.Core.Engine
                 _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
                 _probeBaselineBps = measuredBps;
                 _probePreviousWorkers = _effectiveMaxWorkers;
-                int probeStep = effectiveRttMs > HighRttThresholdMs ? HighRttWorkerStepSize : WorkerStepSize;
+                int probeStep = GetProbeStepSize(effectiveRttMs);
                 int next = Math.Min(upperCap, _effectiveMaxWorkers + probeStep);
                 _probeInFlight = true;
 
@@ -772,7 +879,7 @@ namespace SuperDownload.Core.Engine
                 {
                     _probeBaselineBps = measuredBps;
                     _probePreviousWorkers = _effectiveMaxWorkers;
-                    int probeStep = effectiveRttMs > HighRttThresholdMs ? HighRttWorkerStepSize : WorkerStepSize;
+                    int probeStep = GetProbeStepSize(effectiveRttMs);
                     int next = Math.Min(upperCap, _effectiveMaxWorkers + probeStep);
                     _probeInFlight = true;
                     ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
@@ -868,7 +975,6 @@ namespace SuperDownload.Core.Engine
             double measuredBps,
             bool hasEnoughWork,
             bool anyCongestion,
-            int? rttCap,
             int currentRetries,
             long currentDownloadedBytes,
             out int newWorkerTarget,
@@ -878,11 +984,6 @@ namespace SuperDownload.Core.Engine
             slotToRelease = null;
 
             int upperCap = Math.Min(_downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers, _adaptiveUpperBound);
-            if (rttCap.HasValue)
-            {
-                upperCap = Math.Min(upperCap, rttCap.Value);
-            }
-
             if (anyCongestion || !hasEnoughWork || _effectiveMaxWorkers >= upperCap)
             {
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: !anyCongestion);
@@ -1030,19 +1131,29 @@ namespace SuperDownload.Core.Engine
             return GetEffectiveRttMs(_diagnostics.GetTelemetrySnapshot(), _diagnostics.ReusedHeaderLatencyMs);
         }
 
-        private int? ComputeHighRttConcurrencyCap(DownloadTelemetrySnapshot telemetry, double effectiveRttMs)
+        private static int GetSlowStartStepSize(double effectiveRttMs, int currentWorkers)
         {
-            // Require at least 2 connection samples before applying high-RTT capping to avoid reacting to a single outlier.
-            if (telemetry.NewConnections < 2 || effectiveRttMs <= HighRttThresholdMs)
+            if (effectiveRttMs > VeryHighRttThresholdMs)
             {
-                return null;
+                return VeryHighRttSlowStartStepSize;
             }
 
-            int rawCap = effectiveRttMs > VeryHighRttThresholdMs
-                ? VeryHighRttConcurrencyCap
-                : HighRttConcurrencyCap;
-            int minCap = Math.Min(HighRttConcurrencyFloor, _configuredWorkers);
-            return Math.Clamp(Math.Min(_configuredWorkers, rawCap), minCap, rawCap);
+            if (effectiveRttMs > HighRttThresholdMs)
+            {
+                return HighRttSlowStartStepSize;
+            }
+
+            return Math.Clamp(currentWorkers, WorkerStepSize, SlowStartMaxStepSize);
+        }
+
+        private static int GetProbeStepSize(double effectiveRttMs)
+        {
+            if (effectiveRttMs > VeryHighRttThresholdMs)
+            {
+                return VeryHighRttWorkerStepSize;
+            }
+
+            return effectiveRttMs > HighRttThresholdMs ? HighRttWorkerStepSize : WorkerStepSize;
         }
 
         private static TimeSpan GetEffectiveWarmupCooldown(double effectiveRttMs)
@@ -1052,7 +1163,7 @@ namespace SuperDownload.Core.Engine
                 return AdaptiveWarmupCooldown;
             }
 
-            double seconds = Math.Clamp(Math.Max(AdaptiveWarmupCooldown.TotalSeconds, effectiveRttMs / 1000.0 * 3.0), AdaptiveWarmupCooldown.TotalSeconds, 8.0);
+            double seconds = Math.Clamp(Math.Max(AdaptiveWarmupCooldown.TotalSeconds, effectiveRttMs / 1000.0 * 4.0), AdaptiveWarmupCooldown.TotalSeconds, 8.0);
             return TimeSpan.FromSeconds(seconds);
         }
 
@@ -2223,13 +2334,17 @@ namespace SuperDownload.Core.Engine
         {
             bool forceHttp11 = false;
             string? excludeUrl = null;
+            int stragglerEvictions = 0;
 
-            for (int retryCount = 1; ; retryCount++)
+            for (int retryCount = 1; ; )
             {
                 await WaitForRateLimitCooldownAsync(cancellationToken).ConfigureAwait(false);
                 await AcquireTransferSlotAsync(cancellationToken).ConfigureAwait(false);
                 bool slotHeld = true;
                 string? lastAttemptUrl = null;
+                WorkerMetricSlot slot = _workerMetrics[workerId - 1];
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                slot.BeginAttempt(task.Chunk.Index, task.Chunk.GetRemainingBytesSnapshot(), attemptCts);
 
                 try
                 {
@@ -2240,9 +2355,36 @@ namespace SuperDownload.Core.Engine
                         forceHttp11,
                         excludeUrl,
                         url => lastAttemptUrl = url,
-                        cancellationToken).ConfigureAwait(false);
+                        attemptCts.Token).ConfigureAwait(false);
                     NotifyChunkSuccess();
                     return;
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
+                                                        slot.ConsumeEvictionRequest())
+                {
+                    excludeUrl = lastAttemptUrl;
+                    stragglerEvictions++;
+                    if (stragglerEvictions <= MaxStragglerEvictionsPerChunk)
+                    {
+                        // Soft eviction: reconnect promptly on a fresh socket/IP without counting as a hard retry
+                        // or triggering AIMD concurrency pullback.
+                        ReleaseTransferSlot();
+                        slotHeld = false;
+                        await Task.Delay(TimeSpan.FromMilliseconds(150 + Random.Shared.Next(0, 150)), cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    // Exceeded soft eviction cap for this chunk; stop evicting and treat as normal transient retry if allowed.
+                    if (retryCount <= _downloadOption.MaxConsecutiveRetries)
+                    {
+                        retryCount++;
+                        ReleaseTransferSlot();
+                        slotHeld = false;
+                        await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    throw;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
                                            retryCount <= _downloadOption.MaxConsecutiveRetries &&
@@ -2303,6 +2445,8 @@ namespace SuperDownload.Core.Engine
                         retryCount,
                         _downloadOption.MaxConsecutiveRetries);
 
+                    retryCount++;
+
                     // Release concurrency slot before waiting so other workers are not blocked during backoff.
                     // 在退避等待前释放并发槽位，避免等待期间占用有效并发名额。
                     ReleaseTransferSlot();
@@ -2312,6 +2456,7 @@ namespace SuperDownload.Core.Engine
                 }
                 finally
                 {
+                    slot.EndAttempt();
                     if (slotHeld)
                     {
                         ReleaseTransferSlot();
@@ -2392,6 +2537,10 @@ namespace SuperDownload.Core.Engine
                 TimeSpan lowSpeedGraceWindow = GetEffectiveLowSpeedGraceWindow(chunkReadTimeout);
                 TimeSpan recentSpeedWindow = GetEffectiveRecentSpeedWindow();
                 attemptStartTimestamp = Stopwatch.GetTimestamp();
+                WorkerMetricSlot activeSlot = _workerMetrics[workerId - 1];
+                Interlocked.Exchange(ref activeSlot.ActiveAttemptStartTimestamp, attemptStartTimestamp);
+                Interlocked.Exchange(ref activeSlot.ActiveAttemptBytes, 0);
+                Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, task.Chunk.GetRemainingBytesSnapshot());
                 long recentWindowStartTimestamp = attemptStartTimestamp;
                 long recentWindowBytesRead = 0;
 
@@ -2441,7 +2590,9 @@ namespace SuperDownload.Core.Engine
                     await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
                     _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(writeStart).TotalMilliseconds);
                     task.Chunk.AdvanceProgress(bytesToWrite);
-                    Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, bytesToWrite);
+                    Interlocked.Add(ref activeSlot.DownloadedBytes, bytesToWrite);
+                    Interlocked.Add(ref activeSlot.ActiveAttemptBytes, bytesToWrite);
+                    Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, Math.Max(0L, remainingBeforeWrite - bytesToWrite));
                     attemptBytesRead += bytesToWrite;
                     recentWindowBytesRead += bytesToWrite;
 
@@ -2733,6 +2884,9 @@ namespace SuperDownload.Core.Engine
 
         private sealed class WorkerMetricSlot
         {
+            private readonly object _attemptLock = new();
+            private CancellationTokenSource? _attemptCts;
+
             public long DownloadedBytes;
             public int CompletedChunks;
             public int StolenTaskCount;
@@ -2741,9 +2895,69 @@ namespace SuperDownload.Core.Engine
             public int IsWorking;
             public long LastSampledBytes;
             public double RecentBps;
+            public long ActiveAttemptStartTimestamp;
+            public long ActiveAttemptBytes;
+            public long ActiveChunkRemainingBytes;
+            public int ActiveAttemptChunkIndex = -1;
+            public int ConsecutiveSlowTicks;
+            private int _evictionRequested;
+
+            public void BeginAttempt(int chunkIndex, long remainingBytes, CancellationTokenSource attemptCts)
+            {
+                lock (_attemptLock)
+                {
+                    _attemptCts = attemptCts;
+                    Interlocked.Exchange(ref _evictionRequested, 0);
+                    Volatile.Write(ref ConsecutiveSlowTicks, 0);
+                    Volatile.Write(ref ActiveAttemptChunkIndex, chunkIndex);
+                    Interlocked.Exchange(ref ActiveAttemptStartTimestamp, 0);
+                    Interlocked.Exchange(ref ActiveAttemptBytes, 0);
+                    Interlocked.Exchange(ref ActiveChunkRemainingBytes, remainingBytes);
+                }
+            }
+
+            public void EndAttempt()
+            {
+                lock (_attemptLock)
+                {
+                    _attemptCts = null;
+                    Volatile.Write(ref ActiveAttemptChunkIndex, -1);
+                    Interlocked.Exchange(ref ActiveAttemptStartTimestamp, 0);
+                    Interlocked.Exchange(ref ActiveAttemptBytes, 0);
+                    Interlocked.Exchange(ref ActiveChunkRemainingBytes, 0);
+                    Volatile.Write(ref ConsecutiveSlowTicks, 0);
+                }
+            }
+
+            public bool TryRequestEviction(out int chunkIndex)
+            {
+                CancellationTokenSource? cts;
+                lock (_attemptLock)
+                {
+                    chunkIndex = ActiveAttemptChunkIndex;
+                    cts = _attemptCts;
+                    if (cts == null || chunkIndex < 0 || Interlocked.CompareExchange(ref _evictionRequested, 1, 0) != 0)
+                    {
+                        return false;
+                    }
+                }
+
+                try
+                {
+                    cts.Cancel();
+                    return true;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return false;
+                }
+            }
+
+            public bool ConsumeEvictionRequest() => Interlocked.Exchange(ref _evictionRequested, 0) != 0;
 
             public void Reset()
             {
+                EndAttempt();
                 Interlocked.Exchange(ref DownloadedBytes, 0);
                 Interlocked.Exchange(ref CompletedChunks, 0);
                 Interlocked.Exchange(ref StolenTaskCount, 0);
@@ -2752,6 +2966,7 @@ namespace SuperDownload.Core.Engine
                 Volatile.Write(ref IsWorking, 0);
                 LastSampledBytes = 0;
                 RecentBps = 0;
+                Interlocked.Exchange(ref _evictionRequested, 0);
             }
         }
 

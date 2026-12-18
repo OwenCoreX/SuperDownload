@@ -152,6 +152,62 @@ namespace SuperDownload.Core.Services
                 }
 
                 headItem.DetectedExpectedHash = detectedHash;
+
+                // Automatically discover equivalent mirrors via RFC 6249 Link headers & companion .meta4/.metalink files.
+                // 通过 RFC 6249 Link 响应头与伴随 .meta4/.metalink 文件自动发现并校验等价镜像源。
+                if (_option.AutoProbeMetalinkMirrors && headItem.SupportsRange && headItem.ContentLength is > 0)
+                {
+                    var discoveredMirrors = new List<string>();
+                    var seenMirrors = new HashSet<string>(StringComparer.Ordinal) { effectiveUrl };
+
+                    foreach (string headerMirror in MetalinkMirrorExtractor.ExtractFromHeaders(headItem))
+                    {
+                        if (seenMirrors.Add(headerMirror))
+                        {
+                            discoveredMirrors.Add(headerMirror);
+                        }
+                    }
+
+                    var metalinkResult = await MetalinkMirrorExtractor.TryProbeCompanionMetalinkAsync(
+                        _probeHttpClient,
+                        effectiveUrl,
+                        headItem.FileName,
+                        cancellationToken).ConfigureAwait(false);
+
+                    foreach (string xmlMirror in metalinkResult.MirrorUrls)
+                    {
+                        if (seenMirrors.Add(xmlMirror))
+                        {
+                            discoveredMirrors.Add(xmlMirror);
+                        }
+                    }
+
+                    if (headItem.DetectedExpectedHash == null && metalinkResult.ExpectedHash != null)
+                    {
+                        headItem.DetectedExpectedHash = metalinkResult.ExpectedHash;
+                    }
+
+                    if (discoveredMirrors.Count > 0)
+                    {
+                        var topCandidates = discoveredMirrors.Take(8).ToList();
+                        var probeResults = await ProbeMirrorsAsync(topCandidates, headItem, cancellationToken).ConfigureAwait(false);
+                        var verifiedMirrors = probeResults
+                            .Where(r => r.IsCompatible && !string.Equals(r.Url, effectiveUrl, StringComparison.Ordinal))
+                            .OrderBy(r => r.LatencyMs ?? double.MaxValue)
+                            .Select(r => r.Url)
+                            .Distinct(StringComparer.Ordinal)
+                            .ToList();
+
+                        if (verifiedMirrors.Count > 0)
+                        {
+                            headItem.DetectedMirrorUrls = verifiedMirrors;
+                            _logger.LogInformation(
+                                "Metalink discovery verified {Count} compatible mirror(s) for {Url}.",
+                                verifiedMirrors.Count,
+                                effectiveUrl);
+                        }
+                    }
+                }
             }
 
             return headItem;
@@ -337,6 +393,19 @@ namespace SuperDownload.Core.Services
                 InitialChunkSize = initialChunkSize,
                 LastChunkSize = lastChunkSize
             };
+
+            if (probe.DetectedMirrorUrls is { Count: > 0 })
+            {
+                foreach (string mirrorUrl in probe.DetectedMirrorUrls)
+                {
+                    if (!string.IsNullOrWhiteSpace(mirrorUrl) &&
+                        !string.Equals(mirrorUrl, task.Url, StringComparison.Ordinal) &&
+                        !task.MirrorUrls.Contains(mirrorUrl, StringComparer.Ordinal))
+                    {
+                        task.MirrorUrls.Add(mirrorUrl);
+                    }
+                }
+            }
 
             _logger.LogInformation(
                 "Prepared task {TaskId}: {FileName} ({FileSize}), SupportsRange={SupportsRange}, Chunks={ChunkCount}.",
@@ -876,6 +945,11 @@ namespace SuperDownload.Core.Services
         {
             try
             {
+                if (stream is HappyEyeballsConnector.TrackedIpStream trackedStream)
+                {
+                    return trackedStream.RemoteIp.ToString();
+                }
+
                 if (stream is NetworkStream networkStream &&
                     networkStream.Socket.RemoteEndPoint is IPEndPoint ipEndPoint)
                 {
