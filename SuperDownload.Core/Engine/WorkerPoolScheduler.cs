@@ -65,6 +65,12 @@ namespace SuperDownload.Core.Engine
         private const double AdaptiveImprovementThreshold = 1.05;
         private const double DegradationPullbackThreshold = 0.85;
         private const double PullbackFactor = 0.75;
+        private const double SoftPullbackFactor = 0.85;
+        private const int LowRttHealthyFloor = 8;
+        private const int HighRttHealthyFloor = 16;
+        private const int HardThrottleFloor = 6;
+        private const int LockedDegradationsRequired = 3;
+        private const int LockedCleanWindowsForRecovery = 3;
         private const double RttCongestionRatio = 1.75;
         private const double RttCongestionMinDeltaMs = 30.0;
         private const double HeaderLatencyCongestionRatio = 2.0;
@@ -117,6 +123,8 @@ namespace SuperDownload.Core.Engine
         private double _baselineRttMs;
         private double _baselineHeaderLatencyMs;
         private int _consecutiveDegradations;
+        private int _consecutiveCleanLockedWindows;
+        private long _lastStragglerEvictionTimestamp;
         private int _activeWorkerSlots;
         private int _activeTransfers;
         private long _rateLimitCooldownUntilTicks;
@@ -257,6 +265,8 @@ namespace SuperDownload.Core.Engine
             _baselineRttMs = 0;
             _baselineHeaderLatencyMs = 0;
             _consecutiveDegradations = 0;
+            _consecutiveCleanLockedWindows = 0;
+            Interlocked.Exchange(ref _lastStragglerEvictionTimestamp, 0);
             _adaptiveUpperBound = _downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers;
 
             if (_configuredWorkers >= _slowStartThreshold)
@@ -347,21 +357,26 @@ namespace SuperDownload.Core.Engine
                 }
 
                 bool hasEnoughWork = _channel.Reader.Count > 0 || remainingBytes >= _effectiveMinStealChunkSize * 4;
-                int floor = Math.Min(4, _configuredWorkers);
                 double effectiveRttMs = GetEffectiveRttMs(telemetry, headerLatencyMs);
+                int healthyFloor = ComputeHealthyFloor(effectiveRttMs);
+                int hardFloor = Math.Min(HardThrottleFloor, _configuredWorkers);
 
                 // Stage 1: Handshake Warmup Cooldown (lets new TCP/TLS/HTTP 206 connections reach steady state).
                 // Emergency abort if retries or severe RTT spike appear during warmup.
                 if (_evalWindowState == AdaptiveEvalWindowState.Warmup)
                 {
                     int warmupRetries = Math.Max(0, telemetry.TotalRetryCount - _warmupStartRetryCount);
-                    bool severeRttSpike = IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.25);
+                    long lastEvictionTs = Interlocked.Read(ref _lastStragglerEvictionTimestamp);
+                    bool recentStragglerEviction = lastEvictionTs >= _evalStateTimestamp;
+                    bool severeRttSpike = !recentStragglerEviction &&
+                                          IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.25);
 
                     if ((warmupRetries > 0 || severeRttSpike) && phase is AdaptiveScalingPhase.SlowStart or AdaptiveScalingPhase.Probing)
                     {
+                        int activeFloor = warmupRetries > 0 ? hardFloor : healthyFloor;
                         int pullbackTarget = _probeInFlight
-                            ? Math.Max(floor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)))
-                            : ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
+                            ? Math.Max(activeFloor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers)))
+                            : ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers);
                         _logger.LogDebug(
                             "Adaptive warmup aborted early due to congestion (retries={Retries}, rtt={RttMs:F0}ms); pulling back {Previous} -> {Target} workers.",
                             warmupRetries,
@@ -370,6 +385,7 @@ namespace SuperDownload.Core.Engine
                             pullbackTarget);
                         _probeInFlight = false;
                         _consecutiveDegradations = 0;
+                        _consecutiveCleanLockedWindows = 0;
                         Volatile.Write(ref _adaptivePhase, (int)(warmupRetries > 0 ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
                         ApplyWorkerLimitChangeLocked(pullbackTarget, now, telemetry.TotalRetryCount, totalDownloadedBytes, out newWorkerTarget, out slotToRelease);
                         goto ReleaseAndExit;
@@ -409,8 +425,13 @@ namespace SuperDownload.Core.Engine
                 int retryDelta = Math.Max(0, telemetry.TotalRetryCount - _sampleStartRetryCount);
                 bool hasThrottleEvent = _lastThrottleEventTimestamp > _evalStateTimestamp;
                 bool hasNewRetries = retryDelta > 0 || hasThrottleEvent;
-                bool latencyCongested = IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs);
+                long lastEvictionInSample = Interlocked.Read(ref _lastStragglerEvictionTimestamp);
+                bool recentEviction = lastEvictionInSample > 0 &&
+                                      (lastEvictionInSample >= _evalStateTimestamp ||
+                                       Stopwatch.GetElapsedTime(lastEvictionInSample, now) < GetEffectiveWarmupCooldown(effectiveRttMs));
+                bool latencyCongested = !recentEviction && IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs);
                 bool anyCongestion = hasNewRetries || latencyCongested;
+                int floor = hasNewRetries ? hardFloor : healthyFloor;
 
                 if (!anyCongestion && measuredBps > 0)
                 {
@@ -455,7 +476,9 @@ namespace SuperDownload.Core.Engine
                         hasEnoughWork,
                         hasNewRetries,
                         latencyCongested,
+                        recentEviction,
                         floor,
+                        effectiveRttMs,
                         telemetry.TotalRetryCount,
                         totalDownloadedBytes,
                         out newWorkerTarget,
@@ -611,6 +634,7 @@ namespace SuperDownload.Core.Engine
                     {
                         if (item.Slot.TryRequestEviction(out int chunkIdx))
                         {
+                            Interlocked.Exchange(ref _lastStragglerEvictionTimestamp, now);
                             Volatile.Write(ref item.Slot.ConsecutiveSlowTicks, 0);
                             _diagnostics.Report(
                                 DiagnosticSeverity.Info,
@@ -913,7 +937,9 @@ namespace SuperDownload.Core.Engine
             bool hasEnoughWork,
             bool hasNewRetries,
             bool latencyCongested,
+            bool recentEviction,
             int floor,
+            double effectiveRttMs,
             int currentRetries,
             long currentDownloadedBytes,
             out int newWorkerTarget,
@@ -922,30 +948,51 @@ namespace SuperDownload.Core.Engine
             newWorkerTarget = 0;
             slotToRelease = null;
 
+            // Ignore temporary throughput dips caused by soft straggler eviction reconnects.
+            if (recentEviction && !hasNewRetries)
+            {
+                _consecutiveDegradations = 0;
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                return;
+            }
+
             bool speedDegraded = hasEnoughWork &&
                                  ActiveWorkers >= Math.Max(2, _effectiveMaxWorkers / 2) &&
                                  _bestThroughputBps > 0 &&
                                  measuredBps > 0 &&
                                  measuredBps < _bestThroughputBps * DegradationPullbackThreshold;
 
-            if (speedDegraded)
+            // Only count throughput degradation toward pullback when accompanied by real latency congestion
+            // or retries; when Retry == 0 and RTT is healthy, cutting workers only worsens per-connection-capped speeds.
+            if (speedDegraded && (hasNewRetries || latencyCongested))
             {
                 _consecutiveDegradations++;
+                _consecutiveCleanLockedWindows = 0;
+            }
+            else if (hasNewRetries || latencyCongested)
+            {
+                _consecutiveCleanLockedWindows = 0;
             }
             else
             {
                 _consecutiveDegradations = 0;
-                if (measuredBps > _bestThroughputBps && !hasNewRetries && !latencyCongested)
+                if (measuredBps > _bestThroughputBps)
                 {
                     _bestThroughputBps = measuredBps;
                 }
+
+                if (hasEnoughWork && measuredBps > 0)
+                {
+                    _consecutiveCleanLockedWindows++;
+                }
             }
 
-            if (hasNewRetries || latencyCongested || _consecutiveDegradations >= 2)
+            if (hasNewRetries || (latencyCongested && _consecutiveDegradations >= LockedDegradationsRequired))
             {
                 if (_effectiveMaxWorkers > floor)
                 {
-                    int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
+                    double factor = hasNewRetries ? PullbackFactor : SoftPullbackFactor;
+                    int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers, factor);
                     _logger.LogDebug(
                         "Adaptive steady-state AIMD pullback: reducing workers {Previous} -> {Target} (bps={Bps:F0}, best={BestBps:F0}, retries={Retries}, latencyCongested={LatencyCongested}).",
                         _effectiveMaxWorkers,
@@ -956,15 +1003,35 @@ namespace SuperDownload.Core.Engine
                         latencyCongested);
 
                     _consecutiveDegradations = 0;
+                    _consecutiveCleanLockedWindows = 0;
                     _bestWorkers = target;
-                    if (measuredBps > 0)
-                    {
-                        _bestThroughputBps = measuredBps;
-                    }
+                    // Reset baseline after pullback so the lower worker count establishes a fresh baseline
+                    // instead of comparing against the higher-concurrency peak and spiraling downward.
+                    _bestThroughputBps = 0;
 
                     ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
                     return;
                 }
+            }
+
+            // If we were previously pulled back below configured concurrency and the link is now completely clean,
+            // cautiously step back up so a transient dip never permanently traps the download at low concurrency.
+            int recoveryCap = Math.Min(_configuredWorkers, _adaptiveUpperBound);
+            if (!hasNewRetries &&
+                !latencyCongested &&
+                hasEnoughWork &&
+                _effectiveMaxWorkers < recoveryCap &&
+                _consecutiveCleanLockedWindows >= LockedCleanWindowsForRecovery)
+            {
+                int step = GetProbeStepSize(effectiveRttMs);
+                int next = Math.Min(recoveryCap, _effectiveMaxWorkers + step);
+                _consecutiveCleanLockedWindows = 0;
+                _probePreviousWorkers = _effectiveMaxWorkers;
+                _probeBaselineBps = measuredBps;
+                _probeInFlight = true;
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                return;
             }
 
             ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
@@ -1051,9 +1118,17 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private int ComputePullbackTargetLocked(int floor, int currentWorkers)
+        private int ComputeHealthyFloor(double effectiveRttMs)
         {
-            int scaled = (int)Math.Floor(currentWorkers * PullbackFactor);
+            int targetFloor = effectiveRttMs > HighRttThresholdMs
+                ? HighRttHealthyFloor
+                : Math.Max(LowRttHealthyFloor, _configuredWorkers / 4);
+            return Math.Max(1, Math.Min(_configuredWorkers, targetFloor));
+        }
+
+        private int ComputePullbackTargetLocked(int floor, int currentWorkers, double factor = PullbackFactor)
+        {
+            int scaled = (int)Math.Floor(currentWorkers * factor);
             if (scaled >= currentWorkers && currentWorkers > floor)
             {
                 scaled = currentWorkers - 1;
@@ -1563,7 +1638,7 @@ namespace SuperDownload.Core.Engine
         {
             int previousLimit;
             int newLimit;
-            int floor = Math.Min(4, _configuredWorkers);
+            int floor = Math.Min(HardThrottleFloor, _configuredWorkers);
             long now = Stopwatch.GetTimestamp();
             int currentRetries = _diagnostics.GetTelemetrySnapshot().TotalRetryCount;
 
@@ -1590,7 +1665,7 @@ namespace SuperDownload.Core.Engine
         {
             int previousLimit;
             int newLimit;
-            int floor = Math.Min(4, _configuredWorkers);
+            int floor = Math.Min(HardThrottleFloor, _configuredWorkers);
             long now = Stopwatch.GetTimestamp();
             int currentRetries = _diagnostics.GetTelemetrySnapshot().TotalRetryCount;
 
@@ -1638,7 +1713,7 @@ namespace SuperDownload.Core.Engine
                     (_lastBurstThrottleTimestamp == 0 ||
                      Stopwatch.GetElapsedTime(_lastBurstThrottleTimestamp, now) >= TimeSpan.FromSeconds(2)))
                 {
-                    int floor = Math.Min(4, _configuredWorkers);
+                    int floor = Math.Min(HardThrottleFloor, _configuredWorkers);
                     previousLimit = _effectiveMaxWorkers;
                     int rollbackTarget = _probeInFlight
                         ? Math.Min(_probePreviousWorkers - WorkerStepSize, previousLimit / 2)
