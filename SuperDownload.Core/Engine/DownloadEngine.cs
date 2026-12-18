@@ -625,7 +625,7 @@ public sealed class DownloadEngine : IDisposable
                     long remainingBytes = task.TotalBytes > 0
                         ? Math.Max(0L, task.TotalBytes - currentBytes)
                         : 0L;
-                    _scheduler.TickAdaptiveController(sampledSpeed, remainingBytes);
+                    _scheduler.TickAdaptiveController(sampledSpeed, remainingBytes, currentBytes);
                 }
                 if (currentBytes > lastObservedBytes)
                 {

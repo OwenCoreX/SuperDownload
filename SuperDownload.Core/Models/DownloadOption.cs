@@ -259,9 +259,15 @@ namespace SuperDownload.Core.Models
         public int MaxAdaptiveWorkers { get; init; } = 128;
 
         /// <summary>
-        /// Minimum configured <see cref="MaxDegreeOfParallelism"/> required to activate 75% slow-start ramp-up (default: 16).
-        /// 触发 75% 慢启动爬坡的最小配置并发阈值（默认 16）。
+        /// Minimum configured <see cref="MaxDegreeOfParallelism"/> required to activate slow-start ramp-up (default: 16).
+        /// 触发慢启动爬坡的最小配置并发阈值（默认 16）。
         /// </summary>
         public int SlowStartWorkerThreshold { get; init; } = 16;
+
+        /// <summary>
+        /// Initial worker cap when slow-start activates (default: 8, clamped to 1..64) to prevent initial burst bufferbloat or CDN rate-limiting.
+        /// 慢启动激活时的初始并发上限（默认 8，自动钳制在 1..64 范围内），防止启动瞬间连接风暴打满路由缓存或触发 CDN 限流。
+        /// </summary>
+        public int SlowStartInitialWorkers { get; init; } = 8;
     }
 }

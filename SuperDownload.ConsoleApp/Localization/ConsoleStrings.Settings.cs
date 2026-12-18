@@ -139,7 +139,7 @@ namespace SuperDownload.ConsoleApp.Localization
             : "Hard upper cap for adaptive worker scaling (default: 128)";
 
         public string SettingsDescSlowStartWorkerThreshold => IsZhCn
-            ? "启用 75% 慢启动的并发配置阈值（默认 16）"
-            : "Configured worker count threshold for 75% slow-start (default: 16)";
+            ? "启用慢启动的并发配置阈值（默认 16，从低并发平稳爬坡）"
+            : "Configured worker count threshold for slow-start ramp-up (default: 16)";
     }
 }

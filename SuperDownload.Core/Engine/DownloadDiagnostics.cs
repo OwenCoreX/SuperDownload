@@ -84,6 +84,8 @@ public sealed class DownloadDiagnostics
     private bool _hasRttSample;
     private double _rttEmaMs;
     private double _jitterEmaMs;
+    private bool _hasReusedHeaderLatencySample;
+    private double _reusedHeaderLatencyEmaMs;
     private long _newConnections;
     private long _totalRequests;
     private string? _remoteIp;
@@ -113,6 +115,18 @@ public sealed class DownloadDiagnostics
 
     public Version? LastHttpVersion => Volatile.Read(ref _lastHttpVersion);
     public TlsConnectionInfo? LastTlsInfo => Volatile.Read(ref _lastTlsInfo);
+    public long NewConnections => Interlocked.Read(ref _newConnections);
+
+    public double ReusedHeaderLatencyMs
+    {
+        get
+        {
+            lock (_netTelemetryLock)
+            {
+                return _hasReusedHeaderLatencySample ? _reusedHeaderLatencyEmaMs : 0.0;
+            }
+        }
+    }
 
     public event EventHandler<DiagnosticEvent>? Raised;
     public event EventHandler<ChunkResponseInfo>? ChunkFirstResponse;
@@ -228,6 +242,27 @@ public sealed class DownloadDiagnostics
     public void ObserveRequestDispatched()
     {
         Interlocked.Increment(ref _totalRequests);
+    }
+
+    public void ObserveReusedHeaderLatency(double ms)
+    {
+        if (!double.IsFinite(ms) || ms < 0)
+        {
+            return;
+        }
+
+        lock (_netTelemetryLock)
+        {
+            if (!_hasReusedHeaderLatencySample)
+            {
+                _reusedHeaderLatencyEmaMs = ms;
+                _hasReusedHeaderLatencySample = true;
+            }
+            else
+            {
+                _reusedHeaderLatencyEmaMs = RttEmaAlpha * ms + (1.0 - RttEmaAlpha) * _reusedHeaderLatencyEmaMs;
+            }
+        }
     }
 
     public void ObserveRemoteEndpoint(string? ip, string? serverOrCdnHint, bool viaProxy)
@@ -371,6 +406,8 @@ public sealed class DownloadDiagnostics
             _hasRttSample = false;
             _rttEmaMs = 0.0;
             _jitterEmaMs = 0.0;
+            _hasReusedHeaderLatencySample = false;
+            _reusedHeaderLatencyEmaMs = 0.0;
         }
 
         lock (_diskTelemetryLock)

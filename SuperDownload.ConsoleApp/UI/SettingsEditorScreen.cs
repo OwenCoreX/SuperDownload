@@ -1233,8 +1233,8 @@ namespace SuperDownload.ConsoleApp.UI
 
                 MakeIntEntry(
                     "slowStartWorkerThreshold", 2, 1,
-                    "Configured worker count threshold at or above which 75% slow-start is applied (default: 16).",
-                    "触发 75% 慢启动的并发配置阈值，当配置并发数 >= 该值时生效（默认 16）。",
+                    "Configured worker count threshold at or above which low-cap slow-start is applied (default: 16).",
+                    "触发慢启动的并发配置阈值，当配置并发数 >= 该值时从低并发平稳爬坡（默认 16）。",
                     s => s.Download.SlowStartWorkerThreshold, (s, v) => s.Download.SlowStartWorkerThreshold = v),
 
                 MakeIntEntry(

@@ -37,16 +37,33 @@ namespace SuperDownload.Core.Engine
 
     public class WorkerPoolScheduler : IAsyncDisposable
     {
-        private static readonly TimeSpan SlowStartStepInterval = TimeSpan.FromSeconds(2);
-        private static readonly TimeSpan AdaptiveProbeInterval = TimeSpan.FromSeconds(4.5);
+        private enum AdaptiveEvalWindowState
+        {
+            Warmup = 0,
+            Sampling = 1
+        }
+
+        private static readonly TimeSpan AdaptiveWarmupCooldown = TimeSpan.FromSeconds(1.2);
+        private static readonly TimeSpan AdaptiveSampleWindow = TimeSpan.FromSeconds(1.5);
+        private static readonly TimeSpan LockedMonitorWindow = TimeSpan.FromSeconds(3.0);
+        private static readonly TimeSpan ThrottleRecoveryCooldown = TimeSpan.FromSeconds(8.0);
+        private const int SlowStartMaxStepSize = 16;
         private const int WorkerStepSize = 4;
+        private const int ThrottleRecoveryStepSize = 2;
         private const double AdaptiveImprovementThreshold = 1.05;
+        private const double DegradationPullbackThreshold = 0.85;
+        private const double PullbackFactor = 0.75;
+        private const double RttCongestionRatio = 1.75;
+        private const double RttCongestionMinDeltaMs = 30.0;
+        private const double HeaderLatencyCongestionRatio = 2.0;
+        private const double HeaderLatencyCongestionMinDeltaMs = 80.0;
 
         private readonly HttpClient _httpClient;
         private readonly int _configuredWorkers;
         private readonly int _maxAdaptiveWorkers;
         private readonly int _maxPoolCapacity;
         private readonly int _slowStartThreshold;
+        private readonly int _slowStartInitialCap;
         private readonly int _bufferSize;
         private readonly object _workerPoolLock = new();
         private readonly List<Task> _workerTasks;
@@ -72,12 +89,23 @@ namespace SuperDownload.Core.Engine
         private long _lastThrottleEventTimestamp;
         private int _successesSinceThrottle;
         private int _effectiveMaxWorkers;
+        private int _adaptiveUpperBound;
         private int _spawnedWorkerCount;
         private int _adaptivePhase;
-        private long _lastAdaptiveEvalTimestamp;
+        private AdaptiveEvalWindowState _evalWindowState;
+        private long _evalStateTimestamp;
+        private long _sampleStartDownloadedBytes;
+        private int _sampleStartRetryCount;
+        private int _warmupStartRetryCount;
         private bool _probeInFlight;
         private double _probeBaselineBps;
         private int _probePreviousWorkers;
+        private int _bestWorkers;
+        private double _bestThroughputBps;
+        private double _baselineRttMs;
+        private double _baselineHeaderLatencyMs;
+        private int _consecutiveDegradations;
+        private int _activeWorkerSlots;
         private int _activeTransfers;
         private long _rateLimitCooldownUntilTicks;
         private int _activeWorkers;
@@ -165,6 +193,7 @@ namespace SuperDownload.Core.Engine
                 : _configuredWorkers;
             _maxPoolCapacity = Math.Max(_configuredWorkers, _maxAdaptiveWorkers);
             _slowStartThreshold = Math.Clamp(_downloadOption.SlowStartWorkerThreshold, 1, 256);
+            _slowStartInitialCap = Math.Clamp(_downloadOption.SlowStartInitialWorkers, 1, 64);
             _bufferSize = Math.Max(4096, _downloadOption.BufferSize);
 
             // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
@@ -204,13 +233,24 @@ namespace SuperDownload.Core.Engine
             _lastThrottleEventTimestamp = 0;
             _successesSinceThrottle = 0;
             _rateLimitCooldownUntilTicks = 0;
-            _lastAdaptiveEvalTimestamp = 0;
+            _evalWindowState = AdaptiveEvalWindowState.Warmup;
+            _evalStateTimestamp = 0;
+            _sampleStartDownloadedBytes = -1;
+            _sampleStartRetryCount = 0;
+            _warmupStartRetryCount = 0;
             _probeInFlight = false;
             _probeBaselineBps = 0;
+            _bestThroughputBps = 0;
+            _baselineRttMs = 0;
+            _baselineHeaderLatencyMs = 0;
+            _consecutiveDegradations = 0;
+            _adaptiveUpperBound = _downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers;
 
             if (_configuredWorkers >= _slowStartThreshold)
             {
-                _effectiveMaxWorkers = Math.Max(1, (int)Math.Ceiling(_configuredWorkers * 0.75));
+                // Cap initial slow-start concurrency to a low baseline (e.g. 8) instead of 75% to avoid CDN/router bufferbloat bursts.
+                // 将慢启动起始并发限制在较低基准（默认 8）而非 75%，避免大并发任务一启动就打满路由缓存或触发 CDN 限流。
+                _effectiveMaxWorkers = Math.Max(1, Math.Min(_slowStartInitialCap, _configuredWorkers));
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.SlowStart);
             }
             else
@@ -223,6 +263,7 @@ namespace SuperDownload.Core.Engine
             }
 
             _probePreviousWorkers = _effectiveMaxWorkers;
+            _bestWorkers = _effectiveMaxWorkers;
             return _effectiveMaxWorkers;
         }
 
@@ -251,190 +292,692 @@ namespace SuperDownload.Core.Engine
         }
 
         /// <summary>
-        /// Evaluates 75% slow-start ramp-up and adaptive worker probing based on recent smoothed throughput and remaining work.
-        /// 根据近期平滑吞吐量与剩余工作量评估 75% 慢启动爬坡与自适应 Worker 探测扩容。
+        /// Evaluates slow-start ramp-up, adaptive concurrency probing, and AIMD pullback using throughput, RTT, and retry telemetry
+        /// after a post-change handshake warmup cooldown and steady-state sampling window.
+        /// 在并发调整后的握手冷静期与稳态采样窗口之后，综合吞吐量、RTT 延迟与重试计数执行慢启动爬坡、自适应探测及 AIMD 主动回退。
         /// </summary>
-        public void TickAdaptiveController(double currentSmoothedBytesPerSecond, long remainingBytes)
+        public void TickAdaptiveController(double currentSmoothedBytesPerSecond, long remainingBytes, long totalDownloadedBytes = -1)
         {
             long now = Stopwatch.GetTimestamp();
             int newWorkerTarget = 0;
             TaskCompletionSource? slotToRelease = null;
+            DownloadTelemetrySnapshot telemetry = _diagnostics.GetTelemetrySnapshot();
+            double headerLatencyMs = _diagnostics.ReusedHeaderLatencyMs;
 
             lock (_throttleLock)
             {
                 AdaptiveScalingPhase phase = (AdaptiveScalingPhase)Volatile.Read(ref _adaptivePhase);
-                if (phase is AdaptiveScalingPhase.Disabled or AdaptiveScalingPhase.Locked or AdaptiveScalingPhase.Throttled)
+                if (phase == AdaptiveScalingPhase.Disabled)
                 {
                     return;
                 }
 
-                if (_lastAdaptiveEvalTimestamp == 0)
+                if (_evalStateTimestamp == 0)
                 {
-                    _lastAdaptiveEvalTimestamp = now;
+                    ResetEvalWindowLocked(now, telemetry.TotalRetryCount, totalDownloadedBytes);
                     return;
                 }
 
-                // Respect active rate-limit cooldown.
+                // Respect active HTTP 429/503 Retry-After cooldown.
                 long cooldownUntil = Interlocked.Read(ref _rateLimitCooldownUntilTicks);
                 if (cooldownUntil > 0 && DateTimeOffset.UtcNow.Ticks < cooldownUntil)
                 {
                     return;
                 }
 
+                // Pause adaptive scaling while an explicit user speed limit is active.
+                if (CurrentSpeedLimitBytesPerSecond > 0)
+                {
+                    _probeInFlight = false;
+                    ResetEvalWindowLocked(now, telemetry.TotalRetryCount, totalDownloadedBytes);
+                    return;
+                }
+
+                bool hasEnoughWork = _channel.Reader.Count > 0 || remainingBytes >= _effectiveMinStealChunkSize * 4;
+                int floor = Math.Min(4, _configuredWorkers);
+
+                // Stage 1: Handshake Warmup Cooldown (lets new TCP/TLS/HTTP 206 connections reach steady state).
+                // Emergency abort if retries or severe RTT spike appear during warmup.
+                if (_evalWindowState == AdaptiveEvalWindowState.Warmup)
+                {
+                    int warmupRetries = Math.Max(0, telemetry.TotalRetryCount - _warmupStartRetryCount);
+                    bool severeRttSpike = IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.25);
+
+                    if ((warmupRetries > 0 || severeRttSpike) && phase is AdaptiveScalingPhase.SlowStart or AdaptiveScalingPhase.Probing)
+                    {
+                        int pullbackTarget = _probeInFlight
+                            ? Math.Max(floor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)))
+                            : ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
+                        _logger.LogDebug(
+                            "Adaptive warmup aborted early due to congestion (retries={Retries}, rtt={RttMs:F0}ms); pulling back {Previous} -> {Target} workers.",
+                            warmupRetries,
+                            telemetry.RttMs,
+                            _effectiveMaxWorkers,
+                            pullbackTarget);
+                        _probeInFlight = false;
+                        _consecutiveDegradations = 0;
+                        Volatile.Write(ref _adaptivePhase, (int)(warmupRetries > 0 ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                        ApplyWorkerLimitChangeLocked(pullbackTarget, now, telemetry.TotalRetryCount, totalDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                        goto ReleaseAndExit;
+                    }
+
+                    TimeSpan requiredWarmup = phase == AdaptiveScalingPhase.Throttled
+                        ? ThrottleRecoveryCooldown
+                        : AdaptiveWarmupCooldown;
+                    if (Stopwatch.GetElapsedTime(_evalStateTimestamp, now) < requiredWarmup)
+                    {
+                        return;
+                    }
+
+                    // Enter steady-state measurement window.
+                    _evalWindowState = AdaptiveEvalWindowState.Sampling;
+                    _evalStateTimestamp = now;
+                    _sampleStartDownloadedBytes = totalDownloadedBytes;
+                    _sampleStartRetryCount = telemetry.TotalRetryCount;
+                    return;
+                }
+
+                // Stage 2: Steady-State Sampling Window.
+                TimeSpan requiredSampleWindow = phase == AdaptiveScalingPhase.Locked
+                    ? LockedMonitorWindow
+                    : AdaptiveSampleWindow;
+                TimeSpan sampleElapsed = Stopwatch.GetElapsedTime(_evalStateTimestamp, now);
+                if (sampleElapsed < requiredSampleWindow)
+                {
+                    return;
+                }
+
+                double measuredBps = ComputeMeasuredWindowSpeed(
+                    currentSmoothedBytesPerSecond,
+                    totalDownloadedBytes,
+                    _sampleStartDownloadedBytes,
+                    sampleElapsed.TotalSeconds);
+                int retryDelta = Math.Max(0, telemetry.TotalRetryCount - _sampleStartRetryCount);
+                bool hasThrottleEvent = _lastThrottleEventTimestamp > _evalStateTimestamp;
+                bool hasNewRetries = retryDelta > 0 || hasThrottleEvent;
+                bool latencyCongested = IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs);
+                bool anyCongestion = hasNewRetries || latencyCongested;
+
+                if (!anyCongestion && measuredBps > 0)
+                {
+                    UpdateHealthyBaselinesLocked(telemetry.RttMs, headerLatencyMs);
+                }
+
                 if (phase == AdaptiveScalingPhase.SlowStart)
                 {
-                    if (Stopwatch.GetElapsedTime(_lastAdaptiveEvalTimestamp, now) < SlowStartStepInterval)
-                    {
-                        return;
-                    }
-
-                    // Do not ramp up if a throttle event occurred during this interval.
-                    if (_lastThrottleEventTimestamp > _lastAdaptiveEvalTimestamp)
-                    {
-                        _lastAdaptiveEvalTimestamp = now;
-                        return;
-                    }
-
-                    int previous = _effectiveMaxWorkers;
-                    int next = Math.Min(_configuredWorkers, previous + WorkerStepSize);
-                    _effectiveMaxWorkers = next;
-                    _probePreviousWorkers = next;
-                    _lastAdaptiveEvalTimestamp = now;
-
-                    if (next > previous)
-                    {
-                        newWorkerTarget = next;
-                        slotToRelease = _slotSignal;
-                        _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    }
-
-                    if (_effectiveMaxWorkers >= _configuredWorkers)
-                    {
-                        AdaptiveScalingPhase nextPhase = (_downloadOption.EnableAdaptiveWorkers && _maxAdaptiveWorkers > _configuredWorkers)
-                            ? AdaptiveScalingPhase.Probing
-                            : AdaptiveScalingPhase.Disabled;
-                        Volatile.Write(ref _adaptivePhase, (int)nextPhase);
-                    }
+                    EvaluateSlowStartLocked(
+                        now,
+                        measuredBps,
+                        hasEnoughWork,
+                        anyCongestion,
+                        hasNewRetries,
+                        floor,
+                        telemetry.TotalRetryCount,
+                        totalDownloadedBytes,
+                        out newWorkerTarget,
+                        out slotToRelease);
                 }
                 else if (phase == AdaptiveScalingPhase.Probing)
                 {
-                    if (!_downloadOption.EnableAdaptiveWorkers || _maxAdaptiveWorkers <= _configuredWorkers)
-                    {
-                        Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Disabled);
-                        _probeInFlight = false;
-                        return;
-                    }
-
-                    // Pause adaptive probing while an explicit user speed limit is active.
-                    if (CurrentSpeedLimitBytesPerSecond > 0)
-                    {
-                        _probeInFlight = false;
-                        _lastAdaptiveEvalTimestamp = now;
-                        return;
-                    }
-
-                    if (Stopwatch.GetElapsedTime(_lastAdaptiveEvalTimestamp, now) < AdaptiveProbeInterval)
-                    {
-                        return;
-                    }
-
-                    bool hasEnoughWork = _channel.Reader.Count > 0 || remainingBytes >= _effectiveMinStealChunkSize * 4;
-
-                    if (!_probeInFlight)
-                    {
-                        if (_effectiveMaxWorkers >= _maxAdaptiveWorkers)
-                        {
-                            Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
-                            return;
-                        }
-
-                        if (!hasEnoughWork || !double.IsFinite(currentSmoothedBytesPerSecond) || currentSmoothedBytesPerSecond <= 0)
-                        {
-                            _lastAdaptiveEvalTimestamp = now;
-                            return;
-                        }
-
-                        _probeBaselineBps = currentSmoothedBytesPerSecond;
-                        _probePreviousWorkers = _effectiveMaxWorkers;
-                        int next = Math.Min(_maxAdaptiveWorkers, _effectiveMaxWorkers + WorkerStepSize);
-                        _effectiveMaxWorkers = next;
-                        _probeInFlight = true;
-                        _lastAdaptiveEvalTimestamp = now;
-
-                        newWorkerTarget = next;
-                        slotToRelease = _slotSignal;
-                        _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-                        _logger.LogDebug(
-                            "Adaptive probing: scaling workers from {Previous} to {Next} (baseline {BaselineBps:F0} B/s).",
-                            _probePreviousWorkers,
-                            next,
-                            _probeBaselineBps);
-                    }
-                    else
-                    {
-                        bool improved = _probeBaselineBps > 0 &&
-                                        double.IsFinite(currentSmoothedBytesPerSecond) &&
-                                        currentSmoothedBytesPerSecond >= _probeBaselineBps * AdaptiveImprovementThreshold;
-
-                        if (improved)
-                        {
-                            _logger.LogDebug(
-                                "Adaptive probe committed at {Workers} workers ({BaselineBps:F0} -> {CurrentBps:F0} B/s).",
-                                _effectiveMaxWorkers,
-                                _probeBaselineBps,
-                                currentSmoothedBytesPerSecond);
-
-                            if (_effectiveMaxWorkers >= _maxAdaptiveWorkers)
-                            {
-                                _probeInFlight = false;
-                                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
-                                _lastAdaptiveEvalTimestamp = now;
-                            }
-                            else if (hasEnoughWork)
-                            {
-                                _probeBaselineBps = currentSmoothedBytesPerSecond;
-                                _probePreviousWorkers = _effectiveMaxWorkers;
-                                int next = Math.Min(_maxAdaptiveWorkers, _effectiveMaxWorkers + WorkerStepSize);
-                                _effectiveMaxWorkers = next;
-                                _probeInFlight = true;
-                                _lastAdaptiveEvalTimestamp = now;
-
-                                newWorkerTarget = next;
-                                slotToRelease = _slotSignal;
-                                _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                            }
-                            else
-                            {
-                                _probeInFlight = false;
-                                _lastAdaptiveEvalTimestamp = now;
-                            }
-                        }
-                        else
-                        {
-                            int reverted = Math.Max(1, _probePreviousWorkers);
-                            _logger.LogDebug(
-                                "Adaptive probe plateaued ({BaselineBps:F0} -> {CurrentBps:F0} B/s); reverting from {CurrentWorkers} to {OptimalWorkers} and locking.",
-                                _probeBaselineBps,
-                                currentSmoothedBytesPerSecond,
-                                _effectiveMaxWorkers,
-                                reverted);
-
-                            _effectiveMaxWorkers = reverted;
-                            _probeInFlight = false;
-                            Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
-                            _lastAdaptiveEvalTimestamp = now;
-                        }
-                    }
+                    EvaluateProbingLocked(
+                        now,
+                        measuredBps,
+                        hasEnoughWork,
+                        anyCongestion,
+                        hasNewRetries,
+                        floor,
+                        telemetry.TotalRetryCount,
+                        totalDownloadedBytes,
+                        out newWorkerTarget,
+                        out slotToRelease);
+                }
+                else if (phase == AdaptiveScalingPhase.Locked)
+                {
+                    EvaluateLockedMonitorLocked(
+                        now,
+                        measuredBps,
+                        hasEnoughWork,
+                        hasNewRetries,
+                        latencyCongested,
+                        floor,
+                        telemetry.TotalRetryCount,
+                        totalDownloadedBytes,
+                        out newWorkerTarget,
+                        out slotToRelease);
+                }
+                else if (phase == AdaptiveScalingPhase.Throttled)
+                {
+                    EvaluateThrottledRecoveryLocked(
+                        now,
+                        measuredBps,
+                        hasEnoughWork,
+                        anyCongestion,
+                        telemetry.TotalRetryCount,
+                        totalDownloadedBytes,
+                        out newWorkerTarget,
+                        out slotToRelease);
                 }
             }
 
+        ReleaseAndExit:
             if (newWorkerTarget > 0)
             {
                 EnsureWorkersSpawned(newWorkerTarget);
-                slotToRelease?.TrySetResult();
+            }
+
+            if (slotToRelease != null)
+            {
+                slotToRelease.TrySetResult();
                 NotifyWorkAvailable();
             }
+        }
+
+        private void EvaluateSlowStartLocked(
+            long now,
+            double measuredBps,
+            bool hasEnoughWork,
+            bool anyCongestion,
+            bool hasNewRetries,
+            int floor,
+            int currentRetries,
+            long currentDownloadedBytes,
+            out int newWorkerTarget,
+            out TaskCompletionSource? slotToRelease)
+        {
+            newWorkerTarget = 0;
+            slotToRelease = null;
+
+            int upperCap = Math.Min(_configuredWorkers, _adaptiveUpperBound);
+
+            // First valid steady-state sample establishes baseline at initial low concurrency.
+            if (!_probeInFlight)
+            {
+                if (measuredBps <= 0)
+                {
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                    return;
+                }
+
+                if (anyCongestion)
+                {
+                    int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
+                    _bestWorkers = target;
+                    _bestThroughputBps = measuredBps;
+                    Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    return;
+                }
+
+                _bestWorkers = _effectiveMaxWorkers;
+                _bestThroughputBps = measuredBps;
+                _probeBaselineBps = measuredBps;
+                _probePreviousWorkers = _effectiveMaxWorkers;
+
+                if (_effectiveMaxWorkers >= upperCap)
+                {
+                    FinishSlowStartToNextPhaseLocked(now, currentRetries, currentDownloadedBytes);
+                    return;
+                }
+
+                if (hasEnoughWork)
+                {
+                    int step = Math.Clamp(_effectiveMaxWorkers, WorkerStepSize, SlowStartMaxStepSize);
+                    int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
+                    _probeInFlight = true;
+                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                }
+                else
+                {
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                }
+
+                return;
+            }
+
+            // Evaluate the in-flight slow-start step.
+            if (anyCongestion || measuredBps < _probeBaselineBps)
+            {
+                int rollbackTarget = anyCongestion
+                    ? Math.Max(floor, Math.Min(_bestWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)))
+                    : Math.Max(floor, _bestWorkers);
+
+                _logger.LogDebug(
+                    "Slow-start pullback ({BaselineBps:F0} -> {CurrentBps:F0} B/s, congestion={Congestion}); reverting {Current} -> {Optimal} workers.",
+                    _probeBaselineBps,
+                    measuredBps,
+                    anyCongestion,
+                    _effectiveMaxWorkers,
+                    rollbackTarget);
+
+                _probeInFlight = false;
+                _consecutiveDegradations = 0;
+                Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                ApplyWorkerLimitChangeLocked(rollbackTarget, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                return;
+            }
+
+            bool improved = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * AdaptiveImprovementThreshold;
+            if (!improved)
+            {
+                int optimal = Math.Max(floor, _bestWorkers);
+                _logger.LogDebug(
+                    "Slow-start diminishing returns ({BaselineBps:F0} -> {CurrentBps:F0} B/s); locking at {Optimal} workers.",
+                    _probeBaselineBps,
+                    measuredBps,
+                    optimal);
+
+                _probeInFlight = false;
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                ApplyWorkerLimitChangeLocked(optimal, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                return;
+            }
+
+            // Slow-start step succeeded cleanly!
+            _bestWorkers = _effectiveMaxWorkers;
+            _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+            _probeBaselineBps = measuredBps;
+            _probePreviousWorkers = _effectiveMaxWorkers;
+
+            if (_effectiveMaxWorkers >= upperCap)
+            {
+                _probeInFlight = false;
+                FinishSlowStartToNextPhaseLocked(now, currentRetries, currentDownloadedBytes);
+            }
+            else if (hasEnoughWork)
+            {
+                int step = Math.Clamp(_effectiveMaxWorkers, WorkerStepSize, SlowStartMaxStepSize);
+                int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
+                _probeInFlight = true;
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+            }
+            else
+            {
+                _probeInFlight = false;
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+            }
+        }
+
+        private void FinishSlowStartToNextPhaseLocked(long now, int currentRetries, long currentDownloadedBytes)
+        {
+            _probeInFlight = false;
+            if (_downloadOption.EnableAdaptiveWorkers && _adaptiveUpperBound > _effectiveMaxWorkers)
+            {
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+            }
+            else if (_downloadOption.EnableAdaptiveWorkers)
+            {
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+            }
+            else
+            {
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Disabled);
+            }
+        }
+
+        private void EvaluateProbingLocked(
+            long now,
+            double measuredBps,
+            bool hasEnoughWork,
+            bool anyCongestion,
+            bool hasNewRetries,
+            int floor,
+            int currentRetries,
+            long currentDownloadedBytes,
+            out int newWorkerTarget,
+            out TaskCompletionSource? slotToRelease)
+        {
+            newWorkerTarget = 0;
+            slotToRelease = null;
+
+            int upperCap = Math.Min(_maxAdaptiveWorkers, _adaptiveUpperBound);
+            if (!_downloadOption.EnableAdaptiveWorkers || upperCap <= _configuredWorkers)
+            {
+                _probeInFlight = false;
+                Volatile.Write(ref _adaptivePhase, (int)(_downloadOption.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Locked : AdaptiveScalingPhase.Disabled));
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                return;
+            }
+
+            if (!_probeInFlight)
+            {
+                if (anyCongestion)
+                {
+                    int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
+                    _consecutiveDegradations = 0;
+                    Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    return;
+                }
+
+                if (_effectiveMaxWorkers >= upperCap)
+                {
+                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                    return;
+                }
+
+                if (!hasEnoughWork || measuredBps <= 0)
+                {
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                    return;
+                }
+
+                _bestWorkers = _effectiveMaxWorkers;
+                _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+                _probeBaselineBps = measuredBps;
+                _probePreviousWorkers = _effectiveMaxWorkers;
+                int next = Math.Min(upperCap, _effectiveMaxWorkers + WorkerStepSize);
+                _probeInFlight = true;
+
+                _logger.LogDebug(
+                    "Adaptive probing: scaling workers from {Previous} to {Next} (baseline {BaselineBps:F0} B/s).",
+                    _probePreviousWorkers,
+                    next,
+                    _probeBaselineBps);
+
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                return;
+            }
+
+            // Evaluate an active probe step.
+            if (anyCongestion)
+            {
+                int target = Math.Max(floor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)));
+                _logger.LogDebug(
+                    "Adaptive probe hit congestion ({BaselineBps:F0} -> {CurrentBps:F0} B/s, retries={HasRetries}); pulling back {Current} -> {Target} workers.",
+                    _probeBaselineBps,
+                    measuredBps,
+                    hasNewRetries,
+                    _effectiveMaxWorkers,
+                    target);
+
+                _probeInFlight = false;
+                _consecutiveDegradations = 0;
+                Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                return;
+            }
+
+            bool improved = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * AdaptiveImprovementThreshold;
+            if (improved)
+            {
+                _bestWorkers = _effectiveMaxWorkers;
+                _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+                _logger.LogDebug(
+                    "Adaptive probe committed at {Workers} workers ({BaselineBps:F0} -> {CurrentBps:F0} B/s).",
+                    _effectiveMaxWorkers,
+                    _probeBaselineBps,
+                    measuredBps);
+
+                if (_effectiveMaxWorkers >= upperCap)
+                {
+                    _probeInFlight = false;
+                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                }
+                else if (hasEnoughWork)
+                {
+                    _probeBaselineBps = measuredBps;
+                    _probePreviousWorkers = _effectiveMaxWorkers;
+                    int next = Math.Min(upperCap, _effectiveMaxWorkers + WorkerStepSize);
+                    _probeInFlight = true;
+                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                }
+                else
+                {
+                    _probeInFlight = false;
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                }
+            }
+            else
+            {
+                int reverted = Math.Max(floor, _probePreviousWorkers);
+                _logger.LogDebug(
+                    "Adaptive probe plateaued ({BaselineBps:F0} -> {CurrentBps:F0} B/s); reverting from {CurrentWorkers} to {OptimalWorkers} and locking.",
+                    _probeBaselineBps,
+                    measuredBps,
+                    _effectiveMaxWorkers,
+                    reverted);
+
+                _probeInFlight = false;
+                _consecutiveDegradations = 0;
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                ApplyWorkerLimitChangeLocked(reverted, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+            }
+        }
+
+        private void EvaluateLockedMonitorLocked(
+            long now,
+            double measuredBps,
+            bool hasEnoughWork,
+            bool hasNewRetries,
+            bool latencyCongested,
+            int floor,
+            int currentRetries,
+            long currentDownloadedBytes,
+            out int newWorkerTarget,
+            out TaskCompletionSource? slotToRelease)
+        {
+            newWorkerTarget = 0;
+            slotToRelease = null;
+
+            bool speedDegraded = hasEnoughWork &&
+                                 ActiveWorkers >= Math.Max(2, _effectiveMaxWorkers / 2) &&
+                                 _bestThroughputBps > 0 &&
+                                 measuredBps > 0 &&
+                                 measuredBps < _bestThroughputBps * DegradationPullbackThreshold;
+
+            if (speedDegraded)
+            {
+                _consecutiveDegradations++;
+            }
+            else
+            {
+                _consecutiveDegradations = 0;
+                if (measuredBps > _bestThroughputBps && !hasNewRetries && !latencyCongested)
+                {
+                    _bestThroughputBps = measuredBps;
+                }
+            }
+
+            if (hasNewRetries || latencyCongested || _consecutiveDegradations >= 2)
+            {
+                if (_effectiveMaxWorkers > floor)
+                {
+                    int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
+                    _logger.LogDebug(
+                        "Adaptive steady-state AIMD pullback: reducing workers {Previous} -> {Target} (bps={Bps:F0}, best={BestBps:F0}, retries={Retries}, latencyCongested={LatencyCongested}).",
+                        _effectiveMaxWorkers,
+                        target,
+                        measuredBps,
+                        _bestThroughputBps,
+                        hasNewRetries,
+                        latencyCongested);
+
+                    _consecutiveDegradations = 0;
+                    _bestWorkers = target;
+                    if (measuredBps > 0)
+                    {
+                        _bestThroughputBps = measuredBps;
+                    }
+
+                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    return;
+                }
+            }
+
+            ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+        }
+
+        private void EvaluateThrottledRecoveryLocked(
+            long now,
+            double measuredBps,
+            bool hasEnoughWork,
+            bool anyCongestion,
+            int currentRetries,
+            long currentDownloadedBytes,
+            out int newWorkerTarget,
+            out TaskCompletionSource? slotToRelease)
+        {
+            newWorkerTarget = 0;
+            slotToRelease = null;
+
+            int upperCap = Math.Min(_downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers, _adaptiveUpperBound);
+            if (anyCongestion || !hasEnoughWork || _effectiveMaxWorkers >= upperCap)
+            {
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: !anyCongestion);
+                return;
+            }
+
+            int next = Math.Min(upperCap, _effectiveMaxWorkers + ThrottleRecoveryStepSize);
+            if (next > _effectiveMaxWorkers)
+            {
+                _logger.LogDebug(
+                    "Throttled recovery: cautiously stepping workers {Previous} -> {Next} after clean cooldown (bps={Bps:F0}).",
+                    _effectiveMaxWorkers,
+                    next,
+                    measuredBps);
+
+                _bestWorkers = _effectiveMaxWorkers;
+                if (measuredBps > 0)
+                {
+                    _bestThroughputBps = measuredBps;
+                }
+
+                _probePreviousWorkers = _effectiveMaxWorkers;
+                _probeBaselineBps = measuredBps;
+                _probeInFlight = false;
+                Volatile.Write(ref _adaptivePhase, (int)(_downloadOption.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Probing : AdaptiveScalingPhase.Locked));
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+            }
+            else
+            {
+                ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+            }
+        }
+
+        private void ResetEvalWindowLocked(long now, int currentRetries, long currentDownloadedBytes, bool skipWarmup = false)
+        {
+            _evalWindowState = skipWarmup ? AdaptiveEvalWindowState.Sampling : AdaptiveEvalWindowState.Warmup;
+            _evalStateTimestamp = now;
+            _warmupStartRetryCount = currentRetries;
+            _sampleStartRetryCount = currentRetries;
+            _sampleStartDownloadedBytes = currentDownloadedBytes;
+        }
+
+        private void ApplyWorkerLimitChangeLocked(
+            int newWorkers,
+            long now,
+            int currentRetries,
+            long currentDownloadedBytes,
+            out int spawnTarget,
+            out TaskCompletionSource? slotToRelease)
+        {
+            int previous = _effectiveMaxWorkers;
+            _effectiveMaxWorkers = newWorkers;
+            ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: false);
+
+            if (newWorkers > previous)
+            {
+                spawnTarget = newWorkers;
+                slotToRelease = _slotSignal;
+                _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            else
+            {
+                spawnTarget = 0;
+                slotToRelease = null;
+            }
+        }
+
+        private int ComputePullbackTargetLocked(int floor, int currentWorkers)
+        {
+            int scaled = (int)Math.Floor(currentWorkers * PullbackFactor);
+            if (scaled >= currentWorkers && currentWorkers > floor)
+            {
+                scaled = currentWorkers - 1;
+            }
+
+            return Math.Max(floor, scaled);
+        }
+
+        private void UpdateHealthyBaselinesLocked(double rttMs, double headerLatencyMs)
+        {
+            if (double.IsFinite(rttMs) && rttMs > 0)
+            {
+                if (_baselineRttMs <= 0 || rttMs < _baselineRttMs)
+                {
+                    _baselineRttMs = rttMs;
+                }
+                else if (rttMs <= _baselineRttMs * 1.25)
+                {
+                    _baselineRttMs = 0.95 * _baselineRttMs + 0.05 * rttMs;
+                }
+            }
+
+            if (double.IsFinite(headerLatencyMs) && headerLatencyMs > 0)
+            {
+                if (_baselineHeaderLatencyMs <= 0 || headerLatencyMs < _baselineHeaderLatencyMs)
+                {
+                    _baselineHeaderLatencyMs = headerLatencyMs;
+                }
+                else if (headerLatencyMs <= _baselineHeaderLatencyMs * 1.25)
+                {
+                    _baselineHeaderLatencyMs = 0.95 * _baselineHeaderLatencyMs + 0.05 * headerLatencyMs;
+                }
+            }
+        }
+
+        private bool IsLatencyCongestedLocked(double rttMs, double headerLatencyMs, double severityMultiplier = 1.0)
+        {
+            if (_baselineRttMs > 0 && double.IsFinite(rttMs) && rttMs > 0)
+            {
+                double rttThreshold = Math.Max(
+                    _baselineRttMs * RttCongestionRatio * severityMultiplier,
+                    _baselineRttMs + RttCongestionMinDeltaMs * severityMultiplier);
+                if (rttMs >= rttThreshold)
+                {
+                    return true;
+                }
+            }
+
+            if (_baselineHeaderLatencyMs > 0 && double.IsFinite(headerLatencyMs) && headerLatencyMs > 0)
+            {
+                double headerThreshold = Math.Max(
+                    _baselineHeaderLatencyMs * HeaderLatencyCongestionRatio * severityMultiplier,
+                    _baselineHeaderLatencyMs + HeaderLatencyCongestionMinDeltaMs * severityMultiplier);
+                if (headerLatencyMs >= headerThreshold)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static double ComputeMeasuredWindowSpeed(
+            double currentSmoothedBytesPerSecond,
+            long currentDownloadedBytes,
+            long sampleStartDownloadedBytes,
+            double elapsedSeconds)
+        {
+            if (currentDownloadedBytes >= 0 &&
+                sampleStartDownloadedBytes >= 0 &&
+                currentDownloadedBytes >= sampleStartDownloadedBytes &&
+                elapsedSeconds > 0.1)
+            {
+                double windowBps = (currentDownloadedBytes - sampleStartDownloadedBytes) / elapsedSeconds;
+                if (double.IsFinite(windowBps) && windowBps > 0)
+                {
+                    return windowBps;
+                }
+            }
+
+            return double.IsFinite(currentSmoothedBytesPerSecond) && currentSmoothedBytesPerSecond > 0
+                ? currentSmoothedBytesPerSecond
+                : 0.0;
         }
 
         /// <summary>
@@ -744,6 +1287,8 @@ namespace SuperDownload.Core.Engine
             int previousLimit;
             int newLimit;
             int floor = Math.Min(4, _configuredWorkers);
+            long now = Stopwatch.GetTimestamp();
+            int currentRetries = _diagnostics.GetTelemetrySnapshot().TotalRetryCount;
 
             lock (_throttleLock)
             {
@@ -752,25 +1297,13 @@ namespace SuperDownload.Core.Engine
                     ? Math.Min(_probePreviousWorkers - WorkerStepSize, previousLimit / 2)
                     : previousLimit / 2;
                 newLimit = Math.Max(floor, rollbackTarget);
-                _effectiveMaxWorkers = newLimit;
-                _probeInFlight = false;
-                _lastThrottleEventTimestamp = Stopwatch.GetTimestamp();
-                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Throttled);
-
-                if (retryAfter is TimeSpan delay && delay > TimeSpan.Zero)
-                {
-                    long targetTicks = (DateTimeOffset.UtcNow + delay).Ticks;
-                    if (targetTicks > _rateLimitCooldownUntilTicks)
-                    {
-                        _rateLimitCooldownUntilTicks = targetTicks;
-                    }
-                }
+                ApplyThrottleRollbackLocked(now, previousLimit, newLimit, currentRetries, retryAfter);
             }
 
             if (newLimit < previousLimit)
             {
                 _logger.LogWarning(
-                    "HTTP 429 rate limit triggered: throttling effective concurrency from {PreviousLimit} to {NewLimit} and locking adaptive scaling.",
+                    "HTTP 429 rate limit triggered: throttling effective concurrency from {PreviousLimit} to {NewLimit} and entering cooldown.",
                     previousLimit,
                     newLimit);
             }
@@ -781,33 +1314,23 @@ namespace SuperDownload.Core.Engine
             int previousLimit;
             int newLimit;
             int floor = Math.Min(4, _configuredWorkers);
+            long now = Stopwatch.GetTimestamp();
+            int currentRetries = _diagnostics.GetTelemetrySnapshot().TotalRetryCount;
 
             lock (_throttleLock)
             {
                 previousLimit = _effectiveMaxWorkers;
                 int rollbackTarget = _probeInFlight
                     ? Math.Min(_probePreviousWorkers - WorkerStepSize, previousLimit - WorkerStepSize)
-                    : Math.Max(floor, (int)(previousLimit * 0.75));
+                    : Math.Max(floor, (int)(previousLimit * PullbackFactor));
                 newLimit = Math.Max(floor, rollbackTarget);
-                _effectiveMaxWorkers = newLimit;
-                _probeInFlight = false;
-                _lastThrottleEventTimestamp = Stopwatch.GetTimestamp();
-                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Throttled);
-
-                if (retryAfter is TimeSpan delay && delay > TimeSpan.Zero)
-                {
-                    long targetTicks = (DateTimeOffset.UtcNow + delay).Ticks;
-                    if (targetTicks > _rateLimitCooldownUntilTicks)
-                    {
-                        _rateLimitCooldownUntilTicks = targetTicks;
-                    }
-                }
+                ApplyThrottleRollbackLocked(now, previousLimit, newLimit, currentRetries, retryAfter);
             }
 
             if (newLimit < previousLimit)
             {
                 _logger.LogWarning(
-                    "HTTP 503 service unavailable triggered: rolling back effective concurrency from {PreviousLimit} to {NewLimit} and locking adaptive scaling.",
+                    "HTTP 503 service unavailable triggered: rolling back effective concurrency from {PreviousLimit} to {NewLimit} and entering cooldown.",
                     previousLimit,
                     newLimit);
             }
@@ -820,6 +1343,7 @@ namespace SuperDownload.Core.Engine
             int previousLimit = 0;
             int newLimit = 0;
             bool throttled = false;
+            int currentRetries = _diagnostics.GetTelemetrySnapshot().TotalRetryCount;
 
             lock (_throttleLock)
             {
@@ -837,35 +1361,55 @@ namespace SuperDownload.Core.Engine
                     (_lastBurstThrottleTimestamp == 0 ||
                      Stopwatch.GetElapsedTime(_lastBurstThrottleTimestamp, now) >= TimeSpan.FromSeconds(2)))
                 {
-                    int floor = Math.Min(16, _configuredWorkers);
+                    int floor = Math.Min(4, _configuredWorkers);
                     previousLimit = _effectiveMaxWorkers;
                     int rollbackTarget = _probeInFlight
                         ? Math.Min(_probePreviousWorkers - WorkerStepSize, previousLimit / 2)
                         : previousLimit / 2;
                     newLimit = Math.Max(floor, rollbackTarget);
-                    _probeInFlight = false;
                     _lastBurstThrottleTimestamp = now;
-                    _lastThrottleEventTimestamp = now;
-                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Throttled);
-
-                    if (newLimit < previousLimit)
-                    {
-                        _effectiveMaxWorkers = newLimit;
-                        throttled = true;
-                    }
+                    ApplyThrottleRollbackLocked(now, previousLimit, newLimit, currentRetries, retryAfter: null);
+                    throttled = newLimit < previousLimit;
                 }
             }
 
             if (throttled)
             {
                 _logger.LogWarning(
-                    "Detected connection reset burst ({BurstCount} resets in 2s); rolling back effective concurrency from {PreviousLimit} to {NewLimit} and locking adaptive scaling.",
+                    "Detected connection reset burst ({BurstCount} resets in 2s); rolling back effective concurrency from {PreviousLimit} to {NewLimit} and entering cooldown.",
                     burstCount,
                     previousLimit,
                     newLimit);
             }
 
             return burstCount;
+        }
+
+        private void ApplyThrottleRollbackLocked(
+            long now,
+            int previousLimit,
+            int newLimit,
+            int currentRetries,
+            TimeSpan? retryAfter)
+        {
+            _effectiveMaxWorkers = newLimit;
+            _adaptiveUpperBound = Math.Max(newLimit, Math.Min(_adaptiveUpperBound, previousLimit - 1));
+            _probeInFlight = false;
+            _consecutiveDegradations = 0;
+            _bestWorkers = newLimit;
+            _bestThroughputBps = 0;
+            _lastThrottleEventTimestamp = now;
+            ResetEvalWindowLocked(now, currentRetries, -1, skipWarmup: false);
+            Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Throttled);
+
+            if (retryAfter is TimeSpan delay && delay > TimeSpan.Zero)
+            {
+                long targetTicks = (DateTimeOffset.UtcNow + delay).Ticks;
+                if (targetTicks > _rateLimitCooldownUntilTicks)
+                {
+                    _rateLimitCooldownUntilTicks = targetTicks;
+                }
+            }
         }
 
         private void NotifyChunkSuccess()
@@ -977,6 +1521,8 @@ namespace SuperDownload.Core.Engine
             headerCts.CancelAfter(_downloadOption.HeaderTimeout);
 
             _diagnostics.ObserveRequestDispatched();
+            long connectionsBefore = _diagnostics.NewConnections;
+            long requestStart = Stopwatch.GetTimestamp();
 
             try
             {
@@ -984,6 +1530,11 @@ namespace SuperDownload.Core.Engine
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     headerCts.Token).ConfigureAwait(false);
+                if (_diagnostics.NewConnections == connectionsBefore)
+                {
+                    _diagnostics.ObserveReusedHeaderLatency(Stopwatch.GetElapsedTime(requestStart).TotalMilliseconds);
+                }
+
                 _diagnostics.ObserveResponse((int)response.StatusCode, response.Version);
 
                 if (Volatile.Read(ref _serverHintCaptured) == 0)
@@ -1234,6 +1785,67 @@ namespace SuperDownload.Core.Engine
             }
         }
 
+        private bool HasCandidateWork(ChannelReader<DownloadChunkTask> channelReader)
+        {
+            if (channelReader.TryPeek(out _))
+            {
+                return true;
+            }
+
+            if (_downloadOption.EnableWorkStealing &&
+                ActiveWorkers < Math.Min(EffectiveMaxWorkers, _maxWorkStealConcurrency))
+            {
+                foreach (var job in _activeJobs.Values)
+                {
+                    var (chunkIdx, remaining) = job.GetSlowestActiveChunkSnapshot();
+                    if (chunkIdx.HasValue && remaining >= _effectiveMinStealChunkSize * 2)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            if (_downloadOption.EnableHedgedRequests && HasHedgeableStraggler())
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool TryReserveWorkerSlot(out Task slotSignal)
+        {
+            lock (_throttleLock)
+            {
+                if (_activeWorkerSlots < _effectiveMaxWorkers)
+                {
+                    _activeWorkerSlots++;
+                    slotSignal = Task.CompletedTask;
+                    return true;
+                }
+
+                slotSignal = _slotSignal.Task;
+                return false;
+            }
+        }
+
+        private void ReleaseWorkerSlot()
+        {
+            TaskCompletionSource toRelease;
+            lock (_throttleLock)
+            {
+                if (_activeWorkerSlots > 0)
+                {
+                    _activeWorkerSlots--;
+                }
+
+                toRelease = _slotSignal;
+                _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            toRelease.TrySetResult();
+        }
+
         private async Task WorkLoopAsync(int workerId, ChannelReader<DownloadChunkTask> channelReader, CancellationToken schedulerToken)
         {
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
@@ -1246,47 +1858,78 @@ namespace SuperDownload.Core.Engine
                     // 先捕获信号版本，避免检查队列/窃取与挂起等待之间出现 lost wakeup。
                     Task workSignal = GetWorkSignalTask();
 
-                    // 1. Prioritize consuming queued work items from the Channel.
-                    // 1. 优先消费 Channel 中待执行的工单。
-                    if (channelReader.TryRead(out var task))
+                    if (!HasCandidateWork(channelReader))
                     {
-                        await ProcessChunkTaskAsync(workerId, task, buffer, schedulerToken).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    // 2. Never stay idle when the queue is empty: steal half of an active slow chunk.
-                    // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间。
-                    if (_downloadOption.EnableWorkStealing &&
-                        TryStealChunk(workerId, out var stolenTask, out var stealEvent) &&
-                        stolenTask != null)
-                    {
-                        if (stealEvent != null)
+                        if (channelReader.Completion.IsCompleted)
                         {
-                            Interlocked.Increment(ref _workerMetrics[workerId - 1].StolenTaskCount);
-                            Interlocked.Add(ref _workerMetrics[workerId - 1].StolenBytes, stealEvent.StolenBytes);
-
-                            _logger.LogDebug(
-                                "Worker #{ThiefWorkerId} stole {StolenBytes} bytes from Worker #{VictimWorkerId} (Chunk #{VictimChunkIndex} -> Chunk #{StolenChunkIndex}).",
-                                stealEvent.ThiefWorkerId,
-                                stealEvent.StolenBytes,
-                                stealEvent.VictimWorkerId,
-                                stealEvent.VictimChunkIndex,
-                                stealEvent.StolenChunkIndex);
-                            WorkStolen?.Invoke(this, stealEvent);
+                            break;
                         }
 
-                        await ProcessChunkTaskAsync(workerId, stolenTask, buffer, schedulerToken).ConfigureAwait(false);
+                        await workSignal.WaitAsync(schedulerToken).ConfigureAwait(false);
                         continue;
                     }
 
-                    // 3. Endgame hedged backup requests: race slow tail straggler chunks on a fresh connection.
-                    // 3. 收尾阶段对冲备份请求：在全新连接上竞速慢速尾块以消除长尾卡顿。
-                    if (_downloadOption.EnableHedgedRequests &&
-                        TryAcquireHedgedWork(workerId, out var hedgedWork) &&
-                        hedgedWork != null)
+                    // Enforce effective concurrency cap before dequeuing/stealing/hedging so excess workers stay parked after AIMD pullback.
+                    // 在出队、窃取或对冲前严格执行有效并发上限，确保主动回退后多余 Worker 立即休眠回收。
+                    if (!TryReserveWorkerSlot(out Task slotSignal))
                     {
-                        await ExecuteHedgedRequestAsync(workerId, hedgedWork, buffer, schedulerToken).ConfigureAwait(false);
+                        if (channelReader.Completion.IsCompleted)
+                        {
+                            break;
+                        }
+
+                        await slotSignal.WaitAsync(schedulerToken).ConfigureAwait(false);
                         continue;
+                    }
+
+                    try
+                    {
+                        // 1. Prioritize consuming queued work items from the Channel.
+                        // 1. 优先消费 Channel 中待执行的工单。
+                        if (channelReader.TryRead(out var task))
+                        {
+                            await ProcessChunkTaskAsync(workerId, task, buffer, schedulerToken).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        // 2. Never stay idle when the queue is empty: steal half of an active slow chunk.
+                        // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间。
+                        if (_downloadOption.EnableWorkStealing &&
+                            TryStealChunk(workerId, out var stolenTask, out var stealEvent) &&
+                            stolenTask != null)
+                        {
+                            if (stealEvent != null)
+                            {
+                                Interlocked.Increment(ref _workerMetrics[workerId - 1].StolenTaskCount);
+                                Interlocked.Add(ref _workerMetrics[workerId - 1].StolenBytes, stealEvent.StolenBytes);
+
+                                _logger.LogDebug(
+                                    "Worker #{ThiefWorkerId} stole {StolenBytes} bytes from Worker #{VictimWorkerId} (Chunk #{VictimChunkIndex} -> Chunk #{StolenChunkIndex}).",
+                                    stealEvent.ThiefWorkerId,
+                                    stealEvent.StolenBytes,
+                                    stealEvent.VictimWorkerId,
+                                    stealEvent.VictimChunkIndex,
+                                    stealEvent.StolenChunkIndex);
+                                WorkStolen?.Invoke(this, stealEvent);
+                            }
+
+                            await ProcessChunkTaskAsync(workerId, stolenTask, buffer, schedulerToken).ConfigureAwait(false);
+                            continue;
+                        }
+
+                        // 3. Endgame hedged backup requests: race slow tail straggler chunks on a fresh connection.
+                        // 3. 收尾阶段对冲备份请求：在全新连接上竞速慢速尾块以消除长尾卡顿。
+                        if (_downloadOption.EnableHedgedRequests &&
+                            TryAcquireHedgedWork(workerId, out var hedgedWork) &&
+                            hedgedWork != null)
+                        {
+                            await ExecuteHedgedRequestAsync(workerId, hedgedWork, buffer, schedulerToken).ConfigureAwait(false);
+                            continue;
+                        }
+                    }
+                    finally
+                    {
+                        ReleaseWorkerSlot();
                     }
 
                     if (channelReader.Completion.IsCompleted)

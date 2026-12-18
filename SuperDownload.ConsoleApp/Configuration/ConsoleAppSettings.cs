@@ -285,8 +285,8 @@ namespace SuperDownload.ConsoleApp.Configuration
         public int MaxAdaptiveWorkers { get; set; } = 128;
 
         /// <summary>
-        /// Configured worker count threshold at or above which 75% slow-start is applied before adaptive probing (default: 16).
-        /// 触发 75% 慢启动的并发配置阈值，当配置并发数大于等于该值时生效（默认 16）。
+        /// Configured worker count threshold at or above which low-cap slow-start is applied before adaptive probing (default: 16).
+        /// 触发慢启动的并发配置阈值，当配置并发数大于等于该值时生效（默认 16）。
         /// </summary>
         public int SlowStartWorkerThreshold { get; set; } = 16;
 

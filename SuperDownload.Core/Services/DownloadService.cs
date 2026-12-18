@@ -784,7 +784,8 @@ namespace SuperDownload.Core.Services
                 MaxChunkSize = maxChunkSize,
                 EnableAdaptiveWorkers = raw.EnableAdaptiveWorkers,
                 MaxAdaptiveWorkers = Math.Clamp(raw.MaxAdaptiveWorkers > 0 ? raw.MaxAdaptiveWorkers : defaults.MaxAdaptiveWorkers, 1, 256),
-                SlowStartWorkerThreshold = Math.Clamp(raw.SlowStartWorkerThreshold > 0 ? raw.SlowStartWorkerThreshold : defaults.SlowStartWorkerThreshold, 1, 256)
+                SlowStartWorkerThreshold = Math.Clamp(raw.SlowStartWorkerThreshold > 0 ? raw.SlowStartWorkerThreshold : defaults.SlowStartWorkerThreshold, 1, 256),
+                SlowStartInitialWorkers = Math.Clamp(raw.SlowStartInitialWorkers > 0 ? raw.SlowStartInitialWorkers : defaults.SlowStartInitialWorkers, 1, 64)
             };
         }
 

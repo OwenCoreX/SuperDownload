@@ -273,8 +273,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 自适应 Worker 扩容的硬上限（默认 128）。");
             sb.AppendLine($"    \"maxAdaptiveWorkers\": {d.MaxAdaptiveWorkers},");
             sb.AppendLine();
-            sb.AppendLine("    // Minimum configured worker count to activate 75% slow-start ramp-up before probing (default: 16).");
-            sb.AppendLine("    // 启用 75% 慢启动的并发配置阈值：当配置并发数 >= 该值时生效（默认 16）。");
+            sb.AppendLine("    // Minimum configured worker count to activate low-cap slow-start ramp-up before probing (default: 16).");
+            sb.AppendLine("    // 启用慢启动的并发配置阈值：当配置并发数 >= 该值时从低并发平稳爬坡（默认 16）。");
             sb.AppendLine($"    \"slowStartWorkerThreshold\": {d.SlowStartWorkerThreshold},");
             sb.AppendLine();
             sb.AppendLine("    // Timeout in seconds for HTTP probing and response header handshake (Header Timeout).");
