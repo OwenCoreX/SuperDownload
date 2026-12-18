@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Net;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using SuperDownload.ConsoleApp.Localization;
@@ -44,6 +46,8 @@ namespace SuperDownload.ConsoleApp.UI
     {
         private const int MaxLogEntries = 2000;
         private const int RepaintIntervalMs = 100; // <= 10 fps
+        private static readonly Rgb IdmDarkGreen = new(21, 128, 61);
+        private static readonly Rgb IdmLightGreen = new(74, 222, 128);
 
         private readonly ConsoleStrings _strings;
         private readonly string _performanceBarStyle;
@@ -59,6 +63,10 @@ namespace SuperDownload.ConsoleApp.UI
 
         private SessionHeaderInfo? _header;
         private IReadOnlyList<ColoredSegment> _progressSegments = Array.Empty<ColoredSegment>();
+        private bool _useIdmProgressBar;
+        private double _idmProgressPercent;
+        private byte[]? _idmWorkerBuckets;
+        private IReadOnlyList<ColoredSegment>? _idmTransferStatsSegments;
         private PerformanceSnapshot _perfSnapshot;
         private SessionStatusInfo? _status;
         private HtopItem[] _actions;
@@ -276,7 +284,29 @@ namespace SuperDownload.ConsoleApp.UI
         {
             lock (_dataLock)
             {
+                _useIdmProgressBar = false;
                 _progressSegments = progressSegments ?? Array.Empty<ColoredSegment>();
+            }
+
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+        }
+
+        public void SetProgressBar(
+            double progressPercent,
+            byte[]? workerBuckets,
+            IReadOnlyList<ColoredSegment>? transferStatsSegments = null)
+        {
+            byte[]? bucketsCopy = workerBuckets is { Length: > 0 } ? (byte[])workerBuckets.Clone() : null;
+
+            lock (_dataLock)
+            {
+                _useIdmProgressBar = true;
+                _idmProgressPercent = progressPercent;
+                _idmWorkerBuckets = bucketsCopy;
+                _idmTransferStatsSegments = transferStatsSegments;
             }
 
             if (!_isRedirected)
@@ -405,6 +435,10 @@ namespace SuperDownload.ConsoleApp.UI
                 // Snapshot state under _dataLock
                 SessionHeaderInfo? header;
                 IReadOnlyList<ColoredSegment> progressSegments;
+                bool useIdmProgressBar;
+                double idmProgressPercent;
+                byte[]? idmWorkerBuckets;
+                IReadOnlyList<ColoredSegment>? idmTransferStats;
                 PerformanceSnapshot perfSnapshot;
                 SessionStatusInfo? status;
                 HtopItem[] actions;
@@ -412,6 +446,10 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     header = _header;
                     progressSegments = _progressSegments;
+                    useIdmProgressBar = _useIdmProgressBar;
+                    idmProgressPercent = _idmProgressPercent;
+                    idmWorkerBuckets = _idmWorkerBuckets;
+                    idmTransferStats = _idmTransferStatsSegments;
                     perfSnapshot = _perfSnapshot;
                     status = _status;
                     actions = _actions;
@@ -442,7 +480,8 @@ namespace SuperDownload.ConsoleApp.UI
                     _strings);
                 int perfRowCount = Math.Min(Math.Max(1, perfRows.Count), 2);
 
-                int progressRowCount = 1;
+                bool showTransferStatsRow = useIdmProgressBar && idmTransferStats is { Count: > 0 };
+                int progressRowCount = showTransferStatsRow ? 2 : 1;
                 int footerTotalWithoutProgSep = actionRowCount + statusRowCount + perfRowCount + progressRowCount;
 
                 // Shrink footer gracefully on tiny terminals (< 12 rows)
@@ -452,12 +491,18 @@ namespace SuperDownload.ConsoleApp.UI
                     statusRowCount = Math.Min(statusRowCount, 1);
                     actionRowCount = Math.Min(actionRowCount, 1);
                     footerTotalWithoutProgSep = actionRowCount + statusRowCount + perfRowCount + progressRowCount;
+                    if (logStartRow + footerTotalWithoutProgSep >= height && showTransferStatsRow)
+                    {
+                        showTransferStatsRow = false;
+                        progressRowCount = 1;
+                        footerTotalWithoutProgSep = actionRowCount + statusRowCount + perfRowCount + progressRowCount;
+                    }
                 }
 
                 bool showProgressSep = (height - footerTotalWithoutProgSep - logStartRow) >= 2;
                 int progressSepRow = showProgressSep ? height - footerTotalWithoutProgSep - 1 : -1;
-                int progressRow = height - footerTotalWithoutProgSep;
-                int perfStartRow = progressRow + progressRowCount;
+                int progressStartRow = height - footerTotalWithoutProgSep;
+                int perfStartRow = progressStartRow + progressRowCount;
                 int statusStartRow = perfStartRow + perfRowCount;
                 int actionStartRow = statusStartRow + statusRowCount;
 
@@ -467,7 +512,7 @@ namespace SuperDownload.ConsoleApp.UI
                     _actionHitboxes = hitboxes;
                 }
 
-                int logEndRowExclusive = showProgressSep ? progressSepRow : progressRow;
+                int logEndRowExclusive = showProgressSep ? progressSepRow : progressStartRow;
                 int logHeight = Math.Max(0, logEndRowExclusive - logStartRow);
 
                 // Render Region 1: Header + Top Separator
@@ -500,15 +545,30 @@ namespace SuperDownload.ConsoleApp.UI
                     }
                 }
 
-                // Render Region 3: Separator + In-place Progress Row
+                // Render Region 3: Separator + Optional Transfer Stats + Full-Width IDM Progress Bar (or legacy Progress Row)
                 if (showProgressSep && progressSepRow >= 0 && progressSepRow < height)
                 {
                     WriteDiffRow(progressSepRow, separatorSegments, width, padRight: true, padBg: null, ellipsize: false);
                 }
 
-                if (progressRow >= 0 && progressRow < height)
+                if (useIdmProgressBar)
                 {
-                    WriteDiffRow(progressRow, progressSegments, width, padRight: true, padBg: null, ellipsize: true);
+                    int barRow = progressStartRow;
+                    if (showTransferStatsRow && idmTransferStats != null && progressStartRow >= 0 && progressStartRow < height)
+                    {
+                        WriteDiffRow(progressStartRow, idmTransferStats, width, padRight: true, padBg: null, ellipsize: true);
+                        barRow = progressStartRow + 1;
+                    }
+
+                    if (barRow >= 0 && barRow < height)
+                    {
+                        IReadOnlyList<ColoredSegment> barSegs = BuildIdmProgressBarSegments(idmProgressPercent, idmWorkerBuckets, width);
+                        WriteDiffRow(barRow, barSegs, width, padRight: true, padBg: null, ellipsize: false);
+                    }
+                }
+                else if (progressStartRow >= 0 && progressStartRow < height)
+                {
+                    WriteDiffRow(progressStartRow, progressSegments, width, padRight: true, padBg: null, ellipsize: true);
                 }
 
                 // Render Region 4: Performance Bar
@@ -583,21 +643,23 @@ namespace SuperDownload.ConsoleApp.UI
                 },
                 new ColoredSegment[]
                 {
+                    new($"{_strings.SessionResumableLabel}: ", Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray),
                     new(
-                        header.SupportsRange ? _strings.SessionResumableYes : _strings.SessionResumableNo,
-                        Fg: header.SupportsRange ? UIColors.Green : UIColors.Orange,
-                        Bold: false,
-                        FallbackFg: header.SupportsRange ? ConsoleColor.Green : ConsoleColor.DarkYellow)
+                        header.SupportsRange ? _strings.SessionYes : _strings.SessionNo,
+                        Fg: header.SupportsRange ? UIColors.Green : UIColors.Red,
+                        Bold: true,
+                        FallbackFg: header.SupportsRange ? ConsoleColor.Green : ConsoleColor.Red)
                 },
                 new ColoredSegment[]
                 {
+                    new($"{_strings.SessionMultiThreadLabel}: ", Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray),
                     new(
                         header.MultiThread
-                            ? _strings.SessionMultiThreadTag(header.ChunkCount)
-                            : _strings.SessionSingleStreamTag,
-                        Fg: header.MultiThread ? UIColors.HtopCyan : UIColors.Orange,
-                        Bold: false,
-                        FallbackFg: header.MultiThread ? ConsoleColor.Cyan : ConsoleColor.DarkYellow)
+                            ? _strings.SessionMultiThreadYes(header.ChunkCount)
+                            : _strings.SessionMultiThreadNo,
+                        Fg: header.MultiThread ? UIColors.Green : UIColors.Red,
+                        Bold: true,
+                        FallbackFg: header.MultiThread ? ConsoleColor.Green : ConsoleColor.Red)
                 }
             };
 
@@ -840,7 +902,7 @@ namespace SuperDownload.ConsoleApp.UI
                 int code = status.LastHttpStatusCode.Value;
                 (Rgb fg, ConsoleColor fallback) = ResolveHttpStatusColor(code);
                 segs.Add(new ColoredSegment(
-                    code.ToString(CultureInfo.InvariantCulture),
+                    FormatHttpStatus(code),
                     Fg: fg,
                     Bold: true,
                     FallbackFg: fallback));
@@ -848,13 +910,171 @@ namespace SuperDownload.ConsoleApp.UI
             else
             {
                 segs.Add(new ColoredSegment(
-                    "---",
+                    "HTTP ---",
                     Fg: UIColors.DarkGray,
                     Bold: false,
                     FallbackFg: ConsoleColor.DarkGray));
             }
 
             return segs;
+        }
+
+        private static IReadOnlyList<ColoredSegment> BuildIdmProgressBarSegments(
+            double progressPercent,
+            byte[]? workerBuckets,
+            int width)
+        {
+            double clamped = double.IsNaN(progressPercent) || double.IsInfinity(progressPercent)
+                ? 0.0
+                : Math.Clamp(progressPercent, 0.0, 100.0);
+
+            string pctText = string.Format(CultureInfo.InvariantCulture, "{0,5:F1}%", clamped);
+            int pctWidth = TextWidth.Measure(pctText);
+            int barCols = Math.Max(4, width - pctWidth - 3); // '[' + bar + ']' + ' ' + pctText
+
+            var segments = new List<ColoredSegment>(16)
+            {
+                new("[", Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White)
+            };
+
+            if (workerBuckets is { Length: > 0 })
+            {
+                int bucketLen = workerBuckets.Length;
+                byte currentBucket = 255;
+                int runLength = 0;
+
+                for (int i = 0; i < barCols; i++)
+                {
+                    int idx = (int)((long)i * bucketLen / barCols);
+                    if (idx >= bucketLen)
+                    {
+                        idx = bucketLen - 1;
+                    }
+
+                    byte b = workerBuckets[idx];
+                    byte normalized = b == 1 ? (byte)1 : b == 2 ? (byte)2 : (byte)0;
+                    if (normalized == currentBucket)
+                    {
+                        runLength++;
+                    }
+                    else
+                    {
+                        if (runLength > 0)
+                        {
+                            segments.Add(CreateIdmRunSegment(currentBucket, runLength));
+                        }
+
+                        currentBucket = normalized;
+                        runLength = 1;
+                    }
+                }
+
+                if (runLength > 0)
+                {
+                    segments.Add(CreateIdmRunSegment(currentBucket, runLength));
+                }
+            }
+            else
+            {
+                int filledCols = Math.Clamp((int)Math.Round(clamped / 100.0 * barCols), 0, barCols);
+                int emptyCols = Math.Max(0, barCols - filledCols);
+
+                if (filledCols > 0)
+                {
+                    segments.Add(new ColoredSegment(
+                        new string('█', filledCols),
+                        Fg: UIColors.BrightGreen,
+                        FallbackFg: ConsoleColor.Green));
+                }
+
+                if (emptyCols > 0)
+                {
+                    segments.Add(new ColoredSegment(
+                        new string('░', emptyCols),
+                        Fg: UIColors.DarkGray,
+                        FallbackFg: ConsoleColor.DarkGray));
+                }
+            }
+
+            segments.Add(new ColoredSegment("]", Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White));
+            segments.Add(new ColoredSegment(" " + pctText, Fg: UIColors.White, Bold: true, FallbackFg: ConsoleColor.White));
+            return segments;
+        }
+
+        private static ColoredSegment CreateIdmRunSegment(byte bucketState, int count)
+        {
+            return bucketState switch
+            {
+                1 => new ColoredSegment(new string('█', count), Fg: IdmDarkGreen, FallbackFg: ConsoleColor.DarkGreen),
+                2 => new ColoredSegment(new string('█', count), Fg: IdmLightGreen, FallbackFg: ConsoleColor.Green),
+                _ => new ColoredSegment(new string('░', count), Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+            };
+        }
+
+        internal static string FormatHttpStatus(int statusCode)
+        {
+            string? reason = statusCode switch
+            {
+                200 => "OK",
+                206 => "Partial Content",
+                301 => "Moved Permanently",
+                302 => "Found",
+                304 => "Not Modified",
+                307 => "Temporary Redirect",
+                308 => "Permanent Redirect",
+                400 => "Bad Request",
+                401 => "Unauthorized",
+                403 => "Forbidden",
+                404 => "Not Found",
+                405 => "Method Not Allowed",
+                408 => "Request Timeout",
+                412 => "Precondition Failed",
+                416 => "Range Not Satisfiable",
+                421 => "Misdirected Request",
+                425 => "Too Early",
+                429 => "Too Many Requests",
+                499 => "Client Closed Request",
+                500 => "Internal Server Error",
+                502 => "Bad Gateway",
+                503 => "Service Unavailable",
+                504 => "Gateway Timeout",
+                520 => "Web Server Error",
+                521 => "Web Server Down",
+                522 => "Connection Timed Out",
+                523 => "Origin Unreachable",
+                524 => "Timeout Occurred",
+                530 => "Origin DNS Error",
+                _ => Enum.IsDefined(typeof(HttpStatusCode), statusCode)
+                    ? SplitPascalCase(((HttpStatusCode)statusCode).ToString())
+                    : null
+            };
+
+            return string.IsNullOrEmpty(reason)
+                ? string.Format(CultureInfo.InvariantCulture, "HTTP {0}", statusCode)
+                : string.Format(CultureInfo.InvariantCulture, "HTTP {0} {1}", statusCode, reason);
+        }
+
+        private static string SplitPascalCase(string enumName)
+        {
+            if (string.IsNullOrEmpty(enumName))
+            {
+                return string.Empty;
+            }
+
+            var sb = new StringBuilder(enumName.Length + 6);
+            for (int i = 0; i < enumName.Length; i++)
+            {
+                char c = enumName[i];
+                if (i > 0 && char.IsUpper(c) &&
+                    (char.IsLower(enumName[i - 1]) || (i + 1 < enumName.Length && char.IsLower(enumName[i + 1]))))
+                {
+                    sb.Append(' ');
+                }
+
+                sb.Append(c);
+            }
+
+            return sb.ToString();
         }
 
         internal static (Rgb Fg, ConsoleColor Fallback) ResolveHttpStatusColor(int statusCode)

@@ -43,7 +43,9 @@ namespace SuperDownload.ConsoleApp.UI
         int StealCount,
         IReadOnlyList<HashResult> Hashes,
         IReadOnlyList<WorkerStatistics> Workers,
-        IReadOnlyList<DiagnosticEvent> Diagnostics);
+        IReadOnlyList<DiagnosticEvent> Diagnostics,
+        bool IsSuccess = true,
+        ErrorAdvice? FailureAdvice = null);
 
     /// <summary>
     /// Interactive post-download summary screen supporting a side-by-side dual-column layout
@@ -55,10 +57,14 @@ namespace SuperDownload.ConsoleApp.UI
         private const int DualColumnMinWidth = 120;
         private static readonly Rgb FocusedHeaderBg = new(24, 52, 82);
         private static readonly Rgb UnfocusedHeaderBg = new(31, 41, 55);
+        private static readonly Rgb WarningBannerBg = new(124, 45, 18);
+        private static readonly Rgb ErrorBannerBg = new(127, 29, 29);
 
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
         private sealed record MouseScreenEvent(ConsoleMouseClick Click) : ScreenEvent;
+        private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
+        private sealed record DragScreenEvent(ConsoleMouseClick Drag) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
         private sealed class RenderState
@@ -71,8 +77,12 @@ namespace SuperDownload.ConsoleApp.UI
             public int LeftTotalLines { get; set; }
             public int RightTotalLines { get; set; }
             public int SingleTotalLines { get; set; }
+            public int ContentStartRow { get; set; } = 1;
             public int ViewportRows { get; set; }
             public int DividerCol { get; set; } = -1;
+            public int LeftScrollbarCol { get; set; } = -1;
+            public int RightScrollbarCol { get; set; } = -1;
+            public int DraggingScrollbar { get; set; } = -1; // -1 none, 0 left, 1 right, 2 single
             public bool IsSideBySide { get; set; }
             public bool ShowWorkersInClassic { get; set; }
             public int BottomBarStartRow { get; set; }
@@ -104,6 +114,8 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.KeyPressed += k => TryAddEvent(events, new KeyScreenEvent(k));
             input.MouseClicked += m => TryAddEvent(events, new MouseScreenEvent(m));
+            input.MouseWheelScrolled += w => TryAddEvent(events, new WheelScreenEvent(w));
+            input.MouseDragged += d => TryAddEvent(events, new DragScreenEvent(d));
             input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
 
             bool previousCursorVisible = true;
@@ -139,6 +151,23 @@ namespace SuperDownload.ConsoleApp.UI
                         continue;
                     }
 
+                    if (ev is WheelScreenEvent wheelEv)
+                    {
+                        HandleMouseWheel(wheelEv.Wheel, state);
+                        Render(data, settings, strings, isClassic, workerMode, state);
+                        continue;
+                    }
+
+                    if (ev is DragScreenEvent dragEv)
+                    {
+                        if (HandleMouseDrag(dragEv.Drag, state))
+                        {
+                            Render(data, settings, strings, isClassic, workerMode, state);
+                        }
+
+                        continue;
+                    }
+
                     if (ev is MouseScreenEvent mouseEv)
                     {
                         SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, isClassic, workerMode, state);
@@ -153,6 +182,7 @@ namespace SuperDownload.ConsoleApp.UI
 
                     if (ev is KeyScreenEvent keyEv)
                     {
+                        state.DraggingScrollbar = -1;
                         SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, isClassic, workerMode, state);
                         if (keyAction.HasValue)
                         {
@@ -193,6 +223,7 @@ namespace SuperDownload.ConsoleApp.UI
             int barRowOffset = click.Y - state.BottomBarStartRow;
             if (barRowOffset >= 0)
             {
+                state.DraggingScrollbar = -1;
                 foreach (HtopHitbox hb in state.Hitboxes)
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
@@ -201,6 +232,14 @@ namespace SuperDownload.ConsoleApp.UI
                     }
                 }
             }
+
+            // Clicking on a scrollbar jumps proportionally to that position
+            if (TryHandleScrollbarPointer(click.X, click.Y, state, isDrag: false))
+            {
+                return null;
+            }
+
+            state.DraggingScrollbar = -1;
 
             // Clicking a column in side-by-side dual mode switches focus
             if (state.IsSideBySide && state.DividerCol > 0 && click.Y >= 1 && click.Y < state.BottomBarStartRow)
@@ -216,6 +255,105 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             return null;
+        }
+
+        private static void HandleMouseWheel(ConsoleMouseWheel wheel, RenderState state)
+        {
+            int delta = wheel.Delta > 0 ? -3 : 3;
+            if (state.IsSideBySide && state.DividerCol > 0)
+            {
+                if (wheel.X < state.DividerCol)
+                {
+                    int maxLeft = Math.Max(0, state.LeftTotalLines - state.ViewportRows);
+                    state.LeftScrollOffset = Math.Clamp(state.LeftScrollOffset + delta, 0, maxLeft);
+                }
+                else
+                {
+                    int maxRight = Math.Max(0, state.RightTotalLines - state.ViewportRows);
+                    state.RightScrollOffset = Math.Clamp(state.RightScrollOffset + delta, 0, maxRight);
+                }
+            }
+            else
+            {
+                int maxSingle = Math.Max(0, state.SingleTotalLines - state.ViewportRows);
+                state.SingleScrollOffset = Math.Clamp(state.SingleScrollOffset + delta, 0, maxSingle);
+            }
+        }
+
+        private static bool HandleMouseDrag(ConsoleMouseClick drag, RenderState state)
+        {
+            if (!drag.IsLeftButton)
+            {
+                return false;
+            }
+
+            return TryHandleScrollbarPointer(drag.X, drag.Y, state, isDrag: true);
+        }
+
+        private static bool TryHandleScrollbarPointer(int x, int y, RenderState state, bool isDrag)
+        {
+            if (state.ViewportRows <= 0)
+            {
+                return false;
+            }
+
+            int relY = y - state.ContentStartRow;
+            bool inViewportRows = relY >= 0 && relY < state.ViewportRows;
+
+            int targetBar = -1;
+            if (isDrag && state.DraggingScrollbar >= 0)
+            {
+                targetBar = state.DraggingScrollbar;
+                relY = Math.Clamp(relY, 0, state.ViewportRows - 1);
+            }
+            else if (inViewportRows)
+            {
+                if (state.IsSideBySide)
+                {
+                    if (state.LeftScrollbarCol >= 0 && x == state.LeftScrollbarCol)
+                    {
+                        targetBar = 0;
+                    }
+                    else if (state.RightScrollbarCol >= 0 && x == state.RightScrollbarCol)
+                    {
+                        targetBar = 1;
+                    }
+                }
+                else if (state.RightScrollbarCol >= 0 && x == state.RightScrollbarCol)
+                {
+                    targetBar = 2;
+                }
+            }
+
+            if (targetBar < 0)
+            {
+                return false;
+            }
+
+            state.DraggingScrollbar = targetBar;
+            double ratio = state.ViewportRows <= 1
+                ? 0.0
+                : Math.Clamp((double)relY / (state.ViewportRows - 1), 0.0, 1.0);
+
+            if (targetBar == 0)
+            {
+                int maxLeft = Math.Max(0, state.LeftTotalLines - state.ViewportRows);
+                state.LeftScrollOffset = Math.Clamp((int)Math.Round(ratio * maxLeft), 0, maxLeft);
+                state.FocusedColumn = 0;
+            }
+            else if (targetBar == 1)
+            {
+                int maxRight = Math.Max(0, state.RightTotalLines - state.ViewportRows);
+                state.RightScrollOffset = Math.Clamp((int)Math.Round(ratio * maxRight), 0, maxRight);
+                state.FocusedColumn = 1;
+            }
+            else
+            {
+                int maxSingle = Math.Max(0, state.SingleTotalLines - state.ViewportRows);
+                state.SingleScrollOffset = Math.Clamp((int)Math.Round(ratio * maxSingle), 0, maxSingle);
+            }
+
+            return true;
         }
 
         private static SummaryAction? HandleKeyPress(
@@ -411,9 +549,15 @@ namespace SuperDownload.ConsoleApp.UI
         {
             GetWindowSize(out int width, out int height);
 
-            // 1. Top title bar
-            string titleText = strings.SummaryScreenTitle(data.Task.FileName ?? Path.GetFileName(data.FullFilePath));
-            AnsiWriter.WriteAt(0, 0, HtopBar.Title(titleText, width), width, padRight: true);
+            // 1. Top title bar (green on success, red on failure)
+            string fileName = data.Task.FileName ?? Path.GetFileName(data.FullFilePath);
+            string titleText = data.IsSuccess
+                ? strings.SummaryScreenTitle(fileName)
+                : strings.SummaryScreenFailureTitle(fileName);
+            IReadOnlyList<ColoredSegment> titleSegs = data.IsSuccess
+                ? HtopBar.TitleGreen(titleText, width)
+                : HtopBar.TitleRed(titleText, width);
+            AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop action bar
             List<HtopItem> barItems = BuildBarItems(data, isClassic, workerMode, state, strings);
@@ -427,14 +571,43 @@ namespace SuperDownload.ConsoleApp.UI
             bool useSideBySide = !isClassic && width >= DualColumnMinWidth;
             state.IsSideBySide = useSideBySide;
 
+            // 2.5 Prominent warning/error notice banner right below header on success with diagnostics
+            int bodyStartRow = 1;
+            if (data.IsSuccess && data.Diagnostics is { Count: > 0 })
+            {
+                int warnCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+                int errCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
+                if ((warnCount > 0 || errCount > 0) && bottomBarStartRow >= 5)
+                {
+                    string bannerText = " " + strings.SummaryDiagnosticsBanner(warnCount, errCount, useSideBySide);
+                    Rgb bannerBg = errCount > 0 ? ErrorBannerBg : WarningBannerBg;
+                    ConsoleColor bannerFallbackBg = errCount > 0 ? ConsoleColor.DarkRed : ConsoleColor.DarkYellow;
+                    AnsiWriter.WriteAt(
+                        0,
+                        1,
+                        [
+                            new ColoredSegment(
+                                TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                                Fg: UIColors.Yellow,
+                                Bg: bannerBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.Yellow,
+                                FallbackBg: bannerFallbackBg)
+                        ],
+                        width,
+                        padRight: true);
+                    bodyStartRow = 2;
+                }
+            }
+
             if (useSideBySide)
             {
-                RenderDualSideBySide(data, strings, width, bottomBarStartRow, state);
+                RenderDualSideBySide(data, strings, width, bodyStartRow, bottomBarStartRow, state);
             }
             else
             {
                 bool showWorkers = !isClassic || workerMode == "always" || (workerMode == "ask" && state.ShowWorkersInClassic);
-                RenderSingleColumn(data, strings, width, bottomBarStartRow, showWorkers, state);
+                RenderSingleColumn(data, strings, width, bodyStartRow, bottomBarStartRow, showWorkers, state);
             }
 
             // 3. Render bottom htop bar
@@ -452,6 +625,7 @@ namespace SuperDownload.ConsoleApp.UI
             SummaryData data,
             ConsoleStrings strings,
             int width,
+            int bodyStartRow,
             int bottomBarStartRow,
             RenderState state)
         {
@@ -461,9 +635,11 @@ namespace SuperDownload.ConsoleApp.UI
             int rightPaneWidth = width - rightPaneStartCol;
 
             state.DividerCol = dividerCol;
+            state.LeftScrollbarCol = leftPaneWidth - 1;
+            state.RightScrollbarCol = width - 1;
 
-            // Row 1: Pane headers with active focus indicator
-            int headerRow = 1;
+            // Pane headers with active focus indicator
+            int headerRow = bodyStartRow;
             bool leftFocused = state.FocusedColumn == 0;
             bool rightFocused = state.FocusedColumn == 1;
 
@@ -523,9 +699,10 @@ namespace SuperDownload.ConsoleApp.UI
             List<IReadOnlyList<ColoredSegment>> leftLines = BuildLeftColumnLines(data, strings, leftContentWidth);
             List<IReadOnlyList<ColoredSegment>> rightLines = BuildRightColumnLines(data, strings, rightContentWidth);
 
-            int contentStartRow = 2;
+            int contentStartRow = headerRow + 1;
             int viewportRows = Math.Max(1, bottomBarStartRow - contentStartRow);
 
+            state.ContentStartRow = contentStartRow;
             state.ViewportRows = viewportRows;
             state.LeftTotalLines = leftLines.Count;
             state.RightTotalLines = rightLines.Count;
@@ -587,11 +764,14 @@ namespace SuperDownload.ConsoleApp.UI
             SummaryData data,
             ConsoleStrings strings,
             int width,
+            int bodyStartRow,
             int bottomBarStartRow,
             bool showWorkers,
             RenderState state)
         {
             state.DividerCol = -1;
+            state.LeftScrollbarCol = -1;
+            state.RightScrollbarCol = width - 1;
 
             int contentWidth = Math.Max(20, width - 2);
             List<IReadOnlyList<ColoredSegment>> lines = BuildLeftColumnLines(data, strings, contentWidth);
@@ -605,9 +785,10 @@ namespace SuperDownload.ConsoleApp.UI
 
             lines.AddRange(BuildDiagnosticsLines(data, strings, contentWidth));
 
-            int contentStartRow = 1;
+            int contentStartRow = bodyStartRow;
             int viewportRows = Math.Max(1, bottomBarStartRow - contentStartRow);
 
+            state.ContentStartRow = contentStartRow;
             state.ViewportRows = viewportRows;
             state.SingleTotalLines = lines.Count;
 
@@ -645,16 +826,48 @@ namespace SuperDownload.ConsoleApp.UI
             int labelColWidth = strings.IsZhCn ? 14 : 16;
             int valueWidth = Math.Max(12, width - labelColWidth - 2);
 
+            // Prominent failure diagnosis block when download failed
+            if (!data.IsSuccess && data.FailureAdvice != null)
+            {
+                lines.AddRange(ErrorAdvisor.RenderMultiLine(data.FailureAdvice, width, strings));
+                lines.Add(Array.Empty<ColoredSegment>());
+            }
+
             // General Summary section
             lines.Add(MakeSectionHeader(strings.SummarySectionGeneral, width));
 
-            AddField(lines, strings.SummaryLabelFileName, data.Task.FileName ?? Path.GetFileName(data.FullFilePath), labelColWidth, valueWidth, UIColors.BrightGreen, ConsoleColor.Green, bold: true);
+            AddField(
+                lines,
+                strings.SummaryLabelFileName,
+                data.Task.FileName ?? Path.GetFileName(data.FullFilePath),
+                labelColWidth,
+                valueWidth,
+                data.IsSuccess ? UIColors.BrightGreen : UIColors.Red,
+                data.IsSuccess ? ConsoleColor.Green : ConsoleColor.Red,
+                bold: true);
 
             long? sizeBytes = data.Task.ContentLength ?? (data.Task.DownloadBytes > 0 ? data.Task.DownloadBytes : null);
             string sizeStr = sizeBytes.HasValue
                 ? $"{FileHelper.ToReadableFileSize(sizeBytes)} ({sizeBytes.Value:N0} B)"
                 : strings.UnknownSize;
             AddField(lines, strings.SummaryLabelFileSize, sizeStr, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
+
+            if (!data.IsSuccess)
+            {
+                long downloaded = Math.Max(0, data.Task.DownloadBytes);
+                string progressStr;
+                if (data.Task.ContentLength.HasValue && data.Task.ContentLength.Value > 0)
+                {
+                    double pct = Math.Clamp((double)downloaded / data.Task.ContentLength.Value * 100.0, 0.0, 100.0);
+                    progressStr = $"{FileHelper.ToReadableFileSize(downloaded)} / {FileHelper.ToReadableFileSize(data.Task.ContentLength.Value)} ({pct:F1}%)";
+                }
+                else
+                {
+                    progressStr = FileHelper.ToReadableFileSize(downloaded);
+                }
+
+                AddField(lines, strings.SummaryLabelPartialProgress, progressStr, labelColWidth, valueWidth, UIColors.Orange, ConsoleColor.Yellow, bold: true);
+            }
 
             AddField(
                 lines,
@@ -735,16 +948,29 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleStrings strings,
             int width)
         {
-            var lines = new List<IReadOnlyList<ColoredSegment>>
-            {
-                MakeSectionHeader(strings.SummarySectionWorkers, width)
-            };
-
             if (data.Workers == null || data.Workers.Count == 0)
             {
-                lines.Add([new ColoredSegment(strings.SummaryNoWorkers, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)]);
-                return lines;
+                return
+                [
+                    MakeSectionHeader(strings.SummarySectionWorkers, width),
+                    [new ColoredSegment(strings.SummaryNoWorkers, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)]
+                ];
             }
+
+            double maxShare = 0.0;
+            foreach (WorkerStatistics w in data.Workers)
+            {
+                if (w.DidWork && w.SharePercentage > maxShare)
+                {
+                    maxShare = w.SharePercentage;
+                }
+            }
+
+            int barScale = ResolveWorkerBarScale(maxShare);
+            var lines = new List<IReadOnlyList<ColoredSegment>>
+            {
+                MakeSectionHeader(strings.SummarySectionWorkersWithScale(barScale), width)
+            };
 
             int barWidth = width >= 56 ? 12 : 8;
 
@@ -764,7 +990,8 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 double pct = Math.Clamp(worker.SharePercentage, 0.0, 100.0);
-                int filled = Math.Clamp((int)Math.Round(pct / 100.0 * barWidth), 0, barWidth);
+                double scaledRatio = Math.Clamp(pct / barScale, 0.0, 1.0);
+                int filled = Math.Clamp((int)Math.Round(scaledRatio * barWidth), 0, barWidth);
                 if (filled == 0 && worker.DownloadedBytes > 0)
                 {
                     filled = 1;
@@ -774,7 +1001,8 @@ namespace SuperDownload.ConsoleApp.UI
 
                 string pctText = $"{pct,5:F1}% ";
                 string sizeText = $"{worker.FormattedDownloadedSize,10}";
-                string metaText = $" {strings.SummaryWorkerChunksShort(worker.CompletedChunks)} {strings.SummaryWorkerStealsShort(worker.StolenTaskCount)} {worker.ActiveDuration:mm\\:ss}";
+                string durationText = $"{FormatWorkerDuration(worker.ActiveDuration),5}";
+                string metaText = $" {strings.SummaryWorkerChunksShort(worker.CompletedChunks)} {strings.SummaryWorkerStealsShort(worker.StolenTaskCount)} {durationText}";
 
                 lines.Add(
                 [
@@ -790,6 +1018,22 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             return lines;
+        }
+
+        private static int ResolveWorkerBarScale(double maxSharePercentage)
+        {
+            if (maxSharePercentage <= 5.0) return 10;
+            if (maxSharePercentage <= 10.0) return 15;
+            if (maxSharePercentage <= 20.0) return 20;
+            if (maxSharePercentage <= 30.0) return 30;
+            if (maxSharePercentage <= 50.0) return 50;
+            return 100;
+        }
+
+        private static string FormatWorkerDuration(TimeSpan duration)
+        {
+            int totalMinutes = (int)duration.TotalMinutes;
+            return $"{totalMinutes:00}:{duration.Seconds:00}";
         }
 
         private static List<IReadOnlyList<ColoredSegment>> BuildDiagnosticsLines(
@@ -995,8 +1239,18 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static void WritePlainTextReport(SummaryData data, ConsoleAppSettings settings, ConsoleStrings strings)
         {
-            Console.WriteLine(strings.ReportHeader);
-            Console.WriteLine(strings.ReportFileName(data.Task.FileName ?? Path.GetFileName(data.FullFilePath)));
+            string fileName = data.Task.FileName ?? Path.GetFileName(data.FullFilePath);
+            Console.WriteLine(data.IsSuccess ? strings.ReportHeader : strings.SummaryScreenFailureTitle(fileName));
+            if (!data.IsSuccess && data.FailureAdvice != null)
+            {
+                Console.WriteLine(data.FailureAdvice.Title);
+                if (!string.IsNullOrWhiteSpace(data.FailureAdvice.RawMessage))
+                {
+                    Console.WriteLine(data.FailureAdvice.RawMessage);
+                }
+            }
+
+            Console.WriteLine(strings.ReportFileName(fileName));
 
             long? sizeBytes = data.Task.ContentLength ?? (data.Task.DownloadBytes > 0 ? data.Task.DownloadBytes : null);
             Console.WriteLine(strings.ReportFileSize(FileHelper.ToReadableFileSize(sizeBytes), sizeBytes));

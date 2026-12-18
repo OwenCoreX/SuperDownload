@@ -22,6 +22,8 @@ namespace SuperDownload.ConsoleApp.UI
     public static class HtopBar
     {
         private static readonly Rgb TitleBarBg = new(30, 58, 95);
+        private static readonly Rgb TitleBarGreenBg = new(20, 83, 45);
+        private static readonly Rgb TitleBarRedBg = new(127, 29, 29);
 
         /// <summary>
         /// Lays out <paramref name="items"/> in authentic Linux <c>htop</c> style, automatically wrapping onto
@@ -133,6 +135,33 @@ namespace SuperDownload.ConsoleApp.UI
         /// </summary>
         public static IReadOnlyList<ColoredSegment> Title(string text, int width)
         {
+            return BuildTitle(text, width, TitleBarBg, ConsoleColor.DarkBlue);
+        }
+
+        /// <summary>
+        /// Builds a dark-green <c>htop</c>-style header title bar for success states.
+        /// 构建用于成功状态的深绿底 <c>htop</c> 风格顶部标题栏。
+        /// </summary>
+        public static IReadOnlyList<ColoredSegment> TitleGreen(string text, int width)
+        {
+            return BuildTitle(text, width, TitleBarGreenBg, ConsoleColor.DarkGreen);
+        }
+
+        /// <summary>
+        /// Builds a dark-red <c>htop</c>-style header title bar for failure states.
+        /// 构建用于失败状态的深红底 <c>htop</c> 风格顶部标题栏。
+        /// </summary>
+        public static IReadOnlyList<ColoredSegment> TitleRed(string text, int width)
+        {
+            return BuildTitle(text, width, TitleBarRedBg, ConsoleColor.DarkRed);
+        }
+
+        private static IReadOnlyList<ColoredSegment> BuildTitle(
+            string text,
+            int width,
+            Rgb background,
+            ConsoleColor fallbackBackground)
+        {
             if (width <= 0)
             {
                 return Array.Empty<ColoredSegment>();
@@ -149,10 +178,10 @@ namespace SuperDownload.ConsoleApp.UI
                 new ColoredSegment(
                     padded,
                     Fg: UIColors.White,
-                    Bg: TitleBarBg,
+                    Bg: background,
                     Bold: true,
                     FallbackFg: ConsoleColor.White,
-                    FallbackBg: ConsoleColor.DarkBlue)
+                    FallbackBg: fallbackBackground)
             ];
         }
 

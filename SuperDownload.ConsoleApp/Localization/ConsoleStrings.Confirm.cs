@@ -34,16 +34,37 @@ namespace SuperDownload.ConsoleApp.Localization
             ? "⚠ 检测到 HTTPS → HTTP 协议降级"
             : "⚠ HTTPS → HTTP downgrade detected";
 
-        public string ConfirmYes => IsZhCn ? "✔ 是" : "✔ Yes";
-        public string ConfirmNo => IsZhCn ? "✘ 否" : "✘ No";
+        public string ConfirmYes => IsZhCn ? "是" : "Yes";
+        public string ConfirmNo => IsZhCn ? "否" : "No";
+        public string ConfirmUnknown => IsZhCn ? "未知" : "Unknown";
 
         public string ConfirmRangeSupported(int estimatedChunks) => estimatedChunks > 0
-            ? (IsZhCn ? $"✔ 支持（预计 {estimatedChunks} 个分块）" : $"✔ Supported (~{estimatedChunks} chunks)")
-            : (IsZhCn ? "✔ 支持" : "✔ Supported");
+            ? (IsZhCn ? $"是（预计 {estimatedChunks} 个分块）" : $"Yes (~{estimatedChunks} chunks)")
+            : (IsZhCn ? "是" : "Yes");
 
         public string ConfirmRangeNotSupported => IsZhCn
-            ? "✘ 不支持（将回退单线程下载）"
-            : "✘ Not supported (single-stream fallback)";
+            ? "否（将回退单线程下载）"
+            : "No (single-stream fallback)";
+
+        public string ConfirmProxyModeSystem => IsZhCn
+            ? "System（跟随系统代理）"
+            : "System (OS Default Proxy)";
+
+        public string ConfirmProxyModeDirect => IsZhCn
+            ? "Direct（强制直连，绕过 Clash / TUN）"
+            : "Direct (Bypass System Proxy & Clash TUN)";
+
+        public string ConfirmProxyModeCustom(string? url) => !string.IsNullOrWhiteSpace(url)
+            ? (IsZhCn ? $"Custom（{url}）" : $"Custom ({url})")
+            : (IsZhCn ? "Custom（未配置有效代理地址，回退直连）" : "Custom (Empty URL, direct fallback)");
+
+        public string ConfirmOpenFolderSuccess(string path) => IsZhCn
+            ? $"已打开目录: {path}"
+            : $"Opened folder: {path}";
+
+        public string ConfirmOpenFolderFailed(string error) => IsZhCn
+            ? $"打开目录失败: {error}"
+            : $"Failed to open folder: {error}";
 
         public string ConfirmEditHint => IsZhCn
             ? "(Enter 确认, Esc 取消)"
@@ -64,12 +85,15 @@ namespace SuperDownload.ConsoleApp.Localization
         // Htop bottom bar items
         public string ConfirmBarStart => IsZhCn ? "开始" : "Start";
         public string ConfirmBarRename => IsZhCn ? "重命名" : "Rename";
+        public string ConfirmBarProxy => IsZhCn ? "代理" : "Proxy";
+        public string ConfirmBarOpenFolder => IsZhCn ? "打开目录" : "Open Folder";
         public string ConfirmBarExpand => IsZhCn ? "展开" : "Expand";
         public string ConfirmBarCollapse => IsZhCn ? "收起" : "Collapse";
         public string ConfirmBarCancel => IsZhCn ? "取消" : "Cancel";
         public string ConfirmBarRetry => IsZhCn ? "重试" : "Retry";
         public string ConfirmBarBack => IsZhCn ? "返回" : "Back";
         public string ConfirmBarConfirmEdit => IsZhCn ? "确认文件名" : "Apply Name";
+        public string ConfirmBarConfirmProxy => IsZhCn ? "确认代理" : "Apply Proxy";
         public string ConfirmBarCancelEdit => IsZhCn ? "取消编辑" : "Cancel Edit";
     }
 }

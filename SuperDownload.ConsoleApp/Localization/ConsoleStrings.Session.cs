@@ -7,14 +7,25 @@ namespace SuperDownload.ConsoleApp.Localization
     public sealed partial class ConsoleStrings
     {
         // Session Header / 会话顶部元数据栏
-        public string SessionResumableYes => IsZhCn ? "断点续传 ✔" : "Resumable ✔";
-        public string SessionResumableNo => IsZhCn ? "断点续传 ✘" : "Resumable ✘";
+        public string SessionResumableLabel => IsZhCn ? "断点续传" : "Resumable";
+        public string SessionMultiThreadLabel => IsZhCn ? "多线程" : "Multi-Thread";
+        public string SessionYes => IsZhCn ? "是" : "Yes";
+        public string SessionNo => IsZhCn ? "否" : "No";
+
+        public string SessionResumableYes => IsZhCn ? "断点续传: 是" : "Resumable: Yes";
+        public string SessionResumableNo => IsZhCn ? "断点续传: 否" : "Resumable: No";
+
+        public string SessionMultiThreadYes(int chunkCount) => IsZhCn
+            ? $"是 ({chunkCount} 块)"
+            : $"Yes ({chunkCount} chunks)";
+
+        public string SessionMultiThreadNo => IsZhCn ? "否 (单流)" : "No (Single-stream)";
 
         public string SessionMultiThreadTag(int chunkCount) => IsZhCn
-            ? $"多线程 ✔ ({chunkCount} 块)"
-            : $"Multi-Thread ✔ ({chunkCount} chunks)";
+            ? $"多线程: 是 ({chunkCount} 块)"
+            : $"Multi-Thread: Yes ({chunkCount} chunks)";
 
-        public string SessionSingleStreamTag => IsZhCn ? "单流" : "Single-Stream";
+        public string SessionSingleStreamTag => IsZhCn ? "多线程: 否 (单流)" : "Multi-Thread: No (Single-stream)";
         public string SessionProxyShort => IsZhCn ? "代理" : "Proxy";
 
         // Performance Monitor / 性能监视栏

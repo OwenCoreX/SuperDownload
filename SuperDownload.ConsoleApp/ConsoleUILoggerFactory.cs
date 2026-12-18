@@ -101,13 +101,17 @@ namespace SuperDownload.ConsoleApp
                 fileLogger?.Write(logLevel, categoryName, message, exception);
 
                 string shortCat = AbbreviateCategory(categoryName);
-                string plainText = $"{timeStamp} {levelTag} {shortCat} {body}";
+                string plainText = $"[{timeStamp}] [{levelTag}] [{shortCat}] {body}";
 
                 ColoredSegment[] segments =
                 [
-                    new ColoredSegment($"{timeStamp} ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                    new ColoredSegment($"{levelTag} ", Fg: levelRgb, Bold: logLevel >= LogLevel.Warning, FallbackFg: levelFallback),
-                    new ColoredSegment($"{shortCat} ", Fg: catRgb, FallbackFg: catFallback),
+                    new ColoredSegment($"[{timeStamp}] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment(levelTag, Fg: levelRgb, Bold: logLevel >= LogLevel.Warning, FallbackFg: levelFallback),
+                    new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment(shortCat, Fg: catRgb, FallbackFg: catFallback),
+                    new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
                     new ColoredSegment(body, Fg: bodyRgb, FallbackFg: bodyFallback)
                 ];
 

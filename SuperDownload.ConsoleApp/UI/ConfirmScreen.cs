@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -25,7 +26,11 @@ namespace SuperDownload.ConsoleApp.UI
     /// Result of <see cref="ConfirmScreen.Show"/>, containing the chosen action and finalized file name.
     /// <see cref="ConfirmScreen.Show"/> 的返回结果，包含用户操作与最终确认的文件名。
     /// </summary>
-    public sealed record ConfirmResult(ConfirmAction Action, string FileName);
+    public sealed record ConfirmResult(
+        ConfirmAction Action,
+        string FileName,
+        string? ProxyModeOverride = null,
+        string? ProxyUrlOverride = null);
 
     /// <summary>
     /// Interactive htop-style pre-download confirmation screen with inline filename editing,
@@ -39,22 +44,32 @@ namespace SuperDownload.ConsoleApp.UI
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
         private sealed record MouseScreenEvent(ConsoleMouseClick Click) : ScreenEvent;
+        private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
         private sealed class RenderState
         {
             public string CurrentFileName { get; set; } = string.Empty;
             public string OriginalExtension { get; init; } = string.Empty;
+            public string CurrentProxyMode { get; set; } = "system";
+            public string CurrentProxyUrl { get; set; } = string.Empty;
+            public string PreviousProxyModeBeforeEdit { get; set; } = "system";
+            public bool ProxyChanged { get; set; }
             public bool Expanded { get; set; }
             public bool IsEditingFileName { get; set; }
+            public bool IsEditingProxyUrl { get; set; }
+            public bool IsAnyInlineEdit => IsEditingFileName || IsEditingProxyUrl;
             public string EditBuffer { get; set; } = string.Empty;
             public int EditCursor { get; set; }
             public int ScrollOffset { get; set; }
             public int FileNameContentLineIndex { get; set; } = -1;
+            public int ProxyContentLineIndex { get; set; } = -1;
             public int ContentStartRow { get; set; } = 1;
             public int ContentViewportRows { get; set; }
             public int TotalContentLines { get; set; }
             public int BottomBarStartRow { get; set; }
+            public string? StatusMessage { get; set; }
+            public bool StatusIsError { get; set; }
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
         }
 
@@ -83,10 +98,16 @@ namespace SuperDownload.ConsoleApp.UI
                 return new ConfirmResult(ConfirmAction.Start, safeInitialName);
             }
 
+            string initialProxyMode = NormalizeInitialProxyMode(settings.Download);
+            string initialProxyUrl = settings.Download?.ProxyUrl?.Trim() ?? string.Empty;
+
             var state = new RenderState
             {
                 CurrentFileName = safeInitialName,
-                OriginalExtension = Path.GetExtension(safeInitialName)
+                OriginalExtension = Path.GetExtension(safeInitialName),
+                CurrentProxyMode = initialProxyMode,
+                CurrentProxyUrl = initialProxyUrl,
+                PreviousProxyModeBeforeEdit = initialProxyMode
             };
 
             using var events = new BlockingCollection<ScreenEvent>();
@@ -94,6 +115,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.KeyPressed += k => TryAddEvent(events, new KeyScreenEvent(k));
             input.MouseClicked += m => TryAddEvent(events, new MouseScreenEvent(m));
+            input.MouseWheelScrolled += w => TryAddEvent(events, new WheelScreenEvent(w));
             input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
 
             bool previousCursorVisible = true;
@@ -129,11 +151,21 @@ namespace SuperDownload.ConsoleApp.UI
                         continue;
                     }
 
+                    if (ev is WheelScreenEvent wheelEv)
+                    {
+                        int delta = wheelEv.Wheel.Delta > 0 ? -3 : 3;
+                        state.ScrollOffset = Math.Clamp(state.ScrollOffset + delta, 0, GetMaxScroll(state));
+                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        continue;
+                    }
+
                     if (ev is MouseScreenEvent mouseEv)
                     {
                         ConfirmResult? mouseResult = HandleMouseClick(
                             mouseEv.Click,
                             probe,
+                            saveDirectory,
+                            strings,
                             readOnlyFileName,
                             state);
 
@@ -151,6 +183,8 @@ namespace SuperDownload.ConsoleApp.UI
                         ConfirmResult? keyResult = HandleKeyPress(
                             keyEv.Key,
                             probe,
+                            saveDirectory,
+                            strings,
                             readOnlyFileName,
                             state);
 
@@ -180,6 +214,8 @@ namespace SuperDownload.ConsoleApp.UI
         private static ConfirmResult? HandleMouseClick(
             ConsoleMouseClick click,
             HttpHeadRequestItem probe,
+            string saveDirectory,
+            ConsoleStrings strings,
             bool readOnlyFileName,
             RenderState state)
         {
@@ -196,14 +232,18 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
                     {
-                        return ExecuteAction(hb.ActionId, probe, readOnlyFileName, state);
+                        return ExecuteAction(hb.ActionId, probe, saveDirectory, strings, readOnlyFileName, state);
                     }
                 }
             }
 
+            if (state.IsAnyInlineEdit)
+            {
+                return null;
+            }
+
             // Clicking on the filename row enters inline edit mode
-            if (!state.IsEditingFileName &&
-                probe.IsSuccess &&
+            if (probe.IsSuccess &&
                 !readOnlyFileName &&
                 state.FileNameContentLineIndex >= 0)
             {
@@ -212,7 +252,22 @@ namespace SuperDownload.ConsoleApp.UI
                     click.Y >= state.ContentStartRow &&
                     click.Y < state.ContentStartRow + state.ContentViewportRows)
                 {
-                    EnterEditMode(state);
+                    state.StatusMessage = null;
+                    EnterFileNameEditMode(state);
+                    return null;
+                }
+            }
+
+            // Clicking on the proxy mode row cycles system -> direct -> custom (and edits URL in custom)
+            if (state.ProxyContentLineIndex >= 0)
+            {
+                int proxyScreenRow = state.ContentStartRow + (state.ProxyContentLineIndex - state.ScrollOffset);
+                if (click.Y == proxyScreenRow &&
+                    click.Y >= state.ContentStartRow &&
+                    click.Y < state.ContentStartRow + state.ContentViewportRows)
+                {
+                    state.StatusMessage = null;
+                    CycleOrEditProxyMode(state, editIfAlreadyCustom: true);
                 }
             }
 
@@ -222,10 +277,12 @@ namespace SuperDownload.ConsoleApp.UI
         private static ConfirmResult? HandleKeyPress(
             ConsoleKeyEvent key,
             HttpHeadRequestItem probe,
+            string saveDirectory,
+            ConsoleStrings strings,
             bool readOnlyFileName,
             RenderState state)
         {
-            if (state.IsEditingFileName)
+            if (state.IsAnyInlineEdit)
             {
                 HandleEditKey(key, state);
                 return null;
@@ -233,7 +290,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
             {
-                return new ConfirmResult(ConfirmAction.Cancel, state.CurrentFileName);
+                return BuildResult(ConfirmAction.Cancel, state);
             }
 
             switch (key.ConsoleKey)
@@ -241,18 +298,18 @@ namespace SuperDownload.ConsoleApp.UI
                 case ConsoleKey.Enter:
                     if (probe.IsSuccess)
                     {
-                        return new ConfirmResult(ConfirmAction.Start, state.CurrentFileName);
+                        return BuildResult(ConfirmAction.Start, state);
                     }
 
                     return null;
 
                 case ConsoleKey.Escape:
-                    return new ConfirmResult(ConfirmAction.Cancel, state.CurrentFileName);
+                    return BuildResult(ConfirmAction.Cancel, state);
 
                 case ConsoleKey.R:
                     if (!probe.IsSuccess)
                     {
-                        return new ConfirmResult(ConfirmAction.Retry, state.CurrentFileName);
+                        return BuildResult(ConfirmAction.Retry, state);
                     }
 
                     return null;
@@ -260,9 +317,19 @@ namespace SuperDownload.ConsoleApp.UI
                 case ConsoleKey.F2:
                     if (probe.IsSuccess && !readOnlyFileName)
                     {
-                        EnterEditMode(state);
+                        state.StatusMessage = null;
+                        EnterFileNameEditMode(state);
                     }
 
+                    return null;
+
+                case ConsoleKey.F3:
+                    state.StatusMessage = null;
+                    CycleOrEditProxyMode(state, editIfAlreadyCustom: false);
+                    return null;
+
+                case ConsoleKey.D:
+                    OpenFolderInShell(saveDirectory, strings, state);
                     return null;
 
                 case ConsoleKey.E:
@@ -294,26 +361,38 @@ namespace SuperDownload.ConsoleApp.UI
         private static ConfirmResult? ExecuteAction(
             string actionId,
             HttpHeadRequestItem probe,
+            string saveDirectory,
+            ConsoleStrings strings,
             bool readOnlyFileName,
             RenderState state)
         {
             switch (actionId)
             {
                 case "start":
-                    return probe.IsSuccess ? new ConfirmResult(ConfirmAction.Start, state.CurrentFileName) : null;
+                    return probe.IsSuccess ? BuildResult(ConfirmAction.Start, state) : null;
 
                 case "cancel":
-                    return new ConfirmResult(ConfirmAction.Cancel, state.CurrentFileName);
+                    return BuildResult(ConfirmAction.Cancel, state);
 
                 case "retry":
-                    return new ConfirmResult(ConfirmAction.Retry, state.CurrentFileName);
+                    return BuildResult(ConfirmAction.Retry, state);
 
                 case "rename":
                     if (probe.IsSuccess && !readOnlyFileName)
                     {
-                        EnterEditMode(state);
+                        state.StatusMessage = null;
+                        EnterFileNameEditMode(state);
                     }
 
+                    return null;
+
+                case "proxy":
+                    state.StatusMessage = null;
+                    CycleOrEditProxyMode(state, editIfAlreadyCustom: false);
+                    return null;
+
+                case "open_folder":
+                    OpenFolderInShell(saveDirectory, strings, state);
                     return null;
 
                 case "expand":
@@ -334,9 +413,23 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static void EnterEditMode(RenderState state)
+        private static ConfirmResult BuildResult(ConfirmAction action, RenderState state)
+        {
+            if (!state.ProxyChanged)
+            {
+                return new ConfirmResult(action, state.CurrentFileName);
+            }
+
+            string? urlOverride = string.Equals(state.CurrentProxyMode, "custom", StringComparison.OrdinalIgnoreCase)
+                ? state.CurrentProxyUrl
+                : null;
+            return new ConfirmResult(action, state.CurrentFileName, state.CurrentProxyMode, urlOverride);
+        }
+
+        private static void EnterFileNameEditMode(RenderState state)
         {
             state.IsEditingFileName = true;
+            state.IsEditingProxyUrl = false;
             state.EditBuffer = state.CurrentFileName;
 
             // Place cursor right before the file extension (e.g. before ".iso").
@@ -352,21 +445,84 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static void CommitEdit(RenderState state)
+        private static void CycleOrEditProxyMode(RenderState state, bool editIfAlreadyCustom)
         {
-            string sanitized = SanitizeFileName(state.EditBuffer).Trim();
-            if (!string.IsNullOrWhiteSpace(sanitized))
+            if (string.Equals(state.CurrentProxyMode, "custom", StringComparison.OrdinalIgnoreCase))
             {
-                state.CurrentFileName = sanitized;
+                if (editIfAlreadyCustom)
+                {
+                    EnterProxyUrlEditMode(state, previousMode: "custom");
+                    return;
+                }
+
+                state.CurrentProxyMode = "system";
+                state.ProxyChanged = true;
+                return;
             }
 
+            if (string.Equals(state.CurrentProxyMode, "system", StringComparison.OrdinalIgnoreCase))
+            {
+                state.CurrentProxyMode = "direct";
+                state.ProxyChanged = true;
+                return;
+            }
+
+            // direct -> custom (enter inline proxy URL editor immediately)
+            EnterProxyUrlEditMode(state, previousMode: state.CurrentProxyMode);
+        }
+
+        private static void EnterProxyUrlEditMode(RenderState state, string previousMode)
+        {
+            state.PreviousProxyModeBeforeEdit = previousMode;
+            state.CurrentProxyMode = "custom";
+            state.IsEditingProxyUrl = true;
             state.IsEditingFileName = false;
+            state.EditBuffer = state.CurrentProxyUrl;
+            state.EditCursor = state.EditBuffer.Length;
+        }
+
+        private static void CommitEdit(RenderState state)
+        {
+            if (state.IsEditingFileName)
+            {
+                string sanitized = SanitizeFileName(state.EditBuffer).Trim();
+                if (!string.IsNullOrWhiteSpace(sanitized))
+                {
+                    state.CurrentFileName = sanitized;
+                }
+
+                state.IsEditingFileName = false;
+                return;
+            }
+
+            if (state.IsEditingProxyUrl)
+            {
+                state.CurrentProxyUrl = state.EditBuffer.Trim();
+                state.CurrentProxyMode = "custom";
+                state.ProxyChanged = true;
+                state.IsEditingProxyUrl = false;
+            }
         }
 
         private static void CancelEdit(RenderState state)
         {
-            state.IsEditingFileName = false;
-            state.EditBuffer = state.CurrentFileName;
+            if (state.IsEditingFileName)
+            {
+                state.IsEditingFileName = false;
+                state.EditBuffer = state.CurrentFileName;
+                return;
+            }
+
+            if (state.IsEditingProxyUrl)
+            {
+                state.IsEditingProxyUrl = false;
+                if (string.IsNullOrWhiteSpace(state.CurrentProxyUrl))
+                {
+                    state.CurrentProxyMode = state.PreviousProxyModeBeforeEdit;
+                }
+
+                state.EditBuffer = state.CurrentProxyUrl;
+            }
         }
 
         private static void HandleEditKey(ConsoleKeyEvent key, RenderState state)
@@ -416,13 +572,62 @@ namespace SuperDownload.ConsoleApp.UI
 
                 default:
                     char ch = key.UnicodeChar;
-                    if (!key.Ctrl && !key.Alt && ch >= 0x20 && !char.IsControl(ch) && !InvalidFileNameChars.Contains(ch))
+                    bool isValidChar = !key.Ctrl && !key.Alt && ch >= 0x20 && !char.IsControl(ch);
+                    if (state.IsEditingFileName)
+                    {
+                        isValidChar = isValidChar && !InvalidFileNameChars.Contains(ch);
+                    }
+
+                    if (isValidChar)
                     {
                         state.EditBuffer = state.EditBuffer.Insert(state.EditCursor, ch.ToString());
                         state.EditCursor++;
                     }
 
                     return;
+            }
+        }
+
+        private static void OpenFolderInShell(string saveDirectory, ConsoleStrings strings, RenderState state)
+        {
+            if (string.IsNullOrWhiteSpace(saveDirectory))
+            {
+                return;
+            }
+
+            try
+            {
+                string fullDir = Path.GetFullPath(saveDirectory);
+                if (!Directory.Exists(fullDir))
+                {
+                    Directory.CreateDirectory(fullDir);
+                }
+
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = fullDir,
+                        UseShellExecute = true
+                    });
+                }
+                catch when (OperatingSystem.IsWindows())
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = $"\"{fullDir}\"",
+                        UseShellExecute = false
+                    });
+                }
+
+                state.StatusMessage = strings.ConfirmOpenFolderSuccess(fullDir);
+                state.StatusIsError = false;
+            }
+            catch (Exception ex)
+            {
+                state.StatusMessage = strings.ConfirmOpenFolderFailed(ex.Message);
+                state.StatusIsError = true;
             }
         }
 
@@ -438,17 +643,23 @@ namespace SuperDownload.ConsoleApp.UI
         {
             GetWindowSize(out int width, out int height);
 
-            // 1. Top title bar
-            AnsiWriter.WriteAt(0, 0, HtopBar.Title(strings.ConfirmScreenTitle, width), width, padRight: true);
+            // 1. Top title bar (dark green on probe success, dark red on probe failure)
+            IReadOnlyList<ColoredSegment> titleSegs = probe.IsSuccess
+                ? HtopBar.TitleGreen(strings.ConfirmScreenTitle, width)
+                : HtopBar.TitleRed(strings.ConfirmScreenTitle, width);
+            AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop bar items
-            List<HtopItem> barItems = BuildBarItems(probe, readOnlyFileName, state, strings);
+            List<HtopItem> barItems = BuildBarItems(probe, saveDirectory, readOnlyFileName, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
 
+            bool hasStatusLine = !string.IsNullOrWhiteSpace(state.StatusMessage);
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(2, height - barHeight);
+            int statusRow = hasStatusLine && bottomBarStartRow > 2 ? bottomBarStartRow - 1 : -1;
             int contentStartRow = 1;
-            int contentViewportRows = Math.Max(1, bottomBarStartRow - contentStartRow);
+            int contentEndRowExclusive = statusRow >= 0 ? statusRow : bottomBarStartRow;
+            int contentViewportRows = Math.Max(1, contentEndRowExclusive - contentStartRow);
 
             state.ContentStartRow = contentStartRow;
             state.ContentViewportRows = contentViewportRows;
@@ -523,7 +734,24 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            // 5. Render bottom htop bar
+            // 5. Render optional transient status line right above bottom bar
+            if (statusRow >= 0 && !string.IsNullOrWhiteSpace(state.StatusMessage))
+            {
+                AnsiWriter.WriteAt(
+                    0,
+                    statusRow,
+                    [
+                        new ColoredSegment(
+                            " " + TextWidth.Ellipsize(state.StatusMessage, Math.Max(10, width - 2)),
+                            Fg: state.StatusIsError ? UIColors.Red : UIColors.Cyan,
+                            Bold: state.StatusIsError,
+                            FallbackFg: state.StatusIsError ? ConsoleColor.Red : ConsoleColor.Cyan)
+                    ],
+                    width,
+                    padRight: true);
+            }
+
+            // 6. Render bottom htop bar
             for (int i = 0; i < barRows.Count; i++)
             {
                 int row = bottomBarStartRow + i;
@@ -536,6 +764,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static List<HtopItem> BuildBarItems(
             HttpHeadRequestItem probe,
+            string saveDirectory,
             bool readOnlyFileName,
             RenderState state,
             ConsoleStrings strings)
@@ -549,13 +778,25 @@ namespace SuperDownload.ConsoleApp.UI
                 ];
             }
 
+            if (state.IsEditingProxyUrl)
+            {
+                return
+                [
+                    new HtopItem("Enter", strings.ConfirmBarConfirmProxy, "edit_confirm", Enabled: true),
+                    new HtopItem("Esc", strings.ConfirmBarCancelEdit, "edit_cancel", Enabled: true)
+                ];
+            }
+
             string expandLabel = state.Expanded ? strings.ConfirmBarCollapse : strings.ConfirmBarExpand;
+            bool hasSaveDir = !string.IsNullOrWhiteSpace(saveDirectory);
 
             if (!probe.IsSuccess)
             {
                 return
                 [
                     new HtopItem("R", strings.ConfirmBarRetry, "retry", Enabled: true),
+                    new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true),
+                    new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir),
                     new HtopItem("E", expandLabel, "expand", Enabled: true),
                     new HtopItem("Esc", strings.ConfirmBarBack, "cancel", Enabled: true)
                 ];
@@ -571,6 +812,8 @@ namespace SuperDownload.ConsoleApp.UI
                 items.Add(new HtopItem("F2", strings.ConfirmBarRename, "rename", Enabled: true));
             }
 
+            items.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+            items.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
             items.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
             items.Add(new HtopItem("Esc", strings.ConfirmBarCancel, "cancel", Enabled: true));
             return items;
@@ -764,26 +1007,41 @@ namespace SuperDownload.ConsoleApp.UI
                 : "-";
             AddSimpleField(lines, strings.ConfirmLabelLastModified, lastModText, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
 
-            // Downloadable
+            // Downloadable (green Yes / red No, no emoji)
             AddSimpleField(
                 lines,
                 strings.ConfirmLabelDownloadable,
                 probe.IsDownloadable ? strings.ConfirmYes : strings.ConfirmNo,
                 labelColWidth,
                 valueWidth,
-                probe.IsDownloadable ? UIColors.Green : UIColors.Orange,
-                probe.IsDownloadable ? ConsoleColor.Green : ConsoleColor.Yellow,
+                probe.IsDownloadable ? UIColors.Green : UIColors.Red,
+                probe.IsDownloadable ? ConsoleColor.Green : ConsoleColor.Red,
                 bold: true);
 
-            // Range / Resume support
-            AddSimpleField(
-                lines,
-                strings.ConfirmLabelRangeSupport,
-                probe.SupportsRange ? strings.ConfirmRangeSupported(estimatedChunkCount) : strings.ConfirmRangeNotSupported,
-                labelColWidth,
-                valueWidth,
-                probe.SupportsRange ? UIColors.Green : UIColors.Yellow,
-                probe.SupportsRange ? ConsoleColor.Green : ConsoleColor.Yellow);
+            // Range / Resume support (green Yes / red No / gray Unknown on probe failure)
+            if (!probe.IsSuccess)
+            {
+                AddSimpleField(
+                    lines,
+                    strings.ConfirmLabelRangeSupport,
+                    strings.ConfirmUnknown,
+                    labelColWidth,
+                    valueWidth,
+                    UIColors.Gray,
+                    ConsoleColor.Gray);
+            }
+            else
+            {
+                AddSimpleField(
+                    lines,
+                    strings.ConfirmLabelRangeSupport,
+                    probe.SupportsRange ? strings.ConfirmRangeSupported(estimatedChunkCount) : strings.ConfirmRangeNotSupported,
+                    labelColWidth,
+                    valueWidth,
+                    probe.SupportsRange ? UIColors.Green : UIColors.Red,
+                    probe.SupportsRange ? ConsoleColor.Green : ConsoleColor.Red,
+                    bold: true);
+            }
 
             // Resume progress (if resuming)
             if (resumeProgressPercent.HasValue)
@@ -802,8 +1060,23 @@ namespace SuperDownload.ConsoleApp.UI
             // Save Directory
             AddSimpleField(lines, strings.ConfirmLabelSaveDir, saveDirectory ?? string.Empty, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
 
-            // Proxy Mode
-            AddSimpleField(lines, strings.ConfirmLabelProxyMode, settings.DescribeProxyMode(strings.IsZhCn), labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
+            // Proxy Mode (interactive cycle & inline URL editor with pencil icon)
+            state.ProxyContentLineIndex = lines.Count;
+            if (state.IsEditingProxyUrl)
+            {
+                lines.Add(BuildInlineEditorRow(strings.ConfirmLabelProxyMode, labelColWidth, valueWidth, state, strings));
+            }
+            else
+            {
+                string proxyDesc = FormatActiveProxyDescription(state, strings);
+                var proxySegs = new List<ColoredSegment>
+                {
+                    MakeLabel(strings.ConfirmLabelProxyMode, labelColWidth),
+                    new(TextWidth.Ellipsize(proxyDesc, Math.Max(8, valueWidth - 3)), Fg: state.ProxyChanged ? UIColors.Cyan : UIColors.Gray, Bold: state.ProxyChanged, FallbackFg: state.ProxyChanged ? ConsoleColor.Cyan : ConsoleColor.Gray),
+                    new(" ✎", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                };
+                lines.Add(proxySegs);
+            }
 
             // HTTP Status
             string httpVersion = probe.HttpVersion != null ? $" (HTTP/{FormatHttpVersion(probe.HttpVersion)})" : string.Empty;
@@ -974,6 +1247,40 @@ namespace SuperDownload.ConsoleApp.UI
 
                 lines.Add(segs);
             }
+        }
+
+        private static string NormalizeInitialProxyMode(DownloadSettings? download)
+        {
+            if (download == null)
+            {
+                return "system";
+            }
+
+            string rawMode = download.ProxyMode?.Trim().ToLowerInvariant() ?? string.Empty;
+            string rawUrl = download.ProxyUrl?.Trim() ?? string.Empty;
+
+            if (rawMode == "direct" || rawUrl.Equals("direct", StringComparison.OrdinalIgnoreCase))
+            {
+                return "direct";
+            }
+
+            if (rawMode == "custom" ||
+                (!string.IsNullOrEmpty(rawUrl) && !rawUrl.Equals("system", StringComparison.OrdinalIgnoreCase)))
+            {
+                return "custom";
+            }
+
+            return "system";
+        }
+
+        private static string FormatActiveProxyDescription(RenderState state, ConsoleStrings strings)
+        {
+            return state.CurrentProxyMode.ToLowerInvariant() switch
+            {
+                "direct" => strings.ConfirmProxyModeDirect,
+                "custom" => strings.ConfirmProxyModeCustom(state.CurrentProxyUrl),
+                _ => strings.ConfirmProxyModeSystem
+            };
         }
 
         private static string BuildRedirectChainText(HttpHeadRequestItem probe)
