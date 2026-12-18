@@ -13,7 +13,8 @@ namespace SuperDownload.Core.Services
         bool IsCompatible,
         long? ContentLength,
         bool SupportsRange,
-        string? Reason);
+        string? Reason,
+        double? LatencyMs = null);
 
     /// <summary>
     /// High-level UI-agnostic download service facade for CLI, WinUI 3, or other presentation hosts.

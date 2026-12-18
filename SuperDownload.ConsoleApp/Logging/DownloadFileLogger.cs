@@ -91,10 +91,23 @@ namespace SuperDownload.ConsoleApp.Logging
                 _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] {message}");
                 if (exception != null)
                 {
-                    _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Exception: {exception.GetType().FullName}: {exception.Message}");
-                    if (!string.IsNullOrWhiteSpace(exception.StackTrace))
+                    // Only dump full exception stack traces for Debug/Trace and Error/Fatal levels.
+                    // Warning-level transient retries keep a concise single-line summary to reduce log noise.
+                    // 仅在 Debug/Trace 与 Error/Fatal 级别输出完整异常堆栈；Warning 级瞬时重试保持单行简洁摘要。
+                    if (level == LogLevel.Warning)
                     {
-                        _writer.WriteLine(exception.StackTrace);
+                        if (!message.Contains(exception.Message, StringComparison.Ordinal))
+                        {
+                            _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Reason: {exception.GetType().Name}: {exception.Message}");
+                        }
+                    }
+                    else
+                    {
+                        _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Exception: {exception.GetType().FullName}: {exception.Message}");
+                        if (!string.IsNullOrWhiteSpace(exception.StackTrace))
+                        {
+                            _writer.WriteLine(exception.StackTrace);
+                        }
                     }
                 }
             }

@@ -198,7 +198,9 @@ namespace SuperDownload.Core.Services
             try
             {
                 var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout, _option.MaxAutomaticRedirections);
+                long probeStart = Stopwatch.GetTimestamp();
                 HttpHeadRequestItem probe = await headRequest.GetHeadAsync(mirrorUrl, cancellationToken).ConfigureAwait(false);
+                double latencyMs = Stopwatch.GetElapsedTime(probeStart).TotalMilliseconds;
 
                 string resolvedUrl = !string.IsNullOrWhiteSpace(probe.FinalUrl) ? probe.FinalUrl : mirrorUrl;
 
@@ -207,7 +209,7 @@ namespace SuperDownload.Core.Services
                     string reason = !string.IsNullOrWhiteSpace(probe.ErrorMessage)
                         ? probe.ErrorMessage
                         : $"HTTP {(int)probe.HttpStatusCode} {probe.HttpStatusCode}";
-                    return new MirrorProbeResult(mirrorUrl, false, probe.ContentLength, probe.SupportsRange, reason);
+                    return new MirrorProbeResult(mirrorUrl, false, probe.ContentLength, probe.SupportsRange, reason, latencyMs);
                 }
 
                 if (!probe.SupportsRange)
@@ -217,7 +219,8 @@ namespace SuperDownload.Core.Services
                         false,
                         probe.ContentLength,
                         false,
-                        "Mirror server does not support Range requests.");
+                        "Mirror server does not support Range requests.",
+                        latencyMs);
                 }
 
                 if (primaryProbe.ContentLength is long primaryLength and > 0 &&
@@ -228,10 +231,11 @@ namespace SuperDownload.Core.Services
                         false,
                         probe.ContentLength,
                         probe.SupportsRange,
-                        $"Content-Length mismatch (mirror: {probe.ContentLength?.ToString() ?? "unknown"}, primary: {primaryLength}).");
+                        $"Content-Length mismatch (mirror: {probe.ContentLength?.ToString() ?? "unknown"}, primary: {primaryLength}).",
+                        latencyMs);
                 }
 
-                return new MirrorProbeResult(resolvedUrl, true, probe.ContentLength, probe.SupportsRange, null);
+                return new MirrorProbeResult(resolvedUrl, true, probe.ContentLength, probe.SupportsRange, null, latencyMs);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -606,6 +610,13 @@ namespace SuperDownload.Core.Services
                 // 当并发流逼近服务端单连接上限时自动建立多条 HTTP/2 连接，避免所有线程挤在同一条连接上触发 GOAWAY / RST_STREAM 风暴。
                 EnableMultipleHttp2Connections = true,
                 MaxConnectionsPerServer = Math.Max(maxPossibleWorkers, 64),
+                // Keep persistent TCP/TLS connections warm across sequential chunks to avoid repeated handshakes on high-RTT links.
+                // 保持长连接池温热以在多 Chunk 间充分复用 Keep-Alive 连接，减少高 RTT 链路的重复握手开销。
+                PooledConnectionIdleTimeout = TimeSpan.FromMinutes(3),
+                PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+                KeepAlivePingPolicy = HttpKeepAlivePingPolicy.WithActiveRequests,
+                KeepAlivePingDelay = TimeSpan.FromSeconds(30),
+                KeepAlivePingTimeout = TimeSpan.FromSeconds(15),
                 // Disable automatic decompression so ranged binary downloads never suffer byte-offset corruption.
                 // 禁用自动解压，防止分块二进制下载因透明解压导致字节偏移量错位损坏。
                 AutomaticDecompression = DecompressionMethods.None
@@ -840,34 +851,25 @@ namespace SuperDownload.Core.Services
                 logger.LogInformation("HTTP proxy mode: System default proxy.");
             }
 
-            if (diagnostics != null)
+            var happyEyeballs = new HappyEyeballsConnector(logger);
+            handler.ConnectCallback = async (context, cancellationToken) =>
             {
-                handler.ConnectCallback = async (context, cancellationToken) =>
+                long connectStart = Stopwatch.GetTimestamp();
+                Stream stream = await happyEyeballs.ConnectAsync(
+                    context.DnsEndPoint.Host,
+                    context.DnsEndPoint.Port,
+                    cancellationToken).ConfigureAwait(false);
+
+                if (diagnostics != null)
                 {
-                    var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
-                    {
-                        NoDelay = true
-                    };
+                    diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
+                    string? remoteIp = TryExtractRemoteIp(stream);
+                    bool viaProxy = IsUsingProxyForRequest(handler, context.InitialRequestMessage?.RequestUri);
+                    diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy);
+                }
 
-                    try
-                    {
-                        long connectStart = Stopwatch.GetTimestamp();
-                        await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
-                        diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
-
-                        string? remoteIp = (socket.RemoteEndPoint as IPEndPoint)?.Address?.ToString();
-                        bool viaProxy = IsUsingProxyForRequest(handler, context.InitialRequestMessage?.RequestUri);
-                        diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy);
-
-                        return new NetworkStream(socket, ownsSocket: true);
-                    }
-                    catch
-                    {
-                        socket.Dispose();
-                        throw;
-                    }
-                };
-            }
+                return stream;
+            };
         }
 
         private static string? TryExtractRemoteIp(Stream stream)

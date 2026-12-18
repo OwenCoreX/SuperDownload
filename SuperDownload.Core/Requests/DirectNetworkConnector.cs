@@ -54,11 +54,13 @@ namespace SuperDownload.Core.Requests
         private sealed record CachedDnsEntry(IPAddress[] Addresses, DateTimeOffset ExpiresAtUtc);
 
         private readonly ILogger _logger;
+        private readonly HappyEyeballsConnector _happyEyeballs;
         private readonly ConcurrentDictionary<string, CachedDnsEntry> _directDnsCache = new(StringComparer.OrdinalIgnoreCase);
 
         public DirectNetworkConnector(ILogger logger)
         {
             _logger = logger;
+            _happyEyeballs = new HappyEyeballsConnector(logger);
         }
 
         public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
@@ -76,52 +78,22 @@ namespace SuperDownload.Core.Requests
             PhysicalNicInfo? physicalNic = OperatingSystem.IsWindows() ? FindPhysicalInterface() : null;
             if (physicalNic == null)
             {
-                return await ConnectStandardAsync(host, port, cancellationToken).ConfigureAwait(false);
+                return await _happyEyeballs.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
             }
 
             IPAddress[] targets = await ResolveDirectIPv4Async(host, physicalNic, cancellationToken).ConfigureAwait(false);
-            if (targets.Length == 0)
+            IPAddress[] realTargets = targets.Where(ip => !IsFakeIp(ip)).ToArray();
+            if (realTargets.Length == 0)
             {
-                return await ConnectStandardAsync(host, port, cancellationToken).ConfigureAwait(false);
+                return await _happyEyeballs.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
             }
 
-            Exception? lastException = null;
-            foreach (IPAddress targetIp in targets)
-            {
-                if (IsFakeIp(targetIp))
-                {
-                    continue;
-                }
-
-                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
-                {
-                    NoDelay = true
-                };
-
-                try
-                {
-                    BindSocketToPhysicalNic(socket, physicalNic);
-                    await socket.ConnectAsync(new IPEndPoint(targetIp, port), cancellationToken).ConfigureAwait(false);
-                    return new NetworkStream(socket, ownsSocket: true);
-                }
-                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
-                {
-                    lastException = ex;
-                    socket.Dispose();
-                }
-                catch
-                {
-                    socket.Dispose();
-                    throw;
-                }
-            }
-
-            if (lastException != null)
-            {
-                throw lastException;
-            }
-
-            return await ConnectStandardAsync(host, port, cancellationToken).ConfigureAwait(false);
+            return await _happyEyeballs.RaceTargetsAsync(
+                host,
+                realTargets,
+                port,
+                socket => BindSocketToPhysicalNic(socket, physicalNic),
+                cancellationToken).ConfigureAwait(false);
         }
 
         private async Task<IPAddress[]> ResolveDirectIPv4Async(

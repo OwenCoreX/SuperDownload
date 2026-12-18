@@ -712,7 +712,11 @@ public class Program
                     if (!isInteractive && activeMirrors.Count > 0 && effectiveProbe.IsSuccess)
                     {
                         IReadOnlyList<MirrorProbeResult> mirrorResults = await service.ProbeMirrorsAsync(activeMirrors, effectiveProbe, ct);
-                        compatibleMirrors = mirrorResults.Where(r => r.IsCompatible).Select(r => r.Url).ToList();
+                        compatibleMirrors = mirrorResults
+                            .Where(r => r.IsCompatible)
+                            .OrderBy(r => r.LatencyMs ?? double.MaxValue)
+                            .Select(r => r.Url)
+                            .ToList();
                     }
 
                     DownloadTask prepared = await service.PrepareTaskAsync(
@@ -891,7 +895,11 @@ public class Program
             DownloadOption option = settings.ToDownloadOption();
             await using IDownloadService probeService = new DownloadService(option);
             IReadOnlyList<MirrorProbeResult> results = await probeService.ProbeMirrorsAsync(mirrorUrls, primaryProbe);
-            return results.Where(r => r.IsCompatible).Select(r => r.Url).ToList();
+            return results
+                .Where(r => r.IsCompatible)
+                .OrderBy(r => r.LatencyMs ?? double.MaxValue)
+                .Select(r => r.Url)
+                .ToList();
         }
         catch
         {
@@ -1245,7 +1253,15 @@ public class Program
                 DiagnosticSeverity.Warning => LogLevel.Warning,
                 _ => LogLevel.Information
             };
-            fileLogger.Write(logLevel, "Diagnostic", $"[{evt.Kind}] {body}", evt.Exception);
+            fileLogger.Write(
+                logLevel,
+                "Diagnostic",
+                $"[{evt.Kind}] {body}",
+                evt.Severity >= DiagnosticSeverity.Error ? evt.Exception : null);
+            if (evt.Severity == DiagnosticSeverity.Warning && evt.Exception != null)
+            {
+                fileLogger.Write(LogLevel.Debug, "Diagnostic", $"[{evt.Kind}] Exception details for {body}", evt.Exception);
+            }
 
             ColoredSegment[] segs =
             [
