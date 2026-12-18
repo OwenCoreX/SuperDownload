@@ -4,9 +4,66 @@ namespace SuperDownload.ConsoleApp.Localization
 {
     public sealed partial class ConsoleStrings
     {
+        public string ErrorSectionHttpStatus => IsZhCn ? "HTTP 状态码:" : "HTTP Status Code:";
         public string ErrorSectionCauses => IsZhCn ? "可能原因:" : "Possible Causes:";
         public string ErrorSectionSuggestions => IsZhCn ? "建议操作:" : "What to do:";
         public string ErrorSectionRawDetails => IsZhCn ? "详细错误信息:" : "Error Details:";
+
+        public (string CodeLabel, string Explanation) DescribeHttpStatusCode(int? statusCode)
+        {
+            if (!statusCode.HasValue || statusCode.Value <= 0)
+            {
+                return IsZhCn
+                    ? ("0 (无 HTTP 响应)", "请求未收到服务器 HTTP 响应（通常在 DNS 解析、TCP 连接、代理隧道、TLS 握手阶段或本地系统发生错误）。")
+                    : ("0 (No HTTP Response)", "No HTTP response was received from the server (failed during DNS, TCP, proxy, TLS handshake, or local I/O).");
+            }
+
+            int code = statusCode.Value;
+            (string phrase, string zh, string en) = code switch
+            {
+                200 => ("OK", "请求成功，服务器已正常返回资源。", "Request succeeded and the server returned the resource."),
+                206 => ("Partial Content", "请求成功，服务器已返回指定字节范围的分块内容（支持断点续传）。", "Server returned the requested byte range (supports resumable/chunked download)."),
+                301 => ("Moved Permanently", "资源已永久重定向到新的 URL。", "Resource has permanently moved to a new URL."),
+                302 => ("Found", "资源已临时重定向到其他 URL。", "Resource is temporarily redirected to another URL."),
+                303 => ("See Other", "请通过 GET 方法重定向至目标 URL 获取资源。", "Redirect to the target URL using GET."),
+                304 => ("Not Modified", "资源自上次请求后未发生变化。", "Resource has not been modified since the last request."),
+                307 => ("Temporary Redirect", "资源临时重定向，保持原请求方法不变。", "Temporary redirect preserving the original HTTP method."),
+                308 => ("Permanent Redirect", "资源永久重定向，保持原请求方法不变。", "Permanent redirect preserving the original HTTP method."),
+                400 => ("Bad Request", "请求格式无效或参数错误，服务器无法解析该请求。", "The server could not understand the request due to invalid syntax or parameters."),
+                401 => ("Unauthorized", "需要身份认证，未提供有效的登录凭据或令牌。", "Authentication is required and valid credentials or token were not provided."),
+                403 => ("Forbidden", "服务器拒绝访问该资源（可能是权限不足、防盗链拦截或链接签名过期）。", "The server refused access (insufficient permissions, anti-hotlinking, or expired signature)."),
+                404 => ("Not Found", "请求的资源在服务器上不存在或已被移除。", "The requested resource could not be found on the server."),
+                405 => ("Method Not Allowed", "服务器不支持当前请求方法（如 HEAD 或 GET）。", "The server does not allow the HTTP method used for this resource."),
+                407 => ("Proxy Authentication Required", "当前代理服务器要求进行身份验证。", "The proxy server requires authentication before forwarding the request."),
+                408 => ("Request Timeout", "服务器等待客户端发送请求超时。", "The server timed out waiting for the request."),
+                410 => ("Gone", "目标资源已被永久删除且不再可用。", "The requested resource is permanently gone and no longer available."),
+                412 => ("Precondition Failed", "前置条件不满足（例如远端文件 ETag 或修改时间已变化）。", "A request precondition failed (e.g., remote ETag or Last-Modified changed)."),
+                416 => ("Range Not Satisfiable", "请求的字节范围超出远端文件实际大小。", "The requested byte range is outside the remote file's size."),
+                421 => ("Misdirected Request", "请求被发送到了无法处理该域名的服务器（常见于 HTTP/2 连接复用）。", "The request was directed to a server unable to produce a response (often HTTP/2 coalescing)."),
+                429 => ("Too Many Requests", "请求过于频繁，触发了服务器或 CDN 的速率限制。", "Too many requests were sent in a given time window (rate limited)."),
+                451 => ("Unavailable For Legal Reasons", "因法律或地区合规限制，服务器拒绝提供该资源。", "The resource is unavailable due to legal or regional restrictions."),
+                500 => ("Internal Server Error", "服务器内部发生未预期的错误。", "The server encountered an unexpected internal error."),
+                502 => ("Bad Gateway", "网关错误，代理或 CDN 从上游源站收到了无效响应。", "The gateway or proxy received an invalid response from the upstream server."),
+                503 => ("Service Unavailable", "服务器暂时过载或正在维护，当前无法处理请求。", "The server is temporarily overloaded or down for maintenance."),
+                504 => ("Gateway Timeout", "网关超时，代理或 CDN 等待上游源站响应超时。", "The gateway or proxy timed out waiting for the upstream server."),
+                511 => ("Network Authentication Required", "当前网络需要进行认证登录（常见于校园网或公共 Wi-Fi 的 Captive Portal）。", "Network authentication is required (typical of a Wi-Fi captive portal)."),
+                520 => ("Web Server Returned an Unknown Error", "CDN（如 Cloudflare）从源站收到未知或异常响应。", "CDN (e.g., Cloudflare) received an unknown or unexpected response from the origin."),
+                521 => ("Web Server Is Down", "源站服务器拒绝了 CDN 的连接。", "The origin web server refused connections from the CDN."),
+                522 => ("Connection Timed Out", "CDN 连接源站服务器超时。", "CDN timed out while connecting to the origin server."),
+                523 => ("Origin Is Unreachable", "CDN 无法路由或访问到源站服务器。", "CDN could not reach the origin server."),
+                524 => ("A Timeout Occurred", "CDN 已连上源站，但等待源站返回响应超时。", "CDN connected to the origin, but timed out waiting for an HTTP response."),
+                525 => ("SSL Handshake Failed", "CDN 与源站之间的 SSL/TLS 握手失败。", "SSL/TLS handshake failed between the CDN and the origin server."),
+                526 => ("Invalid SSL Certificate", "源站 SSL 证书无效，CDN 校验未通过。", "CDN could not validate the origin server's SSL certificate."),
+                >= 100 and <= 199 => ("Informational", "信息性响应，表示请求已接收并正在继续处理。", "Informational response indicating the request is being processed."),
+                >= 200 and <= 299 => ("Success", "请求已被服务器成功接收并处理。", "The request was successfully received and processed."),
+                >= 300 and <= 399 => ("Redirection", "需要进一步的重定向操作以完成请求。", "Further redirection is required to complete the request."),
+                >= 400 and <= 499 => ("Client Error", "客户端请求错误，服务器拒绝或无法完成该请求。", "Client-side error: the server rejected or could not fulfill the request."),
+                >= 500 and <= 599 => ("Server Error", "服务端错误，服务器在处理合法请求时发生故障。", "Server-side error: the server failed to fulfill a valid request."),
+                _ => ("Unknown Status", "未识别的 HTTP 状态码。", "Unrecognized HTTP status code.")
+            };
+
+            return ($"{code} {phrase}", IsZhCn ? zh : en);
+        }
 
         // 401 / 403
         public string ErrTitleAuthForbidden => IsZhCn

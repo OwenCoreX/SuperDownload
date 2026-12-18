@@ -388,12 +388,31 @@ namespace SuperDownload.Core.Services
 
             _isDisposed = true;
             _engine.Dispose();
-            await _scheduler.DisposeAsync().ConfigureAwait(false);
-            _probeHttpClient.Dispose();
 
             if (_ownsHttpClient)
             {
-                _httpClient.Dispose();
+                try
+                {
+                    _httpClient.CancelPendingRequests();
+                }
+                catch
+                {
+                    // Ignore cancellation errors during teardown.
+                }
+            }
+
+            try
+            {
+                await _scheduler.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _probeHttpClient.Dispose();
+
+                if (_ownsHttpClient)
+                {
+                    _httpClient.Dispose();
+                }
             }
         }
 

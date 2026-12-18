@@ -37,6 +37,7 @@ namespace SuperDownload.Core.Engine
         private int _activeTransfers;
         private long _rateLimitCooldownUntilTicks;
         private int _activeWorkers;
+        private int _disposed;
 
         /// <summary>
         /// Total number of workers in this pool.
@@ -1112,10 +1113,39 @@ namespace SuperDownload.Core.Engine
 
         public async ValueTask DisposeAsync()
         {
-            _channel.Writer.Complete();
-            await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            _channel.Writer.TryComplete();
+
+            try
+            {
+                await _cancellationTokenSource.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if already disposed.
+            }
+
             NotifyWorkAvailable();
-            await Task.WhenAll(_workers).ConfigureAwait(false);
+            ReleaseTransferSlot();
+
+            bool allWorkersExited = false;
+            try
+            {
+                await Task.WhenAll(_workers).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                allWorkersExited = true;
+            }
+            catch (TimeoutException)
+            {
+                _logger.LogWarning("Timed out waiting for worker pool tasks to stop during scheduler disposal.");
+            }
+            catch
+            {
+                allWorkersExited = true;
+            }
 
             while (_channel.Reader.TryRead(out var pending))
             {
@@ -1123,7 +1153,10 @@ namespace SuperDownload.Core.Engine
                 pending.Completion?.TrySetCanceled(_cancellationTokenSource.Token);
             }
 
-            _cancellationTokenSource.Dispose();
+            if (allWorkersExited)
+            {
+                _cancellationTokenSource.Dispose();
+            }
         }
     }
 }

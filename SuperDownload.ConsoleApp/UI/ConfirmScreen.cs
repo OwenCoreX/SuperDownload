@@ -1078,11 +1078,11 @@ namespace SuperDownload.ConsoleApp.UI
                 lines.Add(proxySegs);
             }
 
-            // HTTP Status
+            // HTTP Status (with localized explanation)
+            int? probeStatusCode = probe.HttpStatusCodeInt > 0 ? probe.HttpStatusCodeInt : null;
+            (string codeLabel, string codeExplanation) = strings.DescribeHttpStatusCode(probeStatusCode);
             string httpVersion = probe.HttpVersion != null ? $" (HTTP/{FormatHttpVersion(probe.HttpVersion)})" : string.Empty;
-            string statusText = probe.HttpStatusCodeInt > 0
-                ? $"{probe.HttpStatusCodeInt} {probe.HttpStatusCode}{httpVersion}"
-                : $"0{httpVersion}";
+            string statusText = $"{codeLabel}{httpVersion} — {codeExplanation}";
             Rgb statusColor = probe.HttpStatusCodeInt is >= 200 and < 300
                 ? UIColors.Green
                 : probe.HttpStatusCodeInt is >= 300 and < 400
@@ -1093,7 +1093,7 @@ namespace SuperDownload.ConsoleApp.UI
                 : probe.HttpStatusCodeInt is >= 300 and < 400
                     ? ConsoleColor.Yellow
                     : ConsoleColor.Red;
-            AddSimpleField(lines, strings.ConfirmLabelHttpStatus, statusText, labelColWidth, valueWidth, statusColor, statusFallback, bold: true);
+            AddWrappedField(lines, strings.ConfirmLabelHttpStatus, statusText, labelColWidth, valueWidth, statusColor, statusFallback);
 
             // Probe Failure Advice block
             if (!probe.IsSuccess)

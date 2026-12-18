@@ -196,7 +196,9 @@ namespace SuperDownload.ConsoleApp.UI
             var lines = new List<IReadOnlyList<ColoredSegment>>();
 
             // Header line: [!] <Title> [HTTP xxx]
-            string statusBadge = advice.HttpStatusCode.HasValue ? $" [HTTP {advice.HttpStatusCode.Value}]" : string.Empty;
+            string statusBadge = advice.HttpStatusCode is int httpCode && httpCode > 0
+                ? $" [HTTP {httpCode}]"
+                : " [HTTP 0]";
             string headerText = $"[!] {advice.Title}{statusBadge}";
             foreach (string wrapped in TextWidth.Wrap(headerText, safeWidth))
             {
@@ -204,6 +206,39 @@ namespace SuperDownload.ConsoleApp.UI
                 [
                     new ColoredSegment(wrapped, Fg: UIColors.Red, Bold: true, FallbackFg: ConsoleColor.Red)
                 ]);
+            }
+
+            // HTTP Status Code & Explanation
+            (string codeLabel, string codeExplanation) = strings.DescribeHttpStatusCode(advice.HttpStatusCode);
+            string statusPrefix = $"{strings.ErrorSectionHttpStatus} ";
+            int statusPrefixCols = TextWidth.Measure(statusPrefix);
+            string fullInline = $"{codeLabel} — {codeExplanation}";
+            if (statusPrefixCols + TextWidth.Measure(fullInline) <= safeWidth)
+            {
+                lines.Add(
+                [
+                    new ColoredSegment(statusPrefix, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(codeLabel, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
+                    new ColoredSegment($" — {codeExplanation}", Fg: UIColors.White, FallbackFg: ConsoleColor.White)
+                ]);
+            }
+            else
+            {
+                lines.Add(
+                [
+                    new ColoredSegment(statusPrefix, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(TextWidth.Ellipsize(codeLabel, Math.Max(10, safeWidth - statusPrefixCols)), Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                ]);
+
+                int explainWidth = Math.Max(16, safeWidth - 2);
+                foreach (string wrapped in TextWidth.Wrap(codeExplanation, explainWidth))
+                {
+                    lines.Add(
+                    [
+                        new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment(wrapped, Fg: UIColors.White, FallbackFg: ConsoleColor.White)
+                    ]);
+                }
             }
 
             // Possible causes

@@ -1573,6 +1573,11 @@ public class Program
         IReadOnlyList<WorkerStatistics> workers = downloadService.GetWorkerStatistics();
         IReadOnlyList<DiagnosticEvent> diagnostics = downloadService.Diagnostics.Snapshot();
 
+        // Release worker pool and HTTP connections before entering the interactive summary screen
+        // so exiting or returning home is instantaneous and never blocks on lingering network teardown.
+        // 在进入交互式总结界面前立即释放线程池与 HTTP 连接，确保点击退出或返回主页时瞬间响应、绝不卡死。
+        await downloadService.DisposeAsync();
+
         ErrorAdvice? failureAdvice = null;
         if (isFailure)
         {
@@ -1801,9 +1806,11 @@ public class Program
 
     private static void WriteErrorAdviceToFileLog(DownloadFileLogger fileLogger, ErrorAdvice advice, Exception ex)
     {
+        (string codeLabel, string codeExplanation) = ConsoleStrings.FromLanguage("en-us").DescribeHttpStatusCode(advice.HttpStatusCode);
         var lines = new List<string>
         {
-            $"Title: {advice.Title}" + (advice.HttpStatusCode.HasValue ? $" [HTTP {advice.HttpStatusCode.Value}]" : string.Empty)
+            $"Title: {advice.Title}" + (advice.HttpStatusCode is int code and > 0 ? $" [HTTP {code}]" : " [HTTP 0]"),
+            $"HTTP Status: {codeLabel} — {codeExplanation}"
         };
 
         if (advice.Reasons.Count > 0)
