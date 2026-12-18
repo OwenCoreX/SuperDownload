@@ -367,6 +367,8 @@ namespace SuperDownload.ConsoleApp.UI
             switch (key.ConsoleKey)
             {
                 case ConsoleKey.Enter:
+                case ConsoleKey.Spacebar:
+                case ConsoleKey.S:
                     if (probe.IsSuccess)
                     {
                         return BuildResult(ConfirmAction.Start, state);

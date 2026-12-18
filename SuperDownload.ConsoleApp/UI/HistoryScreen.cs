@@ -244,6 +244,7 @@ namespace SuperDownload.ConsoleApp.UI
                     return new HistoryScreenResult(HistoryAction.Back);
 
                 case ConsoleKey.Enter:
+                case ConsoleKey.Spacebar:
                     return ExecuteAction("detail", state, isZh);
 
                 case ConsoleKey.O:

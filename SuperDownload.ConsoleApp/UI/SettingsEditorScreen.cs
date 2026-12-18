@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
-using System.Threading;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 
@@ -220,7 +219,7 @@ namespace SuperDownload.ConsoleApp.UI
                     if (ev is MouseClickEvent mouseEv)
                     {
                         state.DraggingScrollbar = false;
-                        SettingsEditorResult? mouseResult = HandleMouseClick(mouseEv.Click, entries, state, activeStrings);
+                        SettingsEditorResult? mouseResult = HandleMouseClick(mouseEv.Click, entries, state, activeStrings, events);
                         if (mouseResult != null)
                         {
                             return mouseResult;
@@ -232,7 +231,7 @@ namespace SuperDownload.ConsoleApp.UI
 
                     if (ev is KeyScreenEvent keyEv)
                     {
-                        SettingsEditorResult? keyResult = HandleKeyPress(keyEv.Key, entries, state, activeStrings);
+                        SettingsEditorResult? keyResult = HandleKeyPress(keyEv.Key, entries, state, activeStrings, events);
                         if (keyResult != null)
                         {
                             return keyResult;
@@ -270,7 +269,8 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleMouseClick click,
             List<SettingEntry> entries,
             EditorState state,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            BlockingCollection<ScreenEvent> events)
         {
             if (!click.IsLeftButton)
             {
@@ -285,7 +285,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
                     {
-                        return ExecuteBarAction(hb.ActionId, entries, state, strings);
+                        return ExecuteBarAction(hb.ActionId, entries, state, strings, events);
                     }
                 }
 
@@ -326,6 +326,14 @@ namespace SuperDownload.ConsoleApp.UI
                             state.SelectedEntryIndex = clickedEntry;
                             state.StatusMessage = null;
                             EnsureSelectedVisible(state);
+
+                            // Single-click on a bool/enum value row toggles immediately without needing a second click or Enter.
+                            // 单击布尔/枚举值行直接切换，无需二次点击或按 Enter。
+                            if (!state.VisualLines[visualIdx].IsCommentLine &&
+                                entries[clickedEntry].Kind is SettingKind.Bool or SettingKind.Enum)
+                            {
+                                ActivateSelectedEntry(entries, state);
+                            }
                         }
                     }
                 }
@@ -338,7 +346,8 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleKeyEvent key,
             List<SettingEntry> entries,
             EditorState state,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            BlockingCollection<ScreenEvent> events)
         {
             if (state.IsEditing)
             {
@@ -349,7 +358,7 @@ namespace SuperDownload.ConsoleApp.UI
             // Ctrl+S -> Save & Hot-Apply
             if (key.Ctrl && !key.Alt && (key.ConsoleKey == ConsoleKey.S || key.UnicodeChar == '\u0013'))
             {
-                return SaveAndFinish(entries, state, strings);
+                return SaveAndFinish(entries, state, strings, events);
             }
 
             // Ctrl+C -> Cancel/Back
@@ -415,6 +424,21 @@ namespace SuperDownload.ConsoleApp.UI
                     state.StatusMessage = null;
                     return null;
 
+                case ConsoleKey.LeftArrow:
+                case ConsoleKey.RightArrow:
+                    if (state.SelectedEntryIndex >= 0 && state.SelectedEntryIndex < entries.Count)
+                    {
+                        SettingEntry selectedEntry = entries[state.SelectedEntryIndex];
+                        if (selectedEntry.Kind is SettingKind.Bool or SettingKind.Enum)
+                        {
+                            selectedEntry.ToggleOrCycle(state.Edited);
+                            state.IsDirty = true;
+                            state.StatusMessage = null;
+                        }
+                    }
+
+                    return null;
+
                 case ConsoleKey.Enter:
                 case ConsoleKey.Spacebar:
                     ActivateSelectedEntry(entries, state);
@@ -437,7 +461,8 @@ namespace SuperDownload.ConsoleApp.UI
             string actionId,
             List<SettingEntry> entries,
             EditorState state,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            BlockingCollection<ScreenEvent> events)
         {
             switch (actionId)
             {
@@ -451,7 +476,7 @@ namespace SuperDownload.ConsoleApp.UI
                         return null;
                     }
 
-                    return SaveAndFinish(entries, state, strings);
+                    return SaveAndFinish(entries, state, strings, events);
 
                 case "reset":
                     ResetToDefaults(state, strings);
@@ -619,7 +644,8 @@ namespace SuperDownload.ConsoleApp.UI
         private static SettingsEditorResult? SaveAndFinish(
             List<SettingEntry> entries,
             EditorState state,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            BlockingCollection<ScreenEvent> events)
         {
             try
             {
@@ -642,7 +668,9 @@ namespace SuperDownload.ConsoleApp.UI
             state.StatusColor = restartRecommended ? UIColors.Orange : UIColors.BrightGreen;
 
             Render(entries, state, finalStrings);
-            Thread.Sleep(restartRecommended ? 1100 : 550);
+            // Allow immediate single-key/click dismissal instead of blocking unconditionally.
+            // 支持任意按键或点击立即跳过保存提示，避免无谓阻塞等待。
+            events.TryTake(out _, restartRecommended ? 900 : 450);
 
             return new SettingsEditorResult(
                 Saved: true,
@@ -1125,6 +1153,12 @@ namespace SuperDownload.ConsoleApp.UI
                     s => s.PerformanceBarStyle, (s, v) => s.PerformanceBarStyle = v),
 
                 MakeEnumEntry(
+                    "telemetryMode", 1, ["geek", "compact"],
+                    "Session telemetry footer display mode (\"geek\" 4-category detailed, \"compact\" classic 2-row).",
+                    "下载会话底部遥测面板模式（\"geek\" 四类极客详情、\"compact\" 经典双行紧凑）。",
+                    s => s.TelemetryMode, (s, v) => s.TelemetryMode = v),
+
+                MakeEnumEntry(
                     "summaryLayout", 1, ["dual", "classic"],
                     "Post-download summary layout style (\"dual\", \"classic\").",
                     "下载完成后总结界面的排版布局（\"dual\" 双栏、\"classic\" 经典单栏）。",
@@ -1184,6 +1218,24 @@ namespace SuperDownload.ConsoleApp.UI
                     "Maximum concurrent workers (recommended: 16-32, suggested cap: 64).",
                     "最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64）。",
                     s => s.Download.MaxDegreeOfParallelism, (s, v) => s.Download.MaxDegreeOfParallelism = v),
+
+                MakeBoolEntry(
+                    "enableAdaptiveWorkers", 2,
+                    "Enable adaptive worker probing to scale concurrency upward when throughput improves (default: true).",
+                    "启用自适应并发探测：吞吐持续提升时自动递增 Worker，遇瓶颈或 429/503 自动回退锁定（默认 true）。",
+                    s => s.Download.EnableAdaptiveWorkers, (s, v) => s.Download.EnableAdaptiveWorkers = v),
+
+                MakeIntEntry(
+                    "maxAdaptiveWorkers", 2, 1,
+                    "Hard upper cap for adaptive worker scaling (default: 128).",
+                    "自适应 Worker 扩容的硬上限（默认 128）。",
+                    s => s.Download.MaxAdaptiveWorkers, (s, v) => s.Download.MaxAdaptiveWorkers = v),
+
+                MakeIntEntry(
+                    "slowStartWorkerThreshold", 2, 1,
+                    "Configured worker count threshold at or above which 75% slow-start is applied (default: 16).",
+                    "触发 75% 慢启动的并发配置阈值，当配置并发数 >= 该值时生效（默认 16）。",
+                    s => s.Download.SlowStartWorkerThreshold, (s, v) => s.Download.SlowStartWorkerThreshold = v),
 
                 MakeIntEntry(
                     "headerTimeoutSeconds", 2, 1,

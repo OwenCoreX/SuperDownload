@@ -402,6 +402,8 @@ namespace SuperDownload.ConsoleApp.UI
             switch (key.ConsoleKey)
             {
                 case ConsoleKey.Enter:
+                case ConsoleKey.Escape:
+                case ConsoleKey.Spacebar:
                     return SummaryAction.Done;
 
                 case ConsoleKey.O:
