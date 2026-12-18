@@ -110,7 +110,26 @@ namespace SuperDownload.ConsoleApp.Configuration
                 EnableWorkStealing = d.EnableWorkStealing,
                 MinStealChunkSize = d.MinStealChunkSize > 0
                     ? d.MinStealChunkSize
-                    : defaults.MinStealChunkSize
+                    : defaults.MinStealChunkSize,
+                EnableSpeedSmoothing = d.EnableSpeedSmoothing,
+                SpeedSmoothingAlpha = d.SpeedSmoothingAlpha > 0
+                    ? d.SpeedSmoothingAlpha
+                    : defaults.SpeedSmoothingAlpha,
+                ProgressReportIntervalMs = d.ProgressReportIntervalMs >= 100
+                    ? d.ProgressReportIntervalMs
+                    : defaults.ProgressReportIntervalMs,
+                CheckpointSaveIntervalSeconds = d.CheckpointSaveIntervalSeconds >= 1
+                    ? d.CheckpointSaveIntervalSeconds
+                    : defaults.CheckpointSaveIntervalSeconds,
+                MaxAutomaticRedirections = d.MaxAutomaticRedirections >= 1
+                    ? d.MaxAutomaticRedirections
+                    : defaults.MaxAutomaticRedirections,
+                MinChunkSize = d.MinChunkSize >= 4096
+                    ? d.MinChunkSize
+                    : defaults.MinChunkSize,
+                MaxChunkSize = d.MaxChunkSize >= d.MinChunkSize
+                    ? d.MaxChunkSize
+                    : defaults.MaxChunkSize
             };
         }
 

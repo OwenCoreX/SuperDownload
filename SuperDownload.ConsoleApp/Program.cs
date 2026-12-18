@@ -97,7 +97,9 @@ public class Program
 
             var taskBar = new DownloadCenterTaskBar(
                 new HtopTaskBarItem("F2", strings.TaskBarOpenSettingsLabel, DownloadCenterAction.OpenSettings),
-                new HtopTaskBarItem("F3", strings.TaskBarOpenSaveDirLabel, DownloadCenterAction.OpenSaveDirectory),
+                new HtopTaskBarItem("F3", strings.TaskBarEditSettingsLabel, DownloadCenterAction.EditSettings),
+                new HtopTaskBarItem("F4", strings.TaskBarOpenSaveDirLabel, DownloadCenterAction.OpenSaveDirectory),
+                new HtopTaskBarItem("Ctrl+V", strings.TaskBarPasteLabel, DownloadCenterAction.Paste),
                 new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit));
 
             WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
@@ -111,6 +113,25 @@ public class Program
             if (promptResult.Action == DownloadCenterAction.OpenSettings)
             {
                 statusNotice = TryOpenSettingsFile(configResult.FilePath, strings);
+                ClearConsoleSafe();
+                continue;
+            }
+
+            if (promptResult.Action == DownloadCenterAction.EditSettings)
+            {
+                SettingsEditorResult editorResult = SettingsEditorScreen.Show(
+                    configResult.Settings,
+                    configResult.FilePath,
+                    strings);
+
+                if (editorResult.Saved)
+                {
+                    ConsoleStrings updatedStrings = ConsoleStrings.FromLanguage(editorResult.UpdatedSettings.Language);
+                    statusNotice = editorResult.RestartRecommended
+                        ? updatedStrings.SettingsEditorSavedRestartNotice
+                        : updatedStrings.SettingsEditorSavedHotReloadNotice;
+                }
+
                 ClearConsoleSafe();
                 continue;
             }
@@ -668,6 +689,7 @@ public class Program
 
             HttpHeadRequestItem? probe = null;
             string? confirmedFileName = null;
+            ConsoleAppSettings effectiveSettings = settings;
 
             if (isInteractive)
             {
@@ -678,8 +700,8 @@ public class Program
                     ClearConsoleSafe();
                     WriteProbingNotice(currentUrl, strings);
 
-                    probe = await ProbeUrlAsync(currentUrl, settings);
-                    int estimatedChunks = EstimateChunkCount(probe);
+                    probe = await ProbeUrlAsync(currentUrl, effectiveSettings);
+                    int estimatedChunks = EstimateChunkCount(probe, effectiveSettings);
                     string initialFileName = !string.IsNullOrWhiteSpace(probe.FileName)
                         ? probe.FileName
                         : DeriveUrlLabel(currentUrl);
@@ -688,7 +710,7 @@ public class Program
                         probe: probe,
                         saveDirectory: saveDirectory,
                         initialFileName: initialFileName,
-                        settings: settings,
+                        settings: effectiveSettings,
                         strings: strings,
                         readOnlyFileName: false,
                         resumeProgressPercent: null,
@@ -699,6 +721,8 @@ public class Program
                         ClearConsoleSafe();
                         return SessionFlowOutcome.ReturnHome;
                     }
+
+                    effectiveSettings = ApplyConfirmProxyOverride(effectiveSettings, confirmResult);
 
                     if (confirmResult.Action == ConfirmAction.Retry)
                     {
@@ -741,7 +765,7 @@ public class Program
                 },
                 initialLogName: confirmedFileName ?? DeriveUrlLabel(currentUrl),
                 saveDirectory: saveDirectory,
-                settings: settings,
+                settings: effectiveSettings,
                 strings: strings,
                 isInteractive: isInteractive);
 
@@ -774,6 +798,8 @@ public class Program
         string saveDirectory = Path.GetDirectoryName(info.DestinationPath)
             ?? SaveDirectoryResolver.Resolve(settings.SaveDirectory);
 
+        ConsoleAppSettings effectiveSettings = settings;
+
         if (isInteractive)
         {
             var resumeProbe = new HttpHeadRequestItem
@@ -792,7 +818,7 @@ public class Program
                 probe: resumeProbe,
                 saveDirectory: saveDirectory,
                 initialFileName: info.FileName,
-                settings: settings,
+                settings: effectiveSettings,
                 strings: strings,
                 readOnlyFileName: true,
                 resumeProgressPercent: info.ProgressPercentage,
@@ -803,6 +829,8 @@ public class Program
                 ClearConsoleSafe();
                 return SessionFlowOutcome.ReturnHome;
             }
+
+            effectiveSettings = ApplyConfirmProxyOverride(effectiveSettings, confirm);
         }
 
         SessionFlowOutcome outcome = await RunDownloadSessionAsync(
@@ -813,7 +841,7 @@ public class Program
             },
             initialLogName: info.FileName,
             saveDirectory: saveDirectory,
-            settings: settings,
+            settings: effectiveSettings,
             strings: strings,
             isInteractive: isInteractive);
 
@@ -850,14 +878,33 @@ public class Program
         }
     }
 
-    private static int EstimateChunkCount(HttpHeadRequestItem probe)
+    private static ConsoleAppSettings ApplyConfirmProxyOverride(ConsoleAppSettings baseSettings, ConfirmResult confirmResult)
+    {
+        if (confirmResult.ProxyModeOverride == null && confirmResult.ProxyUrlOverride == null)
+        {
+            return baseSettings;
+        }
+
+        ConsoleAppSettings effective = baseSettings.Clone();
+        effective.Download ??= new DownloadSettings();
+        if (!string.IsNullOrWhiteSpace(confirmResult.ProxyModeOverride))
+        {
+            effective.Download.ProxyMode = confirmResult.ProxyModeOverride;
+        }
+
+        effective.Download.ProxyUrl = confirmResult.ProxyUrlOverride;
+        return effective;
+    }
+
+    private static int EstimateChunkCount(HttpHeadRequestItem probe, ConsoleAppSettings settings)
     {
         if (!probe.IsSuccess || !probe.SupportsRange || !probe.ContentLength.HasValue || probe.ContentLength.Value <= 0)
         {
             return 0;
         }
 
-        var strategy = new AdaptiveMicroChunkingStrategy(512 * 1024, 1024L * 1024 * 32);
+        DownloadOption option = settings.ToDownloadOption();
+        var strategy = new AdaptiveMicroChunkingStrategy(option.MinChunkSize, option.MaxChunkSize);
         return strategy.CreateChunksList(probe.ContentLength.Value).Count;
     }
 
@@ -1054,7 +1101,7 @@ public class Program
             }
 
             string body = $"{evt.Message}{extra}";
-            string plain = $"{ts} {tag} Diag {body}";
+            string plain = $"[{ts}] [{tag}] [Diag] {body}";
 
             LogLevel logLevel = evt.Severity switch
             {
@@ -1066,12 +1113,40 @@ public class Program
 
             ColoredSegment[] segs =
             [
-                new ColoredSegment($"{ts} ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                new ColoredSegment($"{tag} ", Fg: tagRgb, Bold: true, FallbackFg: tagFallback),
-                new ColoredSegment("Diag ", Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment($"[{ts}] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment(tag, Fg: tagRgb, Bold: evt.Severity >= DiagnosticSeverity.Warning, FallbackFg: tagFallback),
+                new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                new ColoredSegment("Diag", Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
                 new ColoredSegment(body, Fg: msgRgb, FallbackFg: msgFallback)
             ];
             screen.AppendLog(segs, plain);
+
+            if (evt.Severity == DiagnosticSeverity.Error && evt.Exception != null)
+            {
+                ErrorAdvice diagAdvice = ErrorAdvisor.Describe(evt.Exception, strings);
+                string topSuggestion = diagAdvice.Suggestions.Count > 0
+                    ? diagAdvice.Suggestions[0]
+                    : diagAdvice.Title;
+                string hintTag = strings.IsZhCn ? "建议" : "TIP";
+                string hintBody = $"{diagAdvice.Title} -> {topSuggestion}";
+                string hintPlain = $"[{ts}] [{hintTag}] [Diag] {hintBody}";
+                ColoredSegment[] hintSegs =
+                [
+                    new ColoredSegment($"[{ts}] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment(hintTag, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
+                    new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment("Diag", Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                    new ColoredSegment(hintBody, Fg: UIColors.Yellow, FallbackFg: ConsoleColor.Yellow)
+                ];
+                screen.AppendLog(hintSegs, hintPlain);
+            }
+
             if (evt.Kind == DiagnosticKind.SingleStreamFallback)
             {
                 RefreshHeader(multiThreadOverride: false);
@@ -1168,16 +1243,27 @@ public class Program
                 $"[#{currentStep,03}] {report.ProgressPercentage,6:F2}% | {downloadedFull} / {totalFull} | {strings.ProgressSpeedLabel}: {speedFull} | {strings.ProgressElapsedLabel}: {elapsedStr} | {strings.ProgressEtaLabel}: {etaStr}";
             fileLogger.Write(LogLevel.Information, "Progress", plainProgress);
 
-            // Update single in-place progress row (compact width <= 95 cols, no log spam!).
-            // 原地刷新单行进度条（紧凑宽度 <= 95 列，绝不追加刷屏日志）。
-            screen.SetProgress(BuildCompactProgressSegments(
-                report.ProgressPercentage,
+            // Update full-width IDM worker-segmented progress bar + compact transfer stats row.
+            // 原地刷新全宽 IDM 多线程分色进度条与紧凑传输指标行。
+            int windowWidth = 80;
+            if (!Console.IsOutputRedirected)
+            {
+                try { windowWidth = Console.WindowWidth; } catch { }
+            }
+
+            int bucketCount = Math.Clamp(
+                Console.IsOutputRedirected ? 40 : Math.Max(16, windowWidth - 12),
+                16,
+                200);
+            byte[] buckets = downloadService.GetProgressBuckets(bucketCount);
+            IReadOnlyList<ColoredSegment> transferStatsSegments = BuildTransferStatsSegments(
                 report.DownloadedBytes,
                 report.TotalBytes,
                 report.BytesPerSecond,
                 elapsedStr,
                 etaStr,
-                strings));
+                strings);
+            screen.SetProgressBar(report.ProgressPercentage, buckets, transferStatsSegments);
 
             RefreshStatusBar();
         };
@@ -1360,13 +1446,14 @@ public class Program
                     RefreshStatusBar();
 
                     string algoSummary = string.Join(", ", algorithms);
-                    screen.SetProgress(BuildHashingProgressSegments(0.0, algoSummary, strings));
+                    IReadOnlyList<ColoredSegment> hashStatsSegments = BuildHashingStatsSegments(algoSummary, strings);
+                    screen.SetProgressBar(0.0, null, hashStatsSegments);
 
                     hashStopwatch.Start();
                     var hashProgress = new Progress<double>(pct =>
                     {
                         double percent = Math.Clamp(pct * 100.0, 0.0, 100.0);
-                        screen.SetProgress(BuildHashingProgressSegments(percent, algoSummary, strings));
+                        screen.SetProgressBar(percent, null, hashStatsSegments);
                     });
 
                     hashResults = await downloadService.ComputeHashesAsync(
@@ -1375,7 +1462,7 @@ public class Program
                         hashProgress);
                     hashStopwatch.Stop();
 
-                    screen.SetProgress(BuildHashingProgressSegments(100.0, algoSummary, strings));
+                    screen.SetProgressBar(100.0, null, hashStatsSegments);
                 }
             }
         }
@@ -1399,17 +1486,7 @@ public class Program
         // 停止会话后清空下载过程日志。
         ClearConsoleSafe();
 
-        // Handle failure with detailed multi-line ErrorAdvisor output.
-        // 失败时输出彩色多行 ErrorAdvisor 诊断建议。
-        if (downloadException != null)
-        {
-            ErrorAdvice advice = ErrorAdvisor.Describe(downloadException, strings);
-            WriteErrorAdviceToFileLog(fileLogger, advice, downloadException);
-            RenderErrorAdviceToConsole(advice, strings, fileLogger.LogFilePath, isInteractive);
-            return SessionFlowOutcome.ReturnHome;
-        }
-
-        if (task.State == DownloadState.Paused)
+        if (downloadException == null && task.State == DownloadState.Paused)
         {
             string msg = strings.PausedKeptNotice(Path.GetFullPath(task.CheckpointFilePath));
             fileLogger.Write(LogLevel.Warning, "Download", msg);
@@ -1427,7 +1504,7 @@ public class Program
             return SessionFlowOutcome.ReturnHome;
         }
 
-        if (task.State == DownloadState.Cancelled)
+        if (downloadException == null && task.State == DownloadState.Cancelled)
         {
             fileLogger.Write(LogLevel.Warning, "Download", strings.DownloadCancelledNotice);
             Console.WriteLine(strings.DownloadCancelledNotice);
@@ -1444,7 +1521,8 @@ public class Program
             return SessionFlowOutcome.ReturnHome;
         }
 
-        if (!downloadSuccess || !File.Exists(task.DestinationPath))
+        bool isFailure = downloadException != null || (!downloadSuccess && task.State == DownloadState.Failed);
+        if (!isFailure && (!downloadSuccess || !File.Exists(task.DestinationPath)))
         {
             return SessionFlowOutcome.ReturnHome;
         }
@@ -1456,14 +1534,25 @@ public class Program
         }
 
         double transferSeconds = totalTransferDuration.TotalSeconds;
+        long transferredBytes = isFailure ? task.DownloadBytes : (task.ContentLength ?? task.DownloadBytes);
         double avgSpeedBps = transferSeconds > 0
-            ? (task.ContentLength ?? task.DownloadBytes) / transferSeconds
+            ? transferredBytes / transferSeconds
             : 0.0;
 
         string fullFilePath = Path.GetFullPath(task.DestinationPath);
         string fullFolderPath = Path.GetDirectoryName(fullFilePath) ?? saveDirectory;
         IReadOnlyList<WorkerStatistics> workers = downloadService.GetWorkerStatistics();
         IReadOnlyList<DiagnosticEvent> diagnostics = downloadService.Diagnostics.Snapshot();
+
+        ErrorAdvice? failureAdvice = null;
+        if (isFailure)
+        {
+            Exception failureException = downloadException
+                ?? diagnostics.LastOrDefault(e => e.Exception != null)?.Exception
+                ?? new InvalidOperationException(string.IsNullOrWhiteSpace(task.ErrorMessage) ? "Download failed." : task.ErrorMessage);
+            failureAdvice = ErrorAdvisor.Describe(failureException, strings);
+            WriteErrorAdviceToFileLog(fileLogger, failureAdvice, failureException);
+        }
 
         var summaryData = new SummaryData(
             Task: task,
@@ -1478,7 +1567,9 @@ public class Program
             StealCount: Volatile.Read(ref stealCount),
             Hashes: hashResults,
             Workers: workers,
-            Diagnostics: diagnostics);
+            Diagnostics: diagnostics,
+            IsSuccess: !isFailure,
+            FailureAdvice: failureAdvice);
 
         // GUARANTEED full file logging: always write report, hashes, all worker stats, and all diagnostics.
         // 保证完整写入文件日志：无论界面布局或 workerSummaryMode 如何设置，始终写入完整报告、哈希、全部工人统计与诊断告警。
@@ -1486,7 +1577,15 @@ public class Program
 
         if (!isInteractive)
         {
-            WriteNonInteractiveSummary(summaryData, strings);
+            if (isFailure && failureAdvice != null)
+            {
+                RenderErrorAdviceToConsole(failureAdvice, strings, summaryData.LogFilePath, isInteractive: false);
+            }
+            else
+            {
+                WriteNonInteractiveSummary(summaryData, strings);
+            }
+
             return SessionFlowOutcome.ReturnHome;
         }
 
@@ -1543,8 +1642,7 @@ public class Program
         }
     }
 
-    private static IReadOnlyList<ColoredSegment> BuildCompactProgressSegments(
-        double percent,
+    private static IReadOnlyList<ColoredSegment> BuildTransferStatsSegments(
         long downloadedBytes,
         long totalBytes,
         double bytesPerSecond,
@@ -1552,12 +1650,6 @@ public class Program
         string etaStr,
         ConsoleStrings strings)
     {
-        const int barWidth = 16;
-        double clampedPct = Math.Clamp(percent, 0.0, 100.0);
-        int filled = (int)Math.Clamp(clampedPct / 100.0 * barWidth, 0, barWidth);
-        string filledBar = new string('█', filled);
-        string emptyBar = new string('░', Math.Max(0, barWidth - filled));
-
         string dlCompact = PerformanceMonitor.FormatCompactBytes(downloadedBytes);
         string totCompact = totalBytes > 0 ? PerformanceMonitor.FormatCompactBytes(totalBytes) : strings.UnknownSize;
         string speedCompact = PerformanceMonitor.FormatCompactRate(bytesPerSecond);
@@ -1568,12 +1660,6 @@ public class Program
 
         return
         [
-            new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(filledBar, Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
-            new ColoredSegment(emptyBar, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment($"{clampedPct,5:F1}%", Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-            new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
             new ColoredSegment($"{dlCompact}/{totCompact}", Fg: UIColors.White, FallbackFg: ConsoleColor.White),
             new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
             new ColoredSegment($"{speedCompact} ({bwCompact})", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
@@ -1584,26 +1670,14 @@ public class Program
         ];
     }
 
-    private static IReadOnlyList<ColoredSegment> BuildHashingProgressSegments(
-        double percent,
+    private static IReadOnlyList<ColoredSegment> BuildHashingStatsSegments(
         string algorithmsLabel,
         ConsoleStrings strings)
     {
-        const int barWidth = 18;
-        double clampedPct = Math.Clamp(percent, 0.0, 100.0);
-        int filled = (int)Math.Clamp(clampedPct / 100.0 * barWidth, 0, barWidth);
-        string filledBar = new string('█', filled);
-        string emptyBar = new string('░', Math.Max(0, barWidth - filled));
-        string prefix = strings.IsZhCn ? "哈希校验 " : "Hashing  ";
-
+        string prefix = strings.IsZhCn ? "哈希校验" : "Hashing";
         return
         [
             new ColoredSegment(prefix, Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-            new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment(filledBar, Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-            new ColoredSegment(emptyBar, Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-            new ColoredSegment($"{clampedPct,5:F1}%", Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
             new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
             new ColoredSegment(algorithmsLabel, Fg: UIColors.White, FallbackFg: ConsoleColor.White)
         ];

@@ -195,9 +195,9 @@ namespace SuperDownload.ConsoleApp.UI
             int safeWidth = Math.Max(24, width);
             var lines = new List<IReadOnlyList<ColoredSegment>>();
 
-            // Header line: ✘ <Title> [HTTP xxx]
+            // Header line: [!] <Title> [HTTP xxx]
             string statusBadge = advice.HttpStatusCode.HasValue ? $" [HTTP {advice.HttpStatusCode.Value}]" : string.Empty;
-            string headerText = $"✘ {advice.Title}{statusBadge}";
+            string headerText = $"[!] {advice.Title}{statusBadge}";
             foreach (string wrapped in TextWidth.Wrap(headerText, safeWidth))
             {
                 lines.Add(
