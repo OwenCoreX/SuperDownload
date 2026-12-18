@@ -59,6 +59,12 @@ namespace SuperDownload.Core.Services
         event EventHandler<WorkStealEventArgs>? WorkStolen;
 
         /// <summary>
+        /// Raised whenever a hedged backup worker finishes a slow tail chunk before the original worker.
+        /// 当对冲备份 Worker 抢先完成慢速尾块下载时触发。
+        /// </summary>
+        event EventHandler<HedgedRequestEventArgs>? HedgedRequestWon;
+
+        /// <summary>
         /// Probes remote file metadata via HTTP HEAD (with manual redirect tracing and GET Range fallback).
         /// 通过 HTTP HEAD 探测远端文件元数据（支持手动重定向追踪与 GET Range 降级）。
         /// </summary>

@@ -51,6 +51,12 @@ namespace SuperDownload.Core.Services
             remove => _engine.WorkStolen -= value;
         }
 
+        public event EventHandler<HedgedRequestEventArgs>? HedgedRequestWon
+        {
+            add => _engine.HedgedRequestWon += value;
+            remove => _engine.HedgedRequestWon -= value;
+        }
+
         public DownloadService(
             DownloadOption? option = null,
             HttpClient? httpClient = null,
@@ -438,11 +444,24 @@ namespace SuperDownload.Core.Services
                 maxChunkSize = minChunkSize;
             }
 
+            TimeSpan readIdleTimeout = raw.ReadIdleTimeout > TimeSpan.Zero ? raw.ReadIdleTimeout : defaults.ReadIdleTimeout;
+            TimeSpan rawChunkReadTimeout = raw.ChunkReadTimeout > TimeSpan.Zero ? raw.ChunkReadTimeout : defaults.ChunkReadTimeout;
+            TimeSpan minChunkReadTimeout = TimeSpan.FromSeconds(2);
+            TimeSpan maxChunkReadTimeout = readIdleTimeout > minChunkReadTimeout ? readIdleTimeout : minChunkReadTimeout;
+            TimeSpan chunkReadTimeout = rawChunkReadTimeout < minChunkReadTimeout
+                ? minChunkReadTimeout
+                : (rawChunkReadTimeout > maxChunkReadTimeout ? maxChunkReadTimeout : rawChunkReadTimeout);
+
             return raw with
             {
                 MaxDegreeOfParallelism = raw.MaxDegreeOfParallelism > 0 ? raw.MaxDegreeOfParallelism : defaults.MaxDegreeOfParallelism,
                 HeaderTimeout = raw.HeaderTimeout > TimeSpan.Zero ? raw.HeaderTimeout : defaults.HeaderTimeout,
-                ReadIdleTimeout = raw.ReadIdleTimeout > TimeSpan.Zero ? raw.ReadIdleTimeout : defaults.ReadIdleTimeout,
+                ReadIdleTimeout = readIdleTimeout,
+                ChunkReadTimeout = chunkReadTimeout,
+                MinChunkSpeedBytesPerSecond = raw.MinChunkSpeedBytesPerSecond >= 0 ? raw.MinChunkSpeedBytesPerSecond : defaults.MinChunkSpeedBytesPerSecond,
+                EnableHedgedRequests = raw.EnableHedgedRequests,
+                HedgeTriggerDelay = raw.HedgeTriggerDelay > TimeSpan.Zero ? raw.HedgeTriggerDelay : defaults.HedgeTriggerDelay,
+                MaxHedgedCopiesPerChunk = Math.Clamp(raw.MaxHedgedCopiesPerChunk, 1, 4),
                 MaxConsecutiveRetries = raw.MaxConsecutiveRetries >= 0 ? raw.MaxConsecutiveRetries : defaults.MaxConsecutiveRetries,
                 MaxRetryDelay = raw.MaxRetryDelay > TimeSpan.Zero ? raw.MaxRetryDelay : defaults.MaxRetryDelay,
                 BufferSize = raw.BufferSize >= 4096 ? raw.BufferSize : defaults.BufferSize,

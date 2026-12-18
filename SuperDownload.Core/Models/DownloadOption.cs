@@ -106,7 +106,7 @@ namespace SuperDownload.Core.Models
         /// Minimum byte size per chunk after a work-stealing split (stealing requires remaining bytes >= 2x this value).
         /// 工作窃取拆分后每个分块的最小字节数（仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。
         /// </summary>
-        public long MinStealChunkSize { get; init; } = 256 * 1024;
+        public long MinStealChunkSize { get; init; } = 64 * 1024;
 
         /// <summary>
         /// Whether to apply Exponential Moving Average (EMA) speed smoothing; false reports raw instantaneous speed.
@@ -149,5 +149,35 @@ namespace SuperDownload.Core.Models
         /// 自适应分块策略的最大分块字节数（默认 32 MiB）。
         /// </summary>
         public long MaxChunkSize { get; init; } = 32L * 1024 * 1024;
+
+        /// <summary>
+        /// Per-chunk read idle timeout for multi-threaded chunk streams to rapidly abort zombie TCP connections without waiting for <see cref="ReadIdleTimeout"/>.
+        /// 多线程分块流的单块读取空闲超时时限，用于在无需等待全局 <see cref="ReadIdleTimeout"/> 的情况下快速掐断僵尸 TCP 连接。
+        /// </summary>
+        public TimeSpan ChunkReadTimeout { get; init; } = TimeSpan.FromSeconds(8);
+
+        /// <summary>
+        /// Minimum sustained per-chunk throughput in bytes/second (0 disables). If a chunk averages below this for at least <see cref="ChunkReadTimeout"/>, it aborts and reconnects.
+        /// 单分块最低持续速率阈值（字节/秒，设为 0 表示禁用）；若某分块持续至少 <see cref="ChunkReadTimeout"/> 仍低于此速率，则自动熔断并换连重试。
+        /// </summary>
+        public long MinChunkSpeedBytesPerSecond { get; init; } = 32 * 1024;
+
+        /// <summary>
+        /// Whether to enable endgame hedged backup requests so idle workers race slow tail straggler chunks.
+        /// 是否启用收尾阶段对冲备份请求 (Hedged Requests)，让空闲 Worker 并发竞速慢速尾块以消除长尾卡顿。
+        /// </summary>
+        public bool EnableHedgedRequests { get; init; } = true;
+
+        /// <summary>
+        /// Delay before an idle worker launches a hedged backup request for an active slow tail chunk.
+        /// 空闲 Worker 对活跃慢速尾块发起对冲备份请求前的触发等待延迟。
+        /// </summary>
+        public TimeSpan HedgeTriggerDelay { get; init; } = TimeSpan.FromSeconds(3);
+
+        /// <summary>
+        /// Maximum concurrent hedged backup racers per chunk (clamped to 1..4).
+        /// 单个分块允许同时发起的最大对冲备份竞速并发数（自动钳制在 1..4 范围内）。
+        /// </summary>
+        public int MaxHedgedCopiesPerChunk { get; init; } = 2;
     }
 }

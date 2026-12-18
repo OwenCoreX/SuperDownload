@@ -62,6 +62,12 @@ namespace SuperDownload.Core.Engine
         /// </summary>
         public event EventHandler<WorkStealEventArgs>? WorkStolen;
 
+        /// <summary>
+        /// Raised when a hedged backup worker finishes a slow tail chunk before the original worker.
+        /// 当对冲备份 Worker 抢先完成慢速尾块下载时触发。
+        /// </summary>
+        public event EventHandler<HedgedRequestEventArgs>? HedgedRequestWon;
+
         public WorkerPoolScheduler(
             HttpClient? httpClient = null,
             DownloadOption? downloadOption = null,
@@ -194,6 +200,31 @@ namespace SuperDownload.Core.Engine
             toRelease.TrySetResult();
         }
 
+        public void WakeIdleWorkers() => NotifyWorkAvailable();
+
+        public bool HasHedgeableStraggler()
+        {
+            if (!_downloadOption.EnableHedgedRequests || _activeJobs.IsEmpty)
+            {
+                return false;
+            }
+
+            int maxCopies = Math.Clamp(_downloadOption.MaxHedgedCopiesPerChunk, 1, 4);
+            TimeSpan triggerDelay = _downloadOption.HedgeTriggerDelay > TimeSpan.Zero
+                ? _downloadOption.HedgeTriggerDelay
+                : TimeSpan.FromSeconds(3);
+
+            foreach (var job in _activeJobs.Values)
+            {
+                if (job.HasHedgeableStraggler(triggerDelay, maxCopies))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private bool TryStealChunk(int thiefWorkerId, out DownloadChunkTask? stolenTask, out WorkStealEventArgs? stealEvent)
         {
             stolenTask = null;
@@ -208,6 +239,45 @@ namespace SuperDownload.Core.Engine
             }
 
             return false;
+        }
+
+        private bool TryAcquireHedgedWork(int racerWorkerId, out HedgedChunkWork? hedgedWork)
+        {
+            hedgedWork = null;
+
+            int maxCopies = Math.Clamp(_downloadOption.MaxHedgedCopiesPerChunk, 1, 4);
+            TimeSpan triggerDelay = _downloadOption.HedgeTriggerDelay > TimeSpan.Zero
+                ? _downloadOption.HedgeTriggerDelay
+                : TimeSpan.FromSeconds(3);
+
+            foreach (var job in _activeJobs.Values)
+            {
+                if (job.TryAcquireHedgedTask(racerWorkerId, triggerDelay, maxCopies, out hedgedWork) &&
+                    hedgedWork != null)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private TimeSpan GetEffectiveChunkReadTimeout()
+        {
+            TimeSpan configured = _downloadOption.ChunkReadTimeout > TimeSpan.Zero
+                ? _downloadOption.ChunkReadTimeout
+                : TimeSpan.FromSeconds(8);
+            TimeSpan minTimeout = TimeSpan.FromSeconds(2);
+            TimeSpan maxTimeout = _downloadOption.ReadIdleTimeout > minTimeout
+                ? _downloadOption.ReadIdleTimeout
+                : minTimeout;
+
+            if (configured < minTimeout)
+            {
+                return minTimeout;
+            }
+
+            return configured > maxTimeout ? maxTimeout : configured;
         }
 
         private void NotifyRateLimited(TimeSpan? retryAfter)
@@ -320,9 +390,11 @@ namespace SuperDownload.Core.Engine
             Stream networkStream,
             Memory<byte> buffer,
             CancellationTokenSource readTimeoutCts,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            TimeSpan? idleTimeoutOverride = null)
         {
-            readTimeoutCts.CancelAfter(_downloadOption.ReadIdleTimeout);
+            TimeSpan effectiveTimeout = idleTimeoutOverride ?? _downloadOption.ReadIdleTimeout;
+            readTimeoutCts.CancelAfter(effectiveTimeout);
             try
             {
                 int bytesRead = await networkStream.ReadAsync(buffer, readTimeoutCts.Token).ConfigureAwait(false);
@@ -332,7 +404,7 @@ namespace SuperDownload.Core.Engine
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && readTimeoutCts.IsCancellationRequested)
             {
                 throw new TimeoutException(
-                    $"Network stream read idle timeout ({_downloadOption.ReadIdleTimeout.TotalSeconds:F1}s without data; zombie connection aborted).");
+                    $"Network stream read idle timeout ({effectiveTimeout.TotalSeconds:F1}s without data; zombie connection aborted).");
             }
         }
 
@@ -517,13 +589,23 @@ namespace SuperDownload.Core.Engine
                         continue;
                     }
 
+                    // 3. Endgame hedged backup requests: race slow tail straggler chunks on a fresh connection.
+                    // 3. 收尾阶段对冲备份请求：在全新连接上竞速慢速尾块以消除长尾卡顿。
+                    if (_downloadOption.EnableHedgedRequests &&
+                        TryAcquireHedgedWork(workerId, out var hedgedWork) &&
+                        hedgedWork != null)
+                    {
+                        await ExecuteHedgedRequestAsync(workerId, hedgedWork, buffer, schedulerToken).ConfigureAwait(false);
+                        continue;
+                    }
+
                     if (channelReader.Completion.IsCompleted)
                     {
                         break;
                     }
 
-                    // 3. No queued work and no stealable chunks: suspend with zero CPU usage until signaled.
-                    // 3. 暂时无待执行工单也无可窃取分块，零开销挂起等待新信号。
+                    // 4. No queued work, no stealable chunks, and no hedgeable stragglers: suspend with zero CPU usage until signaled.
+                    // 4. 暂时无待执行工单、无可窃取分块也无可对冲尾块，零开销挂起等待新信号。
                     await workSignal.WaitAsync(schedulerToken).ConfigureAwait(false);
                 }
             }
@@ -561,11 +643,15 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
-
             Interlocked.Increment(ref _activeWorkers);
             long workStartTimestamp = Stopwatch.GetTimestamp();
-            task.JobTracker?.RegisterActiveChunk(task.Chunk, workerId);
+            CancellationToken raceToken = task.JobTracker != null
+                ? task.JobTracker.RegisterActiveChunk(task.Chunk, workerId)
+                : CancellationToken.None;
+            using var linkedCts = raceToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken, raceToken)
+                : CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
+
             if (_downloadOption.EnableWorkStealing && task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
             {
                 // Wake sleeping idle workers so they can help split and download this large chunk.
@@ -576,7 +662,19 @@ namespace SuperDownload.Core.Engine
             try
             {
                 await ExecuteDownloadAsync(workerId, task, buffer, linkedCts.Token).ConfigureAwait(false);
-                Interlocked.Increment(ref _workerMetrics[workerId - 1].CompletedChunks);
+                bool originalWon = task.JobTracker?.TryClaimOriginalCompletion(task.Chunk) ?? true;
+                if (originalWon)
+                {
+                    Interlocked.Increment(ref _workerMetrics[workerId - 1].CompletedChunks);
+                }
+
+                task.JobTracker?.CompleteChunk(task.Chunk);
+                task.Completion?.TrySetResult();
+            }
+            catch (OperationCanceledException) when (task.Chunk.IsCompleted)
+            {
+                // A hedged backup racer already completed this chunk and cancelled RaceCts.
+                // 对冲备份竞速 Worker 已抢先完成该分块并取消了 RaceCts，按正常完成收尾。
                 task.JobTracker?.CompleteChunk(task.Chunk);
                 task.Completion?.TrySetResult();
             }
@@ -741,6 +839,9 @@ namespace SuperDownload.Core.Engine
 
             await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            TimeSpan chunkReadTimeout = GetEffectiveChunkReadTimeout();
+            long attemptStartTimestamp = Stopwatch.GetTimestamp();
+            long attemptBytesRead = 0;
 
             while (true)
             {
@@ -759,7 +860,8 @@ namespace SuperDownload.Core.Engine
                     networkStream,
                     buffer.AsMemory(0, toRead),
                     readTimeoutCts,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    chunkReadTimeout).ConfigureAwait(false);
 
                 if (bytesRead == 0)
                 {
@@ -784,6 +886,175 @@ namespace SuperDownload.Core.Engine
                 await RandomAccess.WriteAsync(task.FileHandle, buffer.AsMemory(0, bytesToWrite), task.Chunk.CurrentOffset, cancellationToken).ConfigureAwait(false);
                 task.Chunk.AdvanceProgress(bytesToWrite);
                 Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, bytesToWrite);
+                attemptBytesRead += bytesToWrite;
+
+                // Per-chunk sustained low-speed circuit breaker: abort slow/degraded TCP connections and retry on a fresh node.
+                // 单分块持续低速熔断器：当单块平均速率持续低于阈值时主动掐断慢连接并重连更优节点。
+                if (_downloadOption.MinChunkSpeedBytesPerSecond > 0 && task.Chunk.GetRemainingBytesSnapshot() > 0)
+                {
+                    TimeSpan attemptElapsed = Stopwatch.GetElapsedTime(attemptStartTimestamp);
+                    if (attemptElapsed >= chunkReadTimeout)
+                    {
+                        double attemptAvgSpeed = attemptBytesRead / attemptElapsed.TotalSeconds;
+                        if (attemptAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond)
+                        {
+                            throw new TimeoutException(
+                                $"Chunk #{task.Chunk.Index} sustained low speed ({attemptAvgSpeed:F0} B/s < {_downloadOption.MinChunkSpeedBytesPerSecond} B/s); reconnecting.");
+                        }
+                    }
+                }
+            }
+        }
+
+        private async Task ExecuteHedgedRequestAsync(
+            int workerId,
+            HedgedChunkWork hedgedWork,
+            byte[] buffer,
+            CancellationToken schedulerToken)
+        {
+            CancellationToken raceToken = hedgedWork.Entry.RaceToken;
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, raceToken);
+            var ct = linkedCts.Token;
+
+            Interlocked.Increment(ref _activeWorkers);
+            long workStartTimestamp = Stopwatch.GetTimestamp();
+            bool slotHeld = false;
+
+            try
+            {
+                long expectedLength = hedgedWork.EndByte - hedgedWork.StartOffset + 1;
+                if (expectedLength <= 0 || hedgedWork.Chunk.IsCompleted || ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                await WaitForRateLimitCooldownAsync(ct).ConfigureAwait(false);
+                await AcquireTransferSlotAsync(ct).ConfigureAwait(false);
+                slotHeld = true;
+
+                if (hedgedWork.Chunk.IsCompleted || ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                using var request = new HttpRequestMessage(HttpMethod.Get, hedgedWork.Url);
+                request.Headers.AcceptEncoding.ParseAdd("identity");
+                request.Headers.Range = new RangeHeaderValue(hedgedWork.StartOffset, hedgedWork.EndByte);
+
+                using var response = await SendWithHeaderTimeoutAsync(request, ct).ConfigureAwait(false);
+
+                var parentTask = hedgedWork.JobTracker.Task;
+                RetryPolicyHelper.ValidateChunkResponse(
+                    response,
+                    hedgedWork.Chunk.Index,
+                    hedgedWork.StartOffset,
+                    expectedEtag: parentTask.Etag,
+                    expectedMimeType: parentTask.MimeType,
+                    expectedTotalLength: parentTask.ContentLength,
+                    expectedLastModifiedUtc: parentTask.LastModified != default ? parentTask.LastModified : null);
+
+                await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                TimeSpan chunkReadTimeout = GetEffectiveChunkReadTimeout();
+
+                using var memoryStream = new MemoryStream((int)Math.Min(expectedLength, int.MaxValue));
+                while (memoryStream.Length < expectedLength)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (hedgedWork.Chunk.IsCompleted)
+                    {
+                        return;
+                    }
+
+                    int toRead = (int)Math.Min(buffer.Length, expectedLength - memoryStream.Length);
+                    int bytesRead = await ReadWithIdleTimeoutAsync(
+                        networkStream,
+                        buffer.AsMemory(0, toRead),
+                        readTimeoutCts,
+                        ct,
+                        chunkReadTimeout).ConfigureAwait(false);
+
+                    if (bytesRead == 0)
+                    {
+                        break;
+                    }
+
+                    memoryStream.Write(buffer, 0, bytesRead);
+                }
+
+                if (memoryStream.Length < expectedLength || hedgedWork.Chunk.IsCompleted || ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                ReadOnlyMemory<byte> payload = memoryStream.TryGetBuffer(out ArraySegment<byte> segment)
+                    ? segment.AsMemory(0, (int)expectedLength)
+                    : memoryStream.ToArray().AsMemory(0, (int)expectedLength);
+
+                await RandomAccess.WriteAsync(hedgedWork.FileHandle, payload, hedgedWork.StartOffset, ct).ConfigureAwait(false);
+
+                if (hedgedWork.JobTracker.TryCompleteByHedge(hedgedWork))
+                {
+                    TimeSpan elapsed = Stopwatch.GetElapsedTime(workStartTimestamp);
+                    Interlocked.Add(ref _workerMetrics[workerId - 1].DownloadedBytes, expectedLength);
+                    Interlocked.Increment(ref _workerMetrics[workerId - 1].CompletedChunks);
+                    Interlocked.Increment(ref _workerMetrics[workerId - 1].StolenTaskCount);
+                    Interlocked.Add(ref _workerMetrics[workerId - 1].StolenBytes, expectedLength);
+
+                    _logger.LogInformation(
+                        "Hedged request won: Worker #{WinnerWorkerId} beat Worker #{OriginalWorkerId} on Chunk #{ChunkIndex} ({BytesDownloaded} bytes in {ElapsedMs:F0} ms).",
+                        workerId,
+                        hedgedWork.OriginalWorkerId,
+                        hedgedWork.Chunk.Index,
+                        expectedLength,
+                        elapsed.TotalMilliseconds);
+
+                    _diagnostics.Report(
+                        DiagnosticSeverity.Info,
+                        DiagnosticKind.HedgedRaceWon,
+                        $"Hedged request won: Worker #{workerId} beat Worker #{hedgedWork.OriginalWorkerId} on Chunk #{hedgedWork.Chunk.Index} ({expectedLength} bytes in {elapsed.TotalMilliseconds:F0} ms).",
+                        chunkIndex: hedgedWork.Chunk.Index);
+
+                    HedgedRequestWon?.Invoke(
+                        this,
+                        new HedgedRequestEventArgs(
+                            WinnerWorkerId: workerId,
+                            OriginalWorkerId: hedgedWork.OriginalWorkerId,
+                            ChunkIndex: hedgedWork.Chunk.Index,
+                            BytesDownloaded: expectedLength,
+                            Elapsed: elapsed));
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested || hedgedWork.Chunk.IsCompleted)
+            {
+                // Original worker or another hedged racer already won, or the download was cancelled.
+                // 原 Worker 或其他对冲竞速 Worker 已率先完成，或任务已取消，静默退出。
+            }
+            catch (ObjectDisposedException) when (ct.IsCancellationRequested || hedgedWork.Chunk.IsCompleted)
+            {
+                // File handle or CTS disposed after chunk/job already completed.
+                // 分块或任务完成后句柄已释放，静默退出。
+            }
+            catch (Exception ex)
+            {
+                // Hedged requests are speculative backups and must never fail the download task.
+                // 对冲请求属于投机备份，失败时绝不导致主任务报错。
+                _logger.LogDebug(
+                    ex,
+                    "Hedged request attempt by Worker #{WorkerId} on Chunk #{ChunkIndex} did not complete.",
+                    workerId,
+                    hedgedWork.Chunk.Index);
+            }
+            finally
+            {
+                if (slotHeld)
+                {
+                    ReleaseTransferSlot();
+                }
+
+                hedgedWork.JobTracker.ReleaseHedgeAttempt(hedgedWork);
+                Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks, Stopwatch.GetTimestamp() - workStartTimestamp);
+                Interlocked.Decrement(ref _activeWorkers);
             }
         }
 

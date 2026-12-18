@@ -82,6 +82,19 @@ namespace SuperDownload.Core.Chunking
         }
 
         /// <summary>
+        /// Atomically snapshots the current write offset and upper byte bound under the chunk lock.
+        /// 在分块锁保护下原子快照当前的写入偏移量与右边界字节位置。
+        /// </summary>
+        public void GetRangeSnapshot(out long currentOffset, out long endByte)
+        {
+            lock (_syncRoot)
+            {
+                currentOffset = StartByte + DownloadedBytes;
+                endByte = EndByte;
+            }
+        }
+
+        /// <summary>
         /// Attempts to steal half of the remaining byte range from this actively downloading chunk and split it into a new Chunk.
         /// 尝试从当前正在下载的分块尾部窃取一半剩余区间，拆分为一个新的 Chunk。
         /// Thread-safe: synchronized via _syncRoot with AdvanceProgress so ranges remain contiguous with zero overlap.

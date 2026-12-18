@@ -72,6 +72,16 @@ public sealed class DownloadEngine : IDisposable
         remove => _scheduler.WorkStolen -= value;
     }
 
+    /// <summary>
+    /// Hedged request win event forwarded from the scheduler for UI / CLI logging.
+    /// 对冲备份竞速获胜事件转发（供 UI / CLI 记录对冲日志）。
+    /// </summary>
+    public event EventHandler<HedgedRequestEventArgs>? HedgedRequestWon
+    {
+        add => _scheduler.HedgedRequestWon += value;
+        remove => _scheduler.HedgedRequestWon -= value;
+    }
+
     public int TotalWorkers => _scheduler.TotalWorkers;
     public int ActiveWorkers => _scheduler.ActiveWorkers;
 
@@ -624,6 +634,16 @@ public sealed class DownloadEngine : IDisposable
                         }
                         break;
                     }
+                }
+
+                // Wake idle workers when an active slow tail straggler crosses HedgeTriggerDelay.
+                // 当活跃慢速尾块超过对冲触发延迟且存在空闲 Worker 时，立即唤醒其发起对冲备份竞速。
+                if (_option.EnableHedgedRequests &&
+                    task.State == DownloadState.Downloading &&
+                    ActiveWorkers < TotalWorkers &&
+                    _scheduler.HasHedgeableStraggler())
+                {
+                    _scheduler.WakeIdleWorkers();
                 }
 
                 // Persist resumable checkpoint at the configured interval during active chunked downloads.

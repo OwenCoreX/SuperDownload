@@ -19,6 +19,7 @@ public enum DiagnosticKind
     TlsError,
     StallTimeout,
     DiskOrPermission,
+    HedgedRaceWon,
     Other
 }
 
