@@ -172,42 +172,102 @@ public static partial class ExpectedHashExtractor
             ? Path.GetFileName(fileName.Trim())
             : Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
 
-        (string ProbeUrl, string DefaultAlgorithm, string Source, bool IsMultiFileList)[] probes =
+        (string ProbeUrl, string DefaultAlgorithm, string Source, bool IsMultiFileList)[][] probeBatches =
         [
-            ($"{basePathUrl}.sha256", "SHA256", "Companion (.sha256)", false),
-            ($"{basePathUrl}.sha256sum", "SHA256", "Companion (.sha256sum)", false),
-            ($"{basePathUrl}.md5", "MD5", "Companion (.md5)", false),
-            ($"{directoryUrl}SHA256SUMS", "SHA256", "Companion (SHA256SUMS)", true),
-            ($"{directoryUrl}MD5SUMS", "MD5", "Companion (MD5SUMS)", true)
+            // Batch 1: SHA256 (most common on Linux/OSS mirrors, including case-sensitive uppercase & singular variants).
+            [
+                ($"{basePathUrl}.sha256", "SHA256", "Companion (.sha256)", false),
+                ($"{basePathUrl}.SHA256SUM", "SHA256", "Companion (.SHA256SUM)", false),
+                ($"{basePathUrl}.sha256sum", "SHA256", "Companion (.sha256sum)", false),
+                ($"{basePathUrl}.SHA256", "SHA256", "Companion (.SHA256)", false),
+                ($"{directoryUrl}SHA256SUMS", "SHA256", "Companion (SHA256SUMS)", true),
+                ($"{directoryUrl}SHA256SUM", "SHA256", "Companion (SHA256SUM)", true)
+            ],
+            // Batch 2: SHA512
+            [
+                ($"{basePathUrl}.sha512", "SHA512", "Companion (.sha512)", false),
+                ($"{basePathUrl}.SHA512SUM", "SHA512", "Companion (.SHA512SUM)", false),
+                ($"{basePathUrl}.sha512sum", "SHA512", "Companion (.sha512sum)", false),
+                ($"{basePathUrl}.SHA512", "SHA512", "Companion (.SHA512)", false),
+                ($"{directoryUrl}SHA512SUMS", "SHA512", "Companion (SHA512SUMS)", true),
+                ($"{directoryUrl}SHA512SUM", "SHA512", "Companion (SHA512SUM)", true)
+            ],
+            // Batch 3: SHA1
+            [
+                ($"{basePathUrl}.sha1", "SHA1", "Companion (.sha1)", false),
+                ($"{basePathUrl}.SHA1SUM", "SHA1", "Companion (.SHA1SUM)", false),
+                ($"{basePathUrl}.sha1sum", "SHA1", "Companion (.sha1sum)", false),
+                ($"{basePathUrl}.SHA1", "SHA1", "Companion (.SHA1)", false),
+                ($"{directoryUrl}SHA1SUMS", "SHA1", "Companion (SHA1SUMS)", true),
+                ($"{directoryUrl}SHA1SUM", "SHA1", "Companion (SHA1SUM)", true)
+            ],
+            // Batch 4: MD5
+            [
+                ($"{basePathUrl}.md5", "MD5", "Companion (.md5)", false),
+                ($"{basePathUrl}.MD5SUM", "MD5", "Companion (.MD5SUM)", false),
+                ($"{basePathUrl}.md5sum", "MD5", "Companion (.md5sum)", false),
+                ($"{basePathUrl}.MD5", "MD5", "Companion (.MD5)", false),
+                ($"{directoryUrl}MD5SUMS", "MD5", "Companion (MD5SUMS)", true),
+                ($"{directoryUrl}MD5SUM", "MD5", "Companion (MD5SUM)", true)
+            ]
         ];
 
-        foreach (var probe in probes)
+        foreach (var batch in probeBatches)
         {
             if (cancellationToken.IsCancellationRequested)
             {
                 return null;
             }
 
-            string? content = await TryFetchCompanionTextAsync(httpClient, probe.ProbeUrl, cancellationToken)
-                .ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(content))
+            Task<ExpectedHashInfo?>[] tasks = new Task<ExpectedHashInfo?>[batch.Length];
+            for (int i = 0; i < batch.Length; i++)
             {
-                continue;
+                var probe = batch[i];
+                tasks[i] = TryFetchAndParseCompanionAsync(
+                    httpClient,
+                    probe.ProbeUrl,
+                    probe.DefaultAlgorithm,
+                    probe.Source,
+                    targetFileName,
+                    probe.IsMultiFileList,
+                    cancellationToken);
             }
 
-            ExpectedHashInfo? parsed = TryParseChecksumFileContent(
-                content,
-                probe.DefaultAlgorithm,
-                probe.Source,
-                targetFileName,
-                probe.IsMultiFileList);
-            if (parsed is not null)
+            ExpectedHashInfo?[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
+            foreach (ExpectedHashInfo? result in results)
             {
-                return parsed;
+                if (result is not null)
+                {
+                    return result;
+                }
             }
         }
 
         return null;
+    }
+
+    private static async Task<ExpectedHashInfo?> TryFetchAndParseCompanionAsync(
+        HttpClient httpClient,
+        string probeUrl,
+        string defaultAlgorithm,
+        string source,
+        string? targetFileName,
+        bool isMultiFileList,
+        CancellationToken cancellationToken)
+    {
+        string? content = await TryFetchCompanionTextAsync(httpClient, probeUrl, cancellationToken)
+            .ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return null;
+        }
+
+        return TryParseChecksumFileContent(
+            content,
+            defaultAlgorithm,
+            source,
+            targetFileName,
+            isMultiFileList);
     }
 
     /// <summary>

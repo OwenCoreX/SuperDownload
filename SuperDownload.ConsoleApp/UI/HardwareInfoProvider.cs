@@ -91,7 +91,7 @@ namespace SuperDownload.ConsoleApp.UI
     /// Zero-dependency hardware inspector using native Win32/Registry/SMBIOS and .NET networking APIs.
     /// 零依赖的硬件信息采集器，使用原生 Win32/注册表/SMBIOS 与 .NET 网络 API，保持瞬时响应且不污染 Core。
     /// </summary>
-    public static class HardwareInfoProvider
+    public static partial class HardwareInfoProvider
     {
         private const uint RsmbSignature = 0x52534D42; // 'RSMB'
         private const uint DisplayDeviceAttachedToDesktop = 0x00000001;
@@ -209,7 +209,11 @@ namespace SuperDownload.ConsoleApp.UI
                     bool isAttached = (device.StateFlags & (DisplayDeviceAttachedToDesktop | DisplayDevicePrimaryDevice)) != 0;
                     if (isAttached)
                     {
-                        string? cleaned = CleanHardwareName(device.DeviceString);
+                        string? cleaned;
+                        unsafe
+                        {
+                            cleaned = CleanHardwareName(new string(device.DeviceString));
+                        }
                         if (!string.IsNullOrEmpty(cleaned))
                         {
                             active.Add(cleaned);
@@ -581,23 +585,14 @@ namespace SuperDownload.ConsoleApp.UI
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct DisplayDevice
+        private unsafe struct DisplayDevice
         {
             public int cb;
-
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
-            public string DeviceName;
-
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
-            public string DeviceString;
-
+            public fixed char DeviceName[32];
+            public fixed char DeviceString[128];
             public uint StateFlags;
-
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
-            public string DeviceID;
-
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
-            public string DeviceKey;
+            public fixed char DeviceID[128];
+            public fixed char DeviceKey[128];
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -614,21 +609,26 @@ namespace SuperDownload.ConsoleApp.UI
             public ulong ullAvailExtendedVirtual;
         }
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern bool EnumDisplayDevicesW(
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool EnumDisplayDevicesW(
             string? lpDevice,
             uint iDevNum,
             ref DisplayDevice lpDisplayDevice,
             uint dwFlags);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern uint GetSystemFirmwareTable(
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial uint GetSystemFirmwareTable(
             uint firmwareTableProviderSignature,
             uint firmwareTableId,
             IntPtr pFirmwareTableBuffer,
             uint bufferSize);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
     }
 }

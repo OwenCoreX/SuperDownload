@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using SuperDownload.ConsoleApp.Localization;
 
 namespace SuperDownload.ConsoleApp.UI
@@ -33,7 +34,7 @@ namespace SuperDownload.ConsoleApp.UI
     /// Cross-platform process performance sampler and dual-style renderer (<c>htop</c> meters and purple <c>text</c> bar).
     /// 跨平台进程性能采样器与双风格渲染器（原生 <c>htop</c> 仪表条与紫色 <c>text</c> 摘要栏）。
     /// </summary>
-    public sealed class PerformanceMonitor
+    public sealed partial class PerformanceMonitor
     {
         private static readonly TimeSpan FreeDiskSampleInterval = TimeSpan.FromSeconds(5);
 
@@ -764,11 +765,14 @@ namespace SuperDownload.ConsoleApp.UI
             public ulong OtherTransferCount;
         }
 
-        [DllImport("kernel32.dll")]
-        private static extern IntPtr GetCurrentProcess();
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll")]
+        private static partial IntPtr GetCurrentProcess();
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetProcessIoCounters(IntPtr hProcess, out IoCounters lpIoCounters);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetProcessIoCounters(IntPtr hProcess, out IoCounters lpIoCounters);
 
         private static (long TotalBytes, long UsedBytes) ReadSystemMemory()
         {
@@ -817,8 +821,9 @@ namespace SuperDownload.ConsoleApp.UI
             public ulong UllAvailExtendedVirtual;
         }
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
+        private static partial bool GlobalMemoryStatusEx(ref MemoryStatusEx lpBuffer);
     }
 }

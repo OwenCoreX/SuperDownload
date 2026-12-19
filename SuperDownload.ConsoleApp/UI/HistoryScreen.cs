@@ -962,7 +962,7 @@ namespace SuperDownload.ConsoleApp.UI
                 segs.Add(new ColoredSegment(" ", Bg: TableHeaderBg, FallbackBg: ConsoleColor.DarkBlue));
             }
 
-            AddCol(isZh ? " 态" : " ST", cols.StatusWidth);
+            AddCol(isZh ? "状态" : " ST", cols.StatusWidth);
             AddGap();
             AddCol(isZh ? "文件名" : "File Name", cols.FileNameWidth);
             AddGap();

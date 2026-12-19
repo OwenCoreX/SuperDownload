@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Threading;
 
@@ -9,7 +10,7 @@ namespace SuperDownload.ConsoleApp.UI
     /// Zero-dependency Windows clipboard helper using native Win32 P/Invoke (<c>CF_UNICODETEXT</c>).
     /// 零依赖的 Windows 剪贴板读写助手，使用原生 Win32 P/Invoke（<c>CF_UNICODETEXT</c>）。
     /// </summary>
-    public static class ClipboardHelper
+    public static partial class ClipboardHelper
     {
         private const uint CfUnicodeText = 13;
         private const uint GmemMoveable = 0x0002;
@@ -139,6 +140,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        [SupportedOSPlatform("windows")]
         private static bool TryOpenClipboardWithRetry()
         {
             for (int i = 0; i < 5; i++)
@@ -154,34 +156,49 @@ namespace SuperDownload.ConsoleApp.UI
             return false;
         }
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool OpenClipboard(IntPtr hWndNewOwner);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool CloseClipboard();
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool CloseClipboard();
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool EmptyClipboard();
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool EmptyClipboard();
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool IsClipboardFormatAvailable(uint format);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool IsClipboardFormatAvailable(uint format);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr GetClipboardData(uint uFormat);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        private static partial IntPtr GetClipboardData(uint uFormat);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        private static partial IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr GlobalFree(IntPtr hMem);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial IntPtr GlobalFree(IntPtr hMem);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr GlobalLock(IntPtr hMem);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial IntPtr GlobalLock(IntPtr hMem);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GlobalUnlock(IntPtr hMem);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GlobalUnlock(IntPtr hMem);
     }
 }

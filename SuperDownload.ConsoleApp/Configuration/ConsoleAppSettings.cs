@@ -12,7 +12,7 @@ namespace SuperDownload.ConsoleApp.Configuration
     /// </summary>
     public sealed class ConsoleAppSettings
     {
-        public string Language { get; set; } = "en-us";
+        public string Language { get; set; } = "system";
 
         public string SaveDirectory { get; set; } = SaveDirectoryResolver.DefaultKeyword;
 
@@ -53,6 +53,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         public List<string> HashAlgorithms { get; set; } = ["SHA256"];
 
         /// <summary>
+        /// Controls whether server-provided hashes (headers, URL, or companion checksum files) are always computed and verified ("always" default | "never").
+        /// 控制当服务器提供哈希（响应头、链接或伴随校验文件）时是否始终计算并验证（默认 "always" 总是 | "never" 从不）。
+        /// </summary>
+        public string ServerHashVerifyMode { get; set; } = "always";
+
+        /// <summary>
         /// Controls conflict handling when re-downloading an existing completed file ("ask" default | "keep" | "overwrite").
         /// 控制重新下载已存在文件时的冲突处理策略（默认 "ask" 询问 | "keep" 保留并重命名 | "overwrite" 覆盖）。
         /// </summary>
@@ -74,6 +80,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             TelemetryMode = TelemetryMode,
             SummaryLayout = SummaryLayout,
             HashAlgorithms = HashAlgorithms != null ? [.. HashAlgorithms] : ["SHA256"],
+            ServerHashVerifyMode = ServerHashVerifyMode,
             RedownloadConflict = RedownloadConflict,
             Download = (Download ?? new DownloadSettings()).Clone()
         };

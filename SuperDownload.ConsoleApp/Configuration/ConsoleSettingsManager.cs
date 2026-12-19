@@ -87,6 +87,10 @@ namespace SuperDownload.ConsoleApp.Configuration
                     ? new Dictionary<string, string>(loaded.Download.CustomHeaders, StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 loaded.HashAlgorithms ??= ["SHA256"];
+                if (string.IsNullOrWhiteSpace(loaded.ServerHashVerifyMode))
+                {
+                    loaded.ServerHashVerifyMode = "always";
+                }
                 if (string.IsNullOrWhiteSpace(loaded.TelemetryMode))
                 {
                     loaded.TelemetryMode = "geek";
@@ -114,6 +118,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             settings.Download ??= new DownloadSettings();
             settings.Download.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             settings.HashAlgorithms ??= ["SHA256"];
+            if (string.IsNullOrWhiteSpace(settings.ServerHashVerifyMode))
+            {
+                settings.ServerHashVerifyMode = "always";
+            }
             if (string.IsNullOrWhiteSpace(settings.TelemetryMode))
             {
                 settings.TelemetryMode = "geek";
@@ -140,13 +148,10 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// </summary>
         public static ConsoleAppSettings CreateDefaultSettings()
         {
-            string defaultLanguage = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
-                ? "zh-cn"
-                : "en-us";
-
             return new ConsoleAppSettings
             {
-                Language = defaultLanguage,
+                Language = "system",
+                ServerHashVerifyMode = "always",
                 Download = new DownloadSettings()
             };
         }
@@ -220,8 +225,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine($"// Config GUID(配置唯一标识): {configGuid:D}");
             sb.AppendLine("// ============================================================================");
             sb.AppendLine("{");
-            sb.AppendLine("  // Display language for ConsoleApp. Supported values: \"en-us\", \"zh-cn\".");
-            sb.AppendLine("  // 控制台应用程序显示语言。可选值：\"en-us\"、\"zh-cn\"。");
+            sb.AppendLine("  // Display language for ConsoleApp. Supported values: \"system\" (default, detect OS language), \"en-us\", \"zh-cn\", \"zh-tw\".");
+            sb.AppendLine("  // 控制台应用程序显示语言。可选值：\"system\"（默认，自动探测系统语言）、\"en-us\"、\"zh-cn\"、\"zh-tw\"。");
             sb.AppendLine($"  \"language\": {SerializeString(settings.Language)},");
             sb.AppendLine();
             sb.AppendLine("  // Save directory: \"download\" (app default), \"user/download\" (OS user's Downloads), or an absolute path (e.g. \"D:\\\\Downloads\").");
@@ -253,6 +258,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // 下载完成后自动计算的文件校验哈希算法列表（空数组 [] 表示禁用哈希校验）。");
             sb.AppendLine("  // 支持的算法：\"MD5\"、\"SHA1\"、\"SHA256\"、\"SHA384\"、\"SHA512\"、\"SHA3-256\"、\"SHA3-384\"、\"SHA3-512\"、\"CRC32\"、\"XxHash64\"。");
             sb.AppendLine($"  \"hashAlgorithms\": {JsonSerializer.Serialize(settings.HashAlgorithms ?? ["SHA256"])},");
+            sb.AppendLine();
+            sb.AppendLine("  // Whether to always compute and verify server-provided hashes (headers, URL, or companion files). Supported values: \"always\" (default), \"never\".");
+            sb.AppendLine("  // 当服务器提供哈希（响应头、链接或伴随校验文件）时是否始终计算并验证。可选值：\"always\"（默认，总是）、\"never\"（从不）。");
+            sb.AppendLine($"  \"serverHashVerifyMode\": {SerializeString(settings.ServerHashVerifyMode)},");
             sb.AppendLine();
             sb.AppendLine("  // Conflict handling when re-downloading a file that already exists. Supported values: \"ask\" (default), \"keep\", \"overwrite\".");
             sb.AppendLine("  // 重新下载已存在文件时的冲突处理策略。可选值：\"ask\"（默认，每次询问）、\"keep\"（保留旧文件并自动重命名）、\"overwrite\"（直接覆盖）。");

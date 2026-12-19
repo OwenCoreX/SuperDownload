@@ -1666,10 +1666,16 @@ public class Program
 
             // Post-download multi-hash verification with live hashing progress bar inside DownloadSessionScreen.
             // 下载完成后在会话屏幕内实时显示多算法哈希校验进度条。
+            bool isUserSuppliedHash = task.ExpectedHash != null &&
+                string.Equals(task.ExpectedHash.Source, "User", StringComparison.OrdinalIgnoreCase);
+            bool shouldVerifyExpectedHash = task.ExpectedHash != null &&
+                (isUserSuppliedHash || !string.Equals(settings.ServerHashVerifyMode, "never", StringComparison.OrdinalIgnoreCase));
+
             if (downloadSuccess && File.Exists(task.DestinationPath))
             {
                 List<string> algorithms = [.. (settings.HashAlgorithms ?? [])];
-                if (task.ExpectedHash != null &&
+                if (shouldVerifyExpectedHash &&
+                    task.ExpectedHash != null &&
                     !string.IsNullOrWhiteSpace(task.ExpectedHash.Algorithm) &&
                     !algorithms.Any(a => string.Equals(a, task.ExpectedHash.Algorithm, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -1798,7 +1804,10 @@ public class Program
             WriteErrorAdviceToFileLog(fileLogger, failureAdvice, failureException);
         }
 
-        HashVerificationResult? hashVerification = !isFailure && task.ExpectedHash != null
+        bool verifyOnSummary = task.ExpectedHash != null &&
+            (string.Equals(task.ExpectedHash.Source, "User", StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(settings.ServerHashVerifyMode, "never", StringComparison.OrdinalIgnoreCase));
+        HashVerificationResult? hashVerification = !isFailure && verifyOnSummary
             ? ExpectedHashExtractor.Verify(task.ExpectedHash, hashResults)
             : null;
 

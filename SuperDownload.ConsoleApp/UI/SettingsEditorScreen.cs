@@ -907,8 +907,8 @@ namespace SuperDownload.ConsoleApp.UI
                 bool isSelected = i == state.SelectedEntryIndex;
                 Rgb? rowBg = isSelected ? (state.IsEditing ? VsEditBg : VsSelectedBg) : null;
 
-                // Single-language comment line strictly following strings.IsZhCn!
-                string commentText = strings.IsZhCn ? entry.ZhComment : entry.EnComment;
+                // Single-language comment line strictly following strings.IsZh!
+                string commentText = strings.IsZh ? entry.ZhComment : entry.EnComment;
                 int commentBudget = Math.Max(16, contentWidth - gutterWidth - indent.Length - 4);
                 foreach (string wrapped in TextWidth.Wrap(commentText, commentBudget))
                 {
@@ -1123,9 +1123,9 @@ namespace SuperDownload.ConsoleApp.UI
             [
                 // Root settings
                 MakeEnumEntry(
-                    "language", 1, ["en-us", "zh-cn"],
-                    "Display language for ConsoleApp (\"en-us\", \"zh-cn\").",
-                    "控制台应用程序显示语言（\"en-us\"、\"zh-cn\"）。",
+                    "language", 1, ["system", "en-us", "zh-cn", "zh-tw"],
+                    "Display language for ConsoleApp (\"system\", \"en-us\", \"zh-cn\", \"zh-tw\").",
+                    "控制台应用程序显示语言（\"system\"、\"en-us\"、\"zh-cn\"、\"zh-tw\"）。",
                     s => s.Language, (s, v) => s.Language = v),
 
                 MakeStringEntry(
@@ -1205,6 +1205,12 @@ namespace SuperDownload.ConsoleApp.UI
                     },
                     HasChanged = (a, b) => !(a.HashAlgorithms ?? []).SequenceEqual(b.HashAlgorithms ?? [], StringComparer.OrdinalIgnoreCase)
                 },
+
+                MakeEnumEntry(
+                    "serverHashVerifyMode", 1, ["always", "never"],
+                    "Whether to always compute and verify server-provided hashes (\"always\", \"never\").",
+                    "当服务器提供哈希时是否始终计算并验证（\"always\" 总是、\"never\" 从不）。",
+                    s => s.ServerHashVerifyMode, (s, v) => s.ServerHashVerifyMode = v),
 
                 MakeEnumEntry(
                     "redownloadConflict", 1, ["ask", "keep", "overwrite"],

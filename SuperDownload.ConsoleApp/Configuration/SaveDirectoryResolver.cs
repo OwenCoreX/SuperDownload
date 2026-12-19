@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace SuperDownload.ConsoleApp.Configuration
 {
@@ -8,7 +9,7 @@ namespace SuperDownload.ConsoleApp.Configuration
     /// Resolves the configured saveDirectory value ("download", "user/download", or an absolute path) into a full directory path.
     /// 将配置的 saveDirectory（"download"、"user/download" 或绝对路径）解析为完整的目录路径。
     /// </summary>
-    public static class SaveDirectoryResolver
+    public static partial class SaveDirectoryResolver
     {
         public const string DefaultKeyword = "download";
         public const string UserDownloadsKeyword = "user/download";
@@ -122,9 +123,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             return Path.GetFullPath(Path.Combine(userProfile, "Downloads"));
         }
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        private static extern int SHGetKnownFolderPath(
-            [MarshalAs(UnmanagedType.LPStruct)] Guid rfid,
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("shell32.dll")]
+        private static partial int SHGetKnownFolderPath(
+            in Guid rfid,
             uint dwFlags,
             IntPtr hToken,
             out IntPtr ppszPath);

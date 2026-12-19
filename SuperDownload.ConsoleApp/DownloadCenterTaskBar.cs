@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Threading;
 using SuperDownload.ConsoleApp.UI;
 
@@ -46,7 +47,7 @@ namespace SuperDownload.ConsoleApp
     /// paste, keyboard shortcuts (Ctrl+Q, F2), mouse clicks, and terminal resize.
     /// 渲染 Linux htop 风格的可点击底部任务栏，同时支持完整的交互式行编辑、粘贴、快捷键（Ctrl+Q、F2）、鼠标点击与窗口缩放。
     /// </summary>
-    public sealed class DownloadCenterTaskBar
+    public sealed partial class DownloadCenterTaskBar
     {
         private const int StdInputHandle = -10;
 
@@ -130,6 +131,7 @@ namespace SuperDownload.ConsoleApp
             return ReadPromptFallback();
         }
 
+        [SupportedOSPlatform("windows")]
         private DownloadCenterPromptResult ReadPromptWindows()
         {
             IntPtr inputHandle = GetStdHandle(StdInputHandle);
@@ -177,7 +179,17 @@ namespace SuperDownload.ConsoleApp
                         continue;
                     }
 
-                    if (!ReadConsoleInputW(inputHandle, records, (uint)records.Length, out uint readCount))
+                    uint readCount;
+                    bool readOk;
+                    unsafe
+                    {
+                        fixed (InputRecord* ptr = records)
+                        {
+                            readOk = ReadConsoleInputW(inputHandle, ptr, (uint)records.Length, out readCount);
+                        }
+                    }
+
+                    if (!readOk)
                     {
                         Thread.Sleep(35);
                         continue;
@@ -958,22 +970,31 @@ namespace SuperDownload.ConsoleApp
             public uint dwEventFlags;
         }
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr GetStdHandle(int nStdHandle);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial IntPtr GetStdHandle(int nStdHandle);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetNumberOfConsoleInputEvents(IntPtr hConsoleInput, out uint lpcNumberOfEvents);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetNumberOfConsoleInputEvents(IntPtr hConsoleInput, out uint lpcNumberOfEvents);
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool ReadConsoleInputW(
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static unsafe partial bool ReadConsoleInputW(
             IntPtr hConsoleInput,
-            [Out] InputRecord[] lpBuffer,
+            InputRecord* lpBuffer,
             uint nLength,
             out uint lpNumberOfEventsRead);
     }

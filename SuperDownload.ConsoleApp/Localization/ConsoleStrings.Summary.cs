@@ -4,63 +4,83 @@ namespace SuperDownload.ConsoleApp.Localization
 {
     public sealed partial class ConsoleStrings
     {
-        public string SummaryScreenTitle(string fileName) => IsZhCn
-            ? $"下载完成 ─ {fileName}"
-            : $"Download Complete ─ {fileName}";
+        public string SummaryScreenTitle(string fileName) => T(
+            $"Download Complete ─ {fileName}",
+            $"下载完成 ─ {fileName}",
+            $"下載完成 ─ {fileName}");
 
-        public string SummaryScreenFailureTitle(string fileName) => IsZhCn
-            ? $"下载失败 ─ {fileName}"
-            : $"Download Failed ─ {fileName}";
+        public string SummaryScreenFailureTitle(string fileName) => T(
+            $"Download Failed ─ {fileName}",
+            $"下载失败 ─ {fileName}",
+            $"下載失敗 ─ {fileName}");
 
-        public string SummarySectionGeneral => IsZhCn ? "常规总结" : "General Summary";
-        public string SummarySectionHashes => IsZhCn ? "哈希校验" : "Hash Checksums";
-        public string SummarySectionWorkers => IsZhCn ? "工人总结" : "Worker Summary";
-        public string SummarySectionWorkersWithScale(int barScalePercent) => IsZhCn
-            ? $"工人总结 (进度条满格 = {barScalePercent}%)"
-            : $"Worker Summary (Bar Full = {barScalePercent}%)";
-        public string SummarySectionDiagnostics => IsZhCn ? "错误 / 警告总结" : "Errors & Warnings";
+        public string SummarySectionGeneral => T("General Summary", "常规总结", "一般總結");
+        public string SummarySectionHashes => T("Hash Checksums", "哈希校验", "雜湊校驗");
+        public string SummarySectionWorkers => T("Worker Summary", "工人总结", "工人總結");
+        public string SummarySectionWorkersWithScale(int barScalePercent) => T(
+            $"Worker Summary (Bar Full = {barScalePercent}%)",
+            $"工人总结 (进度条满格 = {barScalePercent}%)",
+            $"工人總結 (進度條滿格 = {barScalePercent}%)");
+        public string SummarySectionDiagnostics => T("Errors & Warnings", "错误 / 警告总结", "錯誤 / 警告總結");
 
-        public string SummaryLabelFileName => IsZhCn ? "文件名" : "File Name";
-        public string SummaryLabelFileSize => IsZhCn ? "文件大小" : "File Size";
-        public string SummaryLabelServerLocation => IsZhCn ? "服务器位置" : "Server Location";
-        public string SummaryLabelPartialProgress => IsZhCn ? "已下载进度" : "Downloaded";
-        public string SummaryLabelMultiThread => IsZhCn ? "多线程下载" : "Multi-threaded";
-        public string SummaryLabelChunks => IsZhCn ? "分块与窃取" : "Chunks & Steals";
-        public string SummaryLabelTransferDuration => IsZhCn ? "实际下载耗时" : "Transfer Time";
-        public string SummaryLabelAvgSpeed => IsZhCn ? "平均传输速度" : "Average Speed";
-        public string SummaryLabelPeakSpeed => IsZhCn ? "最大下载速度" : "Peak Speed";
-        public string SummaryLabelHashDuration => IsZhCn ? "哈希计算耗时" : "Hash Time";
-        public string SummaryLabelTotalDuration => IsZhCn ? "端到端总耗时" : "End-to-End Time";
-        public string SummaryLabelFilePath => IsZhCn ? "文件路径" : "File Path";
-        public string SummaryLabelFolderPath => IsZhCn ? "保存目录" : "Folder Path";
-        public string SummaryLabelLogPath => IsZhCn ? "日志路径" : "Log Path";
+        public string SummaryLabelFileName => T("File Name", "文件名", "檔案名稱");
+        public string SummaryLabelFileSize => T("File Size", "文件大小", "檔案大小");
+        public string SummaryLabelServerLocation => T("Server Location", "服务器位置", "伺服器位置");
+        public string SummaryLabelPartialProgress => T("Downloaded", "已下载进度", "已下載進度");
+        public string SummaryLabelMultiThread => T("Multi-threaded", "多线程下载", "多執行緒下載");
+        public string SummaryLabelChunks => T("Chunks & Steals", "分块与窃取", "分塊與竊取");
+        public string SummaryLabelTransferDuration => T("Transfer Time", "实际下载耗时", "實際下載耗時");
+        public string SummaryLabelAvgSpeed => T("Average Speed", "平均传输速度", "平均傳輸速度");
+        public string SummaryLabelPeakSpeed => T("Peak Speed", "最大下载速度", "最大下載速度");
+        public string SummaryLabelHashDuration => T("Hash Time", "哈希计算耗时", "雜湊計算耗時");
+        public string SummaryLabelTotalDuration => T("End-to-End Time", "端到端总耗时", "端對端總耗時");
+        public string SummaryLabelFilePath => T("File Path", "文件路径", "檔案路徑");
+        public string SummaryLabelFolderPath => T("Folder Path", "保存目录", "儲存目錄");
+        public string SummaryLabelLogPath => T("Log Path", "日志路径", "日誌路徑");
 
-        public string SummaryMultiThreadYes => IsZhCn ? "是（多线程分块）" : "Yes (Multi-threaded)";
-        public string SummaryMultiThreadNo => IsZhCn ? "否（单线程回退）" : "No (Single-stream fallback)";
+        public string SummaryMultiThreadYes => T("Yes (Multi-threaded)", "是（多线程分块）", "是（多執行緒分塊）");
+        public string SummaryMultiThreadNo => T("No (Single-stream fallback)", "否（单线程回退）", "否（單執行緒回退）");
 
-        public string SummaryChunksDetail(int count, string initialSize, string lastSize, int steals) => IsZhCn
-            ? $"{count} 块（初块 {initialSize}，尾块 {lastSize}，窃取 {steals} 次）"
-            : $"{count} chunks (init {initialSize}, last {lastSize}, steals {steals})";
+        public string SummaryChunksDetail(int count, string initialSize, string lastSize, int steals) => T(
+            $"{count} chunks (init {initialSize}, last {lastSize}, steals {steals})",
+            $"{count} 块（初块 {initialSize}，尾块 {lastSize}，窃取 {steals} 次）",
+            $"{count} 塊（初塊 {initialSize}，尾塊 {lastSize}，竊取 {steals} 次）");
 
-        public string SummaryHashesDisabled => IsZhCn ? "已禁用哈希校验" : "Hash verification disabled";
-        public string SummaryHashUnsupported(string reason) => IsZhCn
-            ? $"[!]: 不支持 ({reason})"
-            : $"[!]: Unsupported ({reason})";
+        public string SummaryHashesDisabled => T("Hash verification disabled", "已禁用哈希校验", "已停用雜湊校驗");
+        public string SummaryHashUnsupported(string reason) => T(
+            $"[!]: Unsupported ({reason})",
+            $"[!]: 不支持 ({reason})",
+            $"[!]: 不支援 ({reason})");
 
-        public string SummaryNoWorkers => IsZhCn ? "无工人统计数据" : "No worker statistics available";
-        public string SummaryWorkerChunksShort(int chunks) => IsZhCn ? $"块:{chunks,3}" : $"C:{chunks,3}";
-        public string SummaryWorkerStealsShort(int steals) => IsZhCn ? $"窃:{steals,2}" : $"S:{steals,2}";
+        public string SummaryNoWorkers => T("No worker statistics available", "无工人统计数据", "無工人統計資料");
+        public string SummaryWorkerChunksShort(int chunks) => T($"C:{chunks,3}", $"块:{chunks,3}", $"塊:{chunks,3}");
+        public string SummaryWorkerStealsShort(int steals) => T($"S:{steals,2}", $"窃:{steals,2}", $"竊:{steals,2}");
 
-        public string SummaryNoDiagnostics => IsZhCn
-            ? "无错误或警告"
-            : "No errors or warnings";
+        public string SummaryNoDiagnostics => T("No errors or warnings", "无错误或警告", "無錯誤或警告");
 
-        public string SummaryDiagnosticsCounts(int warnings, int errors) => IsZhCn
-            ? $"警告: {warnings}  |  错误: {errors}"
-            : $"Warnings: {warnings}  |  Errors: {errors}";
+        public string SummaryDiagnosticsCounts(int warnings, int errors) => T(
+            $"Warnings: {warnings}  |  Errors: {errors}",
+            $"警告: {warnings}  |  错误: {errors}",
+            $"警告: {warnings}  |  錯誤: {errors}");
 
         public string SummaryDiagnosticsBanner(int warnings, int errors, bool isDualColumn)
         {
+            if (IsZhTw)
+            {
+                string where = isDualColumn ? "請查看右側錯誤/警告總結" : "請查看下方錯誤/警告總結";
+                if (warnings > 0 && errors > 0)
+                {
+                    return $"[!]: 本次下載過程中出現 {warnings} 個警告、{errors} 個錯誤，{where}";
+                }
+
+                if (errors > 0)
+                {
+                    return $"[!]: 本次下載過程中出現 {errors} 個錯誤，{where}";
+                }
+
+                return $"[!]: 本次下載過程中出現 {warnings} 個警告，{where}";
+            }
+
             if (IsZhCn)
             {
                 string where = isDualColumn ? "请查看右侧错误/警告总结" : "请查看下方错误/警告总结";
@@ -93,68 +113,77 @@ namespace SuperDownload.ConsoleApp.Localization
             }
         }
 
-        public string SummaryFocusHint => IsZhCn
-            ? "←/→/Tab 切换栏  ↑/↓ 滚动"
-            : "←/→/Tab Switch Pane  ↑/↓ Scroll";
+        public string SummaryFocusHint => T(
+            "←/→/Tab Switch Pane  ↑/↓ Scroll",
+            "←/→/Tab 切换栏  ↑/↓ 滚动",
+            "←/→/Tab 切換欄  ↑/↓ 捲動");
 
         // Bottom htop bar items
-        public string SummaryBarDone => IsZhCn ? "完成" : "Done";
-        public string SummaryBarOpenFile => IsZhCn ? "打开文件" : "Open File";
-        public string SummaryBarOpenFolder => IsZhCn ? "打开目录" : "Open Folder";
-        public string SummaryBarDelete => IsZhCn ? "删除" : "Delete";
-        public string SummaryBarRedownload => IsZhCn ? "重新下载" : "Redownload";
-        public string SummaryBarShowLog => IsZhCn ? "显示日志" : "Show Log";
-        public string SummaryBarToggleWorkers => IsZhCn ? "工人总结" : "Workers";
-        public string SummaryBarQuit => IsZhCn ? "退出" : "Quit";
+        public string SummaryBarDone => T("Done", "完成", "完成");
+        public string SummaryBarOpenFile => T("Open File", "打开文件", "開啟檔案");
+        public string SummaryBarOpenFolder => T("Open Folder", "打开目录", "開啟目錄");
+        public string SummaryBarDelete => T("Delete", "删除", "刪除");
+        public string SummaryBarRedownload => T("Redownload", "重新下载", "重新下載");
+        public string SummaryBarShowLog => T("Show Log", "显示日志", "顯示日誌");
+        public string SummaryBarToggleWorkers => T("Workers", "工人总结", "工人總結");
+        public string SummaryBarQuit => T("Quit", "退出", "離開");
 
         // Delete confirmation bar
-        public string SummaryBarConfirmDelete => IsZhCn ? "确认移入回收站" : "Confirm Recycle";
-        public string SummaryBarCancelDelete => IsZhCn ? "取消" : "Cancel";
+        public string SummaryBarConfirmDelete => T("Confirm Recycle", "确认移入回收站", "確認移至資源回收筒");
+        public string SummaryBarCancelDelete => T("Cancel", "取消", "取消");
 
         // Redownload conflict confirmation bar
-        public string SummaryBarRedownloadKeep => IsZhCn ? "保留旧文件(重命名)" : "Keep Old (Rename)";
-        public string SummaryBarRedownloadOverwrite => IsZhCn ? "覆盖旧文件(回收站)" : "Overwrite (Recycle)";
-        public string SummaryBarCancelRedownload => IsZhCn ? "取消" : "Cancel";
+        public string SummaryBarRedownloadKeep => T("Keep Old (Rename)", "保留旧文件(重命名)", "保留舊檔案(重新命名)");
+        public string SummaryBarRedownloadOverwrite => T("Overwrite (Recycle)", "覆盖旧文件(回收站)", "覆蓋舊檔案(資源回收筒)");
+        public string SummaryBarCancelRedownload => T("Cancel", "取消", "取消");
 
         // Expected hash verification & clipboard paste-verify
-        public string SummaryLabelExpectedHash => IsZhCn ? "预期哈希一致" : "Hash Match";
-        public string SummaryLabelExpectedHashValue => IsZhCn ? "预期哈希值" : "Expected Hash";
-        public string SummaryLabelExpectedHashSource => IsZhCn ? "哈希来源" : "Hash Source";
-        public string SummaryHashMatchYes => IsZhCn ? "是" : "Yes";
-        public string SummaryHashMatchNo => IsZhCn ? "否" : "No";
+        public string SummaryLabelExpectedHash => T("Hash Match", "预期哈希一致", "預期雜湊一致");
+        public string SummaryLabelExpectedHashValue => T("Expected Hash", "预期哈希值", "預期雜湊值");
+        public string SummaryLabelExpectedHashSource => T("Hash Source", "哈希来源", "雜湊來源");
+        public string SummaryHashMatchYes => T("Yes", "是", "是");
+        public string SummaryHashMatchNo => T("No", "否", "否");
 
-        public string SummaryHashVerifyMatch(string algorithm, string source) => IsZhCn
-            ? $"是 ({algorithm}，来源: {source})"
-            : $"Yes ({algorithm}, source: {source})";
+        public string SummaryHashVerifyMatch(string algorithm, string source) => T(
+            $"Yes ({algorithm}, source: {source})",
+            $"是 ({algorithm}，来源: {source})",
+            $"是 ({algorithm}，來源: {source})");
 
-        public string SummaryHashVerifyMismatch(string algorithm, string expectedHex, string actualHex) => IsZhCn
-            ? $"否 ({algorithm}) 预期: {expectedHex} | 实际: {actualHex}"
-            : $"No ({algorithm}) Expected: {expectedHex} | Actual: {actualHex}";
+        public string SummaryHashVerifyMismatch(string algorithm, string expectedHex, string actualHex) => T(
+            $"No ({algorithm}) Expected: {expectedHex} | Actual: {actualHex}",
+            $"否 ({algorithm}) 预期: {expectedHex} | 实际: {actualHex}",
+            $"否 ({algorithm}) 預期: {expectedHex} | 實際: {actualHex}");
 
-        public string SummaryHashVerifyBannerMatch(string algorithm) => IsZhCn
-            ? $"完整性校验通过：{algorithm} 与预期哈希完全一致！"
-            : $"Integrity Verified: {algorithm} matches expected checksum!";
+        public string SummaryHashVerifyBannerMatch(string algorithm) => T(
+            $"Integrity Verified: {algorithm} matches expected checksum!",
+            $"完整性校验通过：{algorithm} 与预期哈希完全一致！",
+            $"完整性校驗通過：{algorithm} 與預期雜湊完全一致！");
 
-        public string SummaryHashVerifyBannerMismatch(string algorithm) => IsZhCn
-            ? $"[!]: 严重警告：{algorithm} 与预期哈希不匹配，文件可能已损坏或被篡改！"
-            : $"[!]: INTEGRITY MISMATCH: {algorithm} does NOT match expected checksum — file may be corrupted or tampered!";
+        public string SummaryHashVerifyBannerMismatch(string algorithm) => T(
+            $"[!]: INTEGRITY MISMATCH: {algorithm} does NOT match expected checksum — file may be corrupted or tampered!",
+            $"[!]: 严重警告：{algorithm} 与预期哈希不匹配，文件可能已损坏或被篡改！",
+            $"[!]: 嚴重警告：{algorithm} 與預期雜湊不符，檔案可能已損毀或被竄改！");
 
-        public string SummaryBarVerifyPaste => IsZhCn ? "粘贴校验" : "Verify Hash";
+        public string SummaryBarVerifyPaste => T("Verify Hash", "粘贴校验", "貼上校驗");
 
-        public string SummaryVerifyPasteMatched(string algorithm) => IsZhCn
-            ? $"剪贴板哈希校验通过 ({algorithm}: 是)"
-            : $"Clipboard hash verified ({algorithm}: Yes)";
+        public string SummaryVerifyPasteMatched(string algorithm) => T(
+            $"Clipboard hash verified ({algorithm}: Yes)",
+            $"剪贴板哈希校验通过 ({algorithm}: 是)",
+            $"剪貼簿雜湊校驗通過 ({algorithm}: 是)");
 
-        public string SummaryVerifyPasteMismatched(string algorithm) => IsZhCn
-            ? $"[!]: 剪贴板哈希不匹配 ({algorithm}: 否)"
-            : $"[!]: Clipboard hash mismatch ({algorithm}: No)";
+        public string SummaryVerifyPasteMismatched(string algorithm) => T(
+            $"[!]: Clipboard hash mismatch ({algorithm}: No)",
+            $"[!]: 剪贴板哈希不匹配 ({algorithm}: 否)",
+            $"[!]: 剪貼簿雜湊不符 ({algorithm}: 否)");
 
-        public string SummaryVerifyPasteInvalid => IsZhCn
-            ? "剪贴板中未检测到有效哈希值（支持 MD5/SHA1/SHA256/SHA384/SHA512/CRC32）"
-            : "No valid hash detected in clipboard (supports MD5/SHA1/SHA256/SHA384/SHA512/CRC32)";
+        public string SummaryVerifyPasteInvalid => T(
+            "No valid hash detected in clipboard (supports MD5/SHA1/SHA256/SHA384/SHA512/CRC32)",
+            "剪贴板中未检测到有效哈希值（支持 MD5/SHA1/SHA256/SHA384/SHA512/CRC32）",
+            "剪貼簿中未偵測到有效雜湊值（支援 MD5/SHA1/SHA256/SHA384/SHA512/CRC32）");
 
-        public string SummaryVerifyPasteNotComputed(string algorithm) => IsZhCn
-            ? $"当前任务未计算 {algorithm} 哈希，无法直接比对"
-            : $"{algorithm} was not computed for this task";
+        public string SummaryVerifyPasteNotComputed(string algorithm) => T(
+            $"{algorithm} was not computed for this task",
+            $"当前任务未计算 {algorithm} 哈希，无法直接比对",
+            $"目前任務未計算 {algorithm} 雜湊，無法直接比對");
     }
 }

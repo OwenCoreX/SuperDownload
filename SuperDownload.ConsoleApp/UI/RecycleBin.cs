@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 
 namespace SuperDownload.ConsoleApp.UI
@@ -10,7 +11,7 @@ namespace SuperDownload.ConsoleApp.UI
     /// and falls back to <see cref="File.Delete(string)"/> on non-Windows platforms.
     /// 跨平台回收站工具：在 Windows 上通过 <c>SHFileOperationW</c> 将文件移入回收站，非 Windows 平台回退为直接删除。
     /// </summary>
-    public static class RecycleBin
+    public static partial class RecycleBin
     {
         private const uint FoDelete = 0x0003;
         private const ushort FofSilent = 0x0004;
@@ -56,6 +57,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        [SupportedOSPlatform("windows")]
         private static bool TryMoveToWindowsRecycleBin(string fullPath, out string? errorMessage)
         {
             errorMessage = null;
@@ -83,13 +85,13 @@ namespace SuperDownload.ConsoleApp.UI
                         pFrom = pFrom,
                         pTo = IntPtr.Zero,
                         fFlags = flags,
-                        fAnyOperationsAborted = false,
+                        fAnyOperationsAborted = 0,
                         hNameMappings = IntPtr.Zero,
                         lpszProgressTitle = IntPtr.Zero
                     };
 
                     result = SHFileOperation32(ref op32);
-                    aborted = op32.fAnyOperationsAborted;
+                    aborted = op32.fAnyOperationsAborted != 0;
                 }
                 else
                 {
@@ -100,13 +102,13 @@ namespace SuperDownload.ConsoleApp.UI
                         pFrom = pFrom,
                         pTo = IntPtr.Zero,
                         fFlags = flags,
-                        fAnyOperationsAborted = false,
+                        fAnyOperationsAborted = 0,
                         hNameMappings = IntPtr.Zero,
                         lpszProgressTitle = IntPtr.Zero
                     };
 
                     result = SHFileOperation64(ref op64);
-                    aborted = op64.fAnyOperationsAborted;
+                    aborted = op64.fAnyOperationsAborted != 0;
                 }
 
                 if (result != 0)
@@ -137,8 +139,7 @@ namespace SuperDownload.ConsoleApp.UI
             public IntPtr pFrom;
             public IntPtr pTo;
             public ushort fFlags;
-            [MarshalAs(UnmanagedType.Bool)]
-            public bool fAnyOperationsAborted;
+            public int fAnyOperationsAborted;
             public IntPtr hNameMappings;
             public IntPtr lpszProgressTitle;
         }
@@ -151,16 +152,17 @@ namespace SuperDownload.ConsoleApp.UI
             public IntPtr pFrom;
             public IntPtr pTo;
             public ushort fFlags;
-            [MarshalAs(UnmanagedType.Bool)]
-            public bool fAnyOperationsAborted;
+            public int fAnyOperationsAborted;
             public IntPtr hNameMappings;
             public IntPtr lpszProgressTitle;
         }
 
-        [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode)]
-        private static extern int SHFileOperation32(ref ShFileOpStruct32 fileOp);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("shell32.dll", EntryPoint = "SHFileOperationW")]
+        private static partial int SHFileOperation32(ref ShFileOpStruct32 fileOp);
 
-        [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode)]
-        private static extern int SHFileOperation64(ref ShFileOpStruct64 fileOp);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("shell32.dll", EntryPoint = "SHFileOperationW")]
+        private static partial int SHFileOperation64(ref ShFileOpStruct64 fileOp);
     }
 }

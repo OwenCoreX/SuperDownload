@@ -4,16 +4,16 @@ namespace SuperDownload.ConsoleApp.Localization
 {
     public sealed partial class ConsoleStrings
     {
-        public string ErrorSectionHttpStatus => IsZhCn ? "HTTP 状态码:" : "HTTP Status Code:";
-        public string ErrorSectionCauses => IsZhCn ? "可能原因:" : "Possible Causes:";
-        public string ErrorSectionSuggestions => IsZhCn ? "建议操作:" : "What to do:";
-        public string ErrorSectionRawDetails => IsZhCn ? "详细错误信息:" : "Error Details:";
+        public string ErrorSectionHttpStatus => IsZh ? "HTTP 状态码:" : "HTTP Status Code:";
+        public string ErrorSectionCauses => IsZh ? "可能原因:" : "Possible Causes:";
+        public string ErrorSectionSuggestions => IsZh ? "建议操作:" : "What to do:";
+        public string ErrorSectionRawDetails => IsZh ? "详细错误信息:" : "Error Details:";
 
         public (string CodeLabel, string Explanation) DescribeHttpStatusCode(int? statusCode)
         {
             if (!statusCode.HasValue || statusCode.Value <= 0)
             {
-                return IsZhCn
+                return IsZh
                     ? ("0 (无 HTTP 响应)", "请求未收到服务器 HTTP 响应（通常在 DNS 解析、TCP 连接、代理隧道、TLS 握手阶段或本地系统发生错误）。")
                     : ("0 (No HTTP Response)", "No HTTP response was received from the server (failed during DNS, TCP, proxy, TLS handshake, or local I/O).");
             }
@@ -62,14 +62,14 @@ namespace SuperDownload.ConsoleApp.Localization
                 _ => ("Unknown Status", "未识别的 HTTP 状态码。", "Unrecognized HTTP status code.")
             };
 
-            return ($"{code} {phrase}", IsZhCn ? zh : en);
+            return ($"{code} {phrase}", IsZh ? zh : en);
         }
 
         // 401 / 403
-        public string ErrTitleAuthForbidden => IsZhCn
+        public string ErrTitleAuthForbidden => IsZh
             ? "访问被拒绝 (HTTP 401/403)"
             : "Access Denied (HTTP 401/403)";
-        public string[] ErrReasonsAuthForbidden => IsZhCn
+        public string[] ErrReasonsAuthForbidden => IsZh
             ?
             [
                 "下载链接中的临时签名或令牌（Token）可能已过期。",
@@ -82,7 +82,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The server requires specific Referer, User-Agent, cookies, or authentication.",
                 "Access may be restricted by IP region or anti-hotlinking rules."
             ];
-        public string[] ErrSuggestionsAuthForbidden => IsZhCn
+        public string[] ErrSuggestionsAuthForbidden => IsZh
             ?
             [
                 "重新从原网页获取最新的下载链接后再试。",
@@ -97,10 +97,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // 404 / 410
-        public string ErrTitleNotFound => IsZhCn
+        public string ErrTitleNotFound => IsZh
             ? "远端文件不存在 (HTTP 404/410)"
             : "Remote File Not Found (HTTP 404/410)";
-        public string[] ErrReasonsNotFound => IsZhCn
+        public string[] ErrReasonsNotFound => IsZh
             ?
             [
                 "目标文件已被服务器移除、下架或链接已失效。",
@@ -111,7 +111,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The target file has been removed, expired, or permanently deleted (410).",
                 "The URL may contain a typo, be truncated, or be missing query parameters."
             ];
-        public string[] ErrSuggestionsNotFound => IsZhCn
+        public string[] ErrSuggestionsNotFound => IsZh
             ?
             [
                 "仔细核对下载链接是否完整无误。",
@@ -124,10 +124,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // 407
-        public string ErrTitleProxyAuth => IsZhCn
+        public string ErrTitleProxyAuth => IsZh
             ? "代理服务器需要身份验证 (HTTP 407)"
             : "Proxy Authentication Required (HTTP 407)";
-        public string[] ErrReasonsProxyAuth => IsZhCn
+        public string[] ErrReasonsProxyAuth => IsZh
             ?
             [
                 "当前使用的 HTTP/HTTPS 代理服务器要求提供用户名和密码。",
@@ -138,7 +138,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The configured HTTP/HTTPS proxy server requires authentication.",
                 "The proxyUrl setting is missing credentials or contains invalid credentials."
             ];
-        public string[] ErrSuggestionsProxyAuth => IsZhCn
+        public string[] ErrSuggestionsProxyAuth => IsZh
             ?
             [
                 "在配置文件 (.jsonc) 的 proxyUrl 中按 http://user:pass@host:port 格式填写代理凭据。",
@@ -151,10 +151,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // 412 / 416 / ResourceChanged
-        public string ErrTitleResourceChanged => IsZhCn
+        public string ErrTitleResourceChanged => IsZh
             ? "远端资源已变更或分块区间失效 (HTTP 412/416)"
             : "Remote Resource Changed or Range Invalid (HTTP 412/416)";
-        public string[] ErrReasonsResourceChanged => IsZhCn
+        public string[] ErrReasonsResourceChanged => IsZh
             ?
             [
                 "服务器上的文件在下载期间被更新，ETag 或文件大小与本地断点不一致。",
@@ -165,7 +165,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The remote file was updated while downloading (ETag or size mismatch).",
                 "The requested byte range from the local checkpoint is no longer valid."
             ];
-        public string[] ErrSuggestionsResourceChanged => IsZhCn
+        public string[] ErrSuggestionsResourceChanged => IsZh
             ?
             [
                 "删除对应的 .superdownload.downloading 和 .superdownload.downloading.json 断点文件。",
@@ -178,10 +178,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // 429 / 503 / RateLimited
-        public string ErrTitleRateLimited => IsZhCn
+        public string ErrTitleRateLimited => IsZh
             ? "触发服务端限流或服务过载 (HTTP 429/503)"
             : "Rate Limited or Service Overloaded (HTTP 429/503)";
-        public string[] ErrReasonsRateLimited => IsZhCn
+        public string[] ErrReasonsRateLimited => IsZh
             ?
             [
                 "当前并发连接数过高，触发了目标服务器或 CDN 的频率限制。",
@@ -192,7 +192,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "Too many concurrent connections triggered server or CDN rate limiting.",
                 "The remote server is temporarily overloaded or under maintenance."
             ];
-        public string[] ErrSuggestionsRateLimited => IsZhCn
+        public string[] ErrSuggestionsRateLimited => IsZh
             ?
             [
                 "在配置文件 (.jsonc) 中调低 maxDegreeOfParallelism（例如改为 4 或 8）。",
@@ -205,10 +205,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // TLS / SSL
-        public string ErrTitleTlsCertificate => IsZhCn
+        public string ErrTitleTlsCertificate => IsZh
             ? "TLS / SSL 证书校验失败"
             : "TLS / SSL Certificate Validation Failed";
-        public string[] ErrReasonsTlsCertificate => IsZhCn
+        public string[] ErrReasonsTlsCertificate => IsZh
             ?
             [
                 "目标站点的 HTTPS 证书已过期、自签名或与域名不匹配。",
@@ -221,7 +221,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "Your system clock may be incorrect, causing certificate validity checks to fail.",
                 "A proxy, corporate firewall, or antivirus MITM certificate is not trusted by the OS."
             ];
-        public string[] ErrSuggestionsTlsCertificate => IsZhCn
+        public string[] ErrSuggestionsTlsCertificate => IsZh
             ?
             [
                 "检查并同步本机系统日期与时间。",
@@ -236,10 +236,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Stall / ReadIdleTimeout
-        public string ErrTitleStallTimeout => IsZhCn
+        public string ErrTitleStallTimeout => IsZh
             ? "传输长时间无数据响应（0 B/s 假死超时）"
             : "Transfer Stalled (0 B/s Idle Timeout)";
-        public string[] ErrReasonsStallTimeout => IsZhCn
+        public string[] ErrReasonsStallTimeout => IsZh
             ?
             [
                 "网络连接不稳定或中间代理节点中断了数据流传输。",
@@ -250,7 +250,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The network connection or proxy node stopped delivering data.",
                 "The remote server stalled longer than the configured readIdleTimeoutSeconds limit."
             ];
-        public string[] ErrSuggestionsStallTimeout => IsZhCn
+        public string[] ErrSuggestionsStallTimeout => IsZh
             ?
             [
                 "检查当前网络与代理节点延迟，尝试切换节点或将 proxyMode 改为 \"direct\"。",
@@ -265,10 +265,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // DNS / Connection / Proxy tunnel
-        public string ErrTitleNetworkConnection => IsZhCn
+        public string ErrTitleNetworkConnection => IsZh
             ? "网络连接、DNS 解析或代理隧道失败"
             : "Network, DNS, or Proxy Tunnel Error";
-        public string[] ErrReasonsNetworkConnection => IsZhCn
+        public string[] ErrReasonsNetworkConnection => IsZh
             ?
             [
                 "DNS 无法解析目标域名，或目标主机端口拒绝连接。",
@@ -281,7 +281,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The system proxy, Clash TUN, or custom proxy is unreachable or misconfigured.",
                 "A local firewall or network policy blocked the outbound connection."
             ];
-        public string[] ErrSuggestionsNetworkConnection => IsZhCn
+        public string[] ErrSuggestionsNetworkConnection => IsZh
             ?
             [
                 "检查本机网络连接是否正常，以及目标网址域名是否拼写正确。",
@@ -296,10 +296,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Disk space
-        public string ErrTitleDiskSpace => IsZhCn
+        public string ErrTitleDiskSpace => IsZh
             ? "目标磁盘可用空间不足"
             : "Insufficient Disk Space";
-        public string[] ErrReasonsDiskSpace => IsZhCn
+        public string[] ErrReasonsDiskSpace => IsZh
             ?
             [
                 "保存目录所在磁盘分区的剩余空间小于下载文件所需大小。"
@@ -308,7 +308,7 @@ namespace SuperDownload.ConsoleApp.Localization
             [
                 "The drive containing the save directory does not have enough free space for this file."
             ];
-        public string[] ErrSuggestionsDiskSpace => IsZhCn
+        public string[] ErrSuggestionsDiskSpace => IsZh
             ?
             [
                 "清理目标磁盘的冗余文件以释放足够空间。",
@@ -321,10 +321,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Permission denied
-        public string ErrTitlePermissionDenied => IsZhCn
+        public string ErrTitlePermissionDenied => IsZh
             ? "文件或目录写入权限不足"
             : "File or Directory Permission Denied";
-        public string[] ErrReasonsPermissionDenied => IsZhCn
+        public string[] ErrReasonsPermissionDenied => IsZh
             ?
             [
                 "当前用户对目标保存目录缺少创建或写入权限。",
@@ -335,7 +335,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The current user lacks write permission for the target save directory.",
                 "The destination file is locked by another process, read-only, or in a protected folder."
             ];
-        public string[] ErrSuggestionsPermissionDenied => IsZhCn
+        public string[] ErrSuggestionsPermissionDenied => IsZh
             ?
             [
                 "将配置文件 (.jsonc) 中的 saveDirectory 修改为当前用户可写的目录（如 Downloads）。",
@@ -348,10 +348,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // HTML hijacking / Captive Portal
-        public string ErrTitleHtmlHijack => IsZhCn
+        public string ErrTitleHtmlHijack => IsZh
             ? "响应内容被劫持为 HTML 页面（可能遇到登录页或 Captive Portal）"
             : "HTML Response Detected (Possible Login Page or Captive Portal)";
-        public string[] ErrReasonsHtmlHijack => IsZhCn
+        public string[] ErrReasonsHtmlHijack => IsZh
             ?
             [
                 "服务器返回了 HTML 网页而非二进制文件流（例如需要网页登录、防盗链拦截页或网盘中转页）。",
@@ -362,7 +362,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The server returned an HTML webpage instead of a binary file (e.g., login or interstitial page).",
                 "A public Wi-Fi or corporate network captive portal intercepted the HTTP request."
             ];
-        public string[] ErrSuggestionsHtmlHijack => IsZhCn
+        public string[] ErrSuggestionsHtmlHijack => IsZh
             ?
             [
                 "在浏览器中打开该链接，确认是否需要先完成网页认证或获取真实直链。",
@@ -375,10 +375,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Redirect error
-        public string ErrTitleRedirectError => IsZhCn
+        public string ErrTitleRedirectError => IsZh
             ? "HTTP 重定向异常（跳转过多或协议降级）"
             : "HTTP Redirect Error (Too Many Redirects or Protocol Downgrade)";
-        public string[] ErrReasonsRedirectError => IsZhCn
+        public string[] ErrReasonsRedirectError => IsZh
             ?
             [
                 "目标链接发生了重定向循环或跳转次数超过安全上限。",
@@ -389,7 +389,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The URL entered a redirect loop or exceeded the maximum redirect limit.",
                 "A redirect attempted an unsafe HTTPS-to-HTTP protocol downgrade."
             ];
-        public string[] ErrSuggestionsRedirectError => IsZhCn
+        public string[] ErrSuggestionsRedirectError => IsZh
             ?
             [
                 "在浏览器中打开该链接，复制最终跳转后的直链地址进行下载。",
@@ -402,10 +402,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Checkpoint tampered
-        public string ErrTitleCheckpointTampered => IsZhCn
+        public string ErrTitleCheckpointTampered => IsZh
             ? "断点续传校验文件损坏或已被篡改"
             : "Checkpoint File Corrupted or Tampered";
-        public string[] ErrReasonsCheckpointTampered => IsZhCn
+        public string[] ErrReasonsCheckpointTampered => IsZh
             ?
             [
                 "本地 .superdownload.downloading.json 文件未通过 HMAC 完整性校验。",
@@ -416,7 +416,7 @@ namespace SuperDownload.ConsoleApp.Localization
                 "The local .superdownload.downloading.json file failed HMAC integrity verification.",
                 "The file may have been corrupted during a crash or manually modified."
             ];
-        public string[] ErrSuggestionsCheckpointTampered => IsZhCn
+        public string[] ErrSuggestionsCheckpointTampered => IsZh
             ?
             [
                 "删除损坏的 .superdownload.downloading 及 .json 文件后重新下载。"
@@ -427,10 +427,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Server 5xx
-        public string ErrTitleServerTransient => IsZhCn
+        public string ErrTitleServerTransient => IsZh
             ? "远端服务器临时错误 (HTTP 5xx)"
             : "Remote Server Temporary Error (HTTP 5xx)";
-        public string[] ErrReasonsServerTransient => IsZhCn
+        public string[] ErrReasonsServerTransient => IsZh
             ?
             [
                 "目标服务器或上游网关当前发生内部错误或临时不可用。"
@@ -439,7 +439,7 @@ namespace SuperDownload.ConsoleApp.Localization
             [
                 "The remote server or upstream gateway returned a temporary server-side error."
             ];
-        public string[] ErrSuggestionsServerTransient => IsZhCn
+        public string[] ErrSuggestionsServerTransient => IsZh
             ?
             [
                 "稍后按 R 重试，或更换其他可用的下载镜像地址。"
@@ -450,10 +450,10 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // Generic fallback
-        public string ErrTitleGeneric => IsZhCn
+        public string ErrTitleGeneric => IsZh
             ? "下载请求失败"
             : "Download Request Failed";
-        public string[] ErrReasonsGeneric => IsZhCn
+        public string[] ErrReasonsGeneric => IsZh
             ?
             [
                 "请求过程中遇到未预期的网络、协议或本地系统错误。"
@@ -462,7 +462,7 @@ namespace SuperDownload.ConsoleApp.Localization
             [
                 "An unexpected network, protocol, or local system error occurred."
             ];
-        public string[] ErrSuggestionsGeneric => IsZhCn
+        public string[] ErrSuggestionsGeneric => IsZh
             ?
             [
                 "查看下方详细错误信息，排查网络、代理设置或磁盘状态后重试。"

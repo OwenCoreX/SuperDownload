@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -36,7 +37,7 @@ namespace SuperDownload.ConsoleApp.UI
     /// 统一的跨平台控制台输入读取器，在 Windows 上使用 <c>ReadConsoleInputW</c> 捕获键盘、鼠标点击与窗口缩放，
     /// 在非 Windows 平台自动回退至 <see cref="Console.ReadKey"/>。
     /// </summary>
-    public sealed class ConsoleInput : IDisposable
+    public sealed partial class ConsoleInput : IDisposable
     {
         private const int StdInputHandle = -10;
 
@@ -105,7 +106,13 @@ namespace SuperDownload.ConsoleApp.UI
 
                 if (OperatingSystem.IsWindows() && TryConfigureWindowsInputMode())
                 {
-                    _loopTask = Task.Run(() => WindowsInputLoop(_cts.Token));
+                    _loopTask = Task.Run(() =>
+                    {
+                        if (OperatingSystem.IsWindows())
+                        {
+                            WindowsInputLoop(_cts.Token);
+                        }
+                    });
                 }
                 else
                 {
@@ -114,6 +121,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        [SupportedOSPlatform("windows")]
         private bool TryConfigureWindowsInputMode()
         {
             try
@@ -148,6 +156,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        [SupportedOSPlatform("windows")]
         private void WindowsInputLoop(CancellationToken ct)
         {
             var records = new InputRecord[32];
@@ -164,7 +173,17 @@ namespace SuperDownload.ConsoleApp.UI
                         continue;
                     }
 
-                    if (!ReadConsoleInputW(_inputHandle, records, (uint)records.Length, out uint readCount))
+                    uint readCount;
+                    bool readOk;
+                    unsafe
+                    {
+                        fixed (InputRecord* ptr = records)
+                        {
+                            readOk = ReadConsoleInputW(_inputHandle, ptr, (uint)records.Length, out readCount);
+                        }
+                    }
+
+                    if (!readOk)
                     {
                         Thread.Sleep(35);
                         continue;
@@ -369,7 +388,7 @@ namespace SuperDownload.ConsoleApp.UI
                 // Ignore task wait exceptions on shutdown.
             }
 
-            if (_hasOriginalMode && _inputHandle != IntPtr.Zero)
+            if (_hasOriginalMode && _inputHandle != IntPtr.Zero && OperatingSystem.IsWindows())
             {
                 try
                 {
@@ -437,22 +456,31 @@ namespace SuperDownload.ConsoleApp.UI
             public uint dwEventFlags;
         }
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern IntPtr GetStdHandle(int nStdHandle);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        private static partial IntPtr GetStdHandle(int nStdHandle);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool GetNumberOfConsoleInputEvents(IntPtr hConsoleInput, out uint lpcNumberOfEvents);
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool GetNumberOfConsoleInputEvents(IntPtr hConsoleInput, out uint lpcNumberOfEvents);
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        private static extern bool ReadConsoleInputW(
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static unsafe partial bool ReadConsoleInputW(
             IntPtr hConsoleInput,
-            [Out] InputRecord[] lpBuffer,
+            InputRecord* lpBuffer,
             uint nLength,
             out uint lpNumberOfEventsRead);
     }
