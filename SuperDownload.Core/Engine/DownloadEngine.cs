@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
-using SuperDownload.Core.Engine.Helpers;
 using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Models;
 using SuperDownload.Core.Persistence;

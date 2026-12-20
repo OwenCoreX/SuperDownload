@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Win32.SafeHandles;
 using SuperDownload.Core.Chunking;
-using SuperDownload.Core.Engine.Helpers;
 using SuperDownload.Core.Models;
 
 namespace SuperDownload.Core.Engine

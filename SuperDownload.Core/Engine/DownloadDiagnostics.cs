@@ -1,5 +1,4 @@
 using System.Security.Authentication;
-using SuperDownload.Core.Engine.Helpers;
 using SuperDownload.Core.Models;
 
 namespace SuperDownload.Core.Engine;

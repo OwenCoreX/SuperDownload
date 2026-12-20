@@ -2,7 +2,7 @@ using System.Net;
 using System.Security.Authentication;
 using SuperDownload.Core.Models;
 
-namespace SuperDownload.Core.Engine.Helpers
+namespace SuperDownload.Core.Engine
 {
     public static class RetryPolicyHelper
     {

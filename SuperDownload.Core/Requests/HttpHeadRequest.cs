@@ -6,7 +6,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
-using SuperDownload.Core.Engine.Helpers;
+using SuperDownload.Core.Engine;
 using SuperDownload.Core.Strings;
 using Microsoft.AspNetCore.StaticFiles;
 using SuperDownload.Core.Models;
