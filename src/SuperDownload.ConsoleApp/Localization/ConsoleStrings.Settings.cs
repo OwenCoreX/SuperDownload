@@ -1,0 +1,146 @@
+namespace SuperDownload.ConsoleApp.Localization
+{
+    public sealed partial class ConsoleStrings
+    {
+        public string TaskBarEditSettingsLabel => T("Edit Settings", "修改设置", "修改設定");
+        public string TaskBarPasteLabel => T("Paste", "粘贴", "貼上");
+
+        public string SettingsEditorTitle => T(
+            "SuperDownload Settings Editor (settings.superdownload.jsonc)",
+            "SuperDownload 设置编辑器 (settings.superdownload.jsonc)",
+            "SuperDownload 設定編輯器 (settings.superdownload.jsonc)");
+
+        public string SettingsEditorModifiedTag => T("[Modified]", "[已修改]", "[已修改]");
+        public string SettingsEditorBarEditToggle => T("Edit/Toggle", "编辑/切换", "編輯/切換");
+        public string SettingsEditorBarSave => T("Save & Apply", "保存并热生效", "儲存並即時套用");
+        public string SettingsEditorBarReset => T("Reset Defaults", "恢复默认", "還原預設值");
+        public string SettingsEditorBarBack => T("Back", "返回", "返回");
+        public string SettingsEditorBarCommit => T("Confirm", "确认修改", "確認修改");
+        public string SettingsEditorBarCancelEdit => T("Cancel", "取消编辑", "取消編輯");
+
+        public string SettingsEditorSavedHotReloadNotice => T(
+            "✓ Settings saved and hot-reloaded immediately.",
+            "✓ 已保存并立即热生效。",
+            "✓ 已儲存並立即即時套用。");
+
+        public string SettingsEditorSavedRestartNotice => T(
+            "⚠ Saved. Restart is recommended for some changes to take full effect.",
+            "⚠ 已保存。部分设置更改建议重启程序以完全生效。",
+            "⚠ 已儲存。部分設定變更建議重新啟動程式以完全生效。");
+
+        public string SettingsEditorResetNotice => T(
+            "Defaults restored (press Ctrl+S to save).",
+            "已恢复默认配置（按 Ctrl+S 保存生效）。",
+            "已還原預設設定（按 Ctrl+S 儲存生效）。");
+
+        public string SettingsEditorSaveError(string reason) => T(
+            $"Save failed: {reason}",
+            $"保存失败: {reason}",
+            $"儲存失敗: {reason}");
+
+        public string SettingsEditorValidationError(string reason) => T(
+            $"Invalid value: {reason}",
+            $"输入无效: {reason}",
+            $"輸入無效: {reason}");
+
+        public string SettingsEditorToggleHint => T(
+            "(Click or Space/←→ to toggle)",
+            "(点击或 Space/←→ 切换)",
+            "(點擊或 Space/←→ 切換)");
+
+        public string SettingsEditorEditHint => T(
+            "(Click or Enter to edit)",
+            "(点击或 Enter 编辑)",
+            "(點擊或 Enter 編輯)");
+
+        public string SettingsEditorInlineEditHint => T(
+            "Editing: Enter Confirm | Esc Cancel | Ctrl+V/Right-Click Paste",
+            "编辑中: Enter 确认 | Esc 取消 | Ctrl+V/右键 粘贴",
+            "編輯中: Enter 確認 | Esc 取消 | Ctrl+V/右鍵 貼上");
+
+        public string SettingsEditorStatusPath(string path) => T(
+            $"File: {path}",
+            $"文件: {path}",
+            $"檔案: {path}");
+
+        public string SettingsEditorValidationPositiveInt => T(
+            "Enter an integer > 0",
+            "请输入大于 0 的整数",
+            "請輸入大於 0 的整數");
+
+        public string SettingsEditorValidationNonNegativeInt => T(
+            "Enter an integer >= 0",
+            "请输入大于等于 0 的整数",
+            "請輸入大於等於 0 的整數");
+
+        public string SettingsEditorValidationMinInt(int min) => T(
+            $"Enter an integer >= {min}",
+            $"请输入不小于 {min} 的整数",
+            $"請輸入不小於 {min} 的整數");
+
+        public string SettingsEditorValidationMinLong(long min) => T(
+            $"Enter an integer >= {min}",
+            $"请输入不小于 {min} 的整数",
+            $"請輸入不小於 {min} 的整數");
+
+        public string SettingsEditorValidationRangeDouble(double min, double max) => T(
+            $"Enter a number in ({min}, {max}]",
+            $"请输入 ({min}, {max}] 范围内的数值",
+            $"請輸入 ({min}, {max}] 範圍內的數值");
+
+        public string SettingsEditorValidationInvalidHash(string algorithm) => T(
+            $"Unsupported hash algorithm: {algorithm}",
+            $"不支持的哈希算法: {algorithm}",
+            $"不支援的雜湊演算法: {algorithm}");
+
+        public string SettingsDescMaxBytesPerSecond => T(
+            "Global download speed limit in bytes/sec (0 = unlimited)",
+            "全局下载速率上限（字节/秒，0 表示不限速）",
+            "全域下載速率上限（位元組/秒，0 表示不限速）");
+
+        public string SettingsDescHttpVersionMode => T(
+            "Preferred HTTP version mode (auto / http3 / http2 / http1.1)",
+            "首选 HTTP 协议版本模式 (auto / http3 / http2 / http1.1)",
+            "首選 HTTP 協定版本模式 (auto / http3 / http2 / http1.1)");
+
+        public string SettingsDescAutoProbeCompanionHash => T(
+            "Auto-probe companion checksum files (.sha256 / SHA256SUMS)",
+            "自动探测伴随校验文件 (.sha256 / SHA256SUMS)",
+            "自動偵測伴隨校驗檔 (.sha256 / SHA256SUMS)");
+
+        public string SettingsDescReferer => T(
+            "Default HTTP Referer request header",
+            "默认 HTTP Referer 请求头",
+            "預設 HTTP Referer 請求標頭");
+
+        public string SettingsDescCookie => T(
+            "Default HTTP Cookie request header",
+            "默认 HTTP Cookie 请求头",
+            "預設 HTTP Cookie 請求標頭");
+
+        public string SettingsDescAuthorization => T(
+            "Default HTTP Authorization request header",
+            "默认 HTTP Authorization 认证请求头",
+            "預設 HTTP Authorization 驗證請求標頭");
+
+        public string SettingsDescTelemetryMode => T(
+            "Session telemetry footer display mode (geek / compact)",
+            "下载会话底部遥测面板模式 (geek / compact)",
+            "下載工作階段底部遙測面板模式 (geek / compact)");
+
+        public string SettingsDescEnableAdaptiveWorkers => T(
+            "Enable adaptive worker probing to scale concurrency when throughput improves",
+            "启用自适应并发探测，吞吐提升时自动递增 Worker 数量",
+            "啟用自適應並行偵測，吞吐量提升時自動遞增 Worker 數量");
+
+        public string SettingsDescMaxAdaptiveWorkers => T(
+            "Hard upper cap for adaptive worker scaling (default: 128)",
+            "自适应 Worker 扩容硬上限（默认 128）",
+            "自適應 Worker 擴容硬上限（預設 128）");
+
+        public string SettingsDescSlowStartWorkerThreshold => T(
+            "Configured worker count threshold for slow-start ramp-up (default: 16)",
+            "启用慢启动的并发配置阈值（默认 16，从低并发平稳爬坡）",
+            "啟用慢啟動的並行設定閾值（預設 16，從低並行平穩爬坡）");
+    }
+}
