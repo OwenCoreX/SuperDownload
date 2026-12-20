@@ -1,0 +1,126 @@
+﻿<h1 align="center">
+  <span>SuperDownload</span>
+</h1>
+
+<div align="center">
+  <b>English</b> | <a href="doc/README.zh-CN.md">简体中文</a>
+</div>
+
+<p align="center">
+  <span align="center">A high-performance, multi-threaded download manager built with C# and .NET.</span>
+</p>
+
+<div align="center">
+
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.0.0-green.svg)](#)
+[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
+
+</div>
+
+<h3 align="center">
+  <a href="#-highlights">Highlights</a>
+  <span> · </span>
+  <a href="#-installation">Installation</a>
+  <span> · </span>
+  <a href="#-documentation">Documentation</a>
+  <span> · </span>
+  <a href="#-whats-new">Release notes</a>
+</h3>
+
+## ✨ Highlights
+
+### 🚀 SuperDownload.Core (Core Download Engine)
+
+1. **⚡ Adaptive Micro-Chunking**
+   Dynamically scales chunk sizes between **1 MB and 64 MB** based on file size, with customizable bounds from **512 KB to 64 MB**. Small files spin up multi-threading almost instantly, while large files avoid fragmentation and header overhead. When a file size is unknown, it smoothly falls back to a single stream.
+2. **🤝 Work Stealing**
+   Idle workers proactively "steal" half of the remaining byte range from slower tasks, finally putting an end to the classic multi-threaded download nightmare of getting stuck at 99%.
+3. **🏁 Hedged Requests**
+   When a chunk turns into a straggler, the scheduler automatically fires a concurrent hedged request to race it. Whichever finishes first wins, noticeably cutting down tail latency.
+4. **📈 Slow Start + AIMD Adaptive Concurrency Control**
+   Tracks real-time throughput, round-trip time (RTT), retry rates, and HTTP `429`/`503` `Retry-After` signals. Equipped with a handshake cooldown and steady-state sampling window, it automatically switches between slow-start ramp-up and congestion backoff—no more guessing thread counts.
+5. **🌐 RFC 8305 Happy Eyeballs & Multi-IP CDN Striping**
+   Features a custom IPv4/IPv6 dual-stack connector that maintains a per-domain edge IP health pool, tracking handshake latency and failure cooldowns in real time. Concurrent tasks are spread across multiple fast edge nodes to easily bypass single-IP throttling.
+6. **🛰️ Direct Network Binding**
+   On Windows, sockets bind directly to the physical network adapter via Winsock `IP_UNICAST_IF`. When a Fake-IP (`198.18.0.0/15`) is detected, it resolves the real public IP directly over DNS—cleanly bypassing system proxies and TUN virtual adapters like Clash, Mihomo, and sing-box.
+7. **🌍 Open-Standard Mirror Discovery & Scheduling**
+   Automatically parses RFC 6249 response headers and Metalink (`.meta4` / `.metalink`) sidecar files to discover mirrors. The manager dynamically picks the best source based on real-time speed and in-flight concurrency, putting failing or throttled mirrors on cooldown automatically.
+8. **🔐 Tamper-Proof Resume with HMAC-SHA256**
+   Checkpoints are written atomically and protected with an HMAC-SHA256 integrity signature. Paired with `ETag` / `Last-Modified` change detection, it safely spots tampered or remotely updated cache files.
+9. **🔍 Automatic Hash Extraction & Single-Pass Multi-Hash Verification**
+   Automatically pulls expected hashes from URL parameters, HTTP response headers, and sidecar checksum files. Using `ArrayPool<byte>`, it reads from disk just once to compute multiple checksums in parallel—fast and gentle on I/O.
+10. **🚦 Non-Blocking Token Bucket Rate Limiter & Minimal Dependencies**
+    A globally shared async token bucket limiter supports live rate updates mid-download and immediately wakes waiting tasks. Built on **.NET 11**, the core library relies on just **2** lightweight NuGet packages.
+
+### 🖥️ SuperDownload.ConsoleApp (Zero-Dependency TUI)
+
+1. **🎨 Zero-Dependency htop-Style TrueColor TUI**
+   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a classic Linux `htop`-style wrapping bottom function bar, mouse-click hitbox detection, and full keyboard shortcuts.
+2. **📊 Live Speed Chart & System Metrics Dashboard**
+   Uses a thread-safe ring buffer to render crisp `▁▂▃▄▅▆▇█` real-time speed sparklines, alongside a dual-style monitoring bar tracking CPU, memory, threads, handles, disk write throughput, GC pause ratio, and free disk space.
+3. **🩺 Bilingual Error Advisor**
+   Translates cryptic network exceptions, HTTP status codes, TLS certificate errors, captive portal hijacks, and disk-full issues into plain-language titles, likely causes, actionable troubleshooting steps, and full exception chains—displayed right in the terminal as color-coded callouts.
+4. **⚙️ Flicker-Free Inline Controls & Complete Workflow**
+   Adjust speed limits inline while downloading without clearing the screen. Comes ready out of the box with launch-confirmation editing, history management, a built-in log viewer, English/Chinese localization, and summary report views.
+5. **📋 Native Win32 Clipboard Integration**
+   `ConsoleApp` achieves **zero third-party NuGet dependencies**, relying solely on native Win32 P/Invoke for reliable clipboard URL reading and result copying—keeping the published binary ultra-lean.
+
+   ## 📦 Installation
+
+### Prerequisites
+
+* **.NET 11 SDK** (required if building from source)
+* **Supported Platforms:** **Windows** (x64), **macOS** (arm64 / x64), and **Linux** (x64 / arm64).
+  > *Note: Winsock `IP_UNICAST_IF` direct physical adapter binding and native Win32 clipboard integration are Windows-specific; core downloading features and the TrueColor TUI run across Windows, macOS, and Linux.*
+
+### Option 1: Download Pre-built Binaries (Recommended)
+
+1. Go to the [Releases](https://github.com/OwenCoreX/SuperDownload/releases) page.
+2. Download the archive for your platform:
+   * **Windows (x64):** `SuperDownload-ConsoleApp-win-x64.zip`
+   * **macOS (Apple Silicon / Intel):** `SuperDownload-ConsoleApp-osx-arm64.tar.gz` / `SuperDownload-ConsoleApp-osx-x64.tar.gz`
+   * **Linux (x64 / arm64):** `SuperDownload-ConsoleApp-linux-x64.tar.gz` / `SuperDownload-ConsoleApp-linux-arm64.tar.gz`
+3. Extract the archive to your preferred directory:
+   * **Windows (PowerShell):** Expand the zip and run `.\SuperDownload.ConsoleApp.exe`.
+   * **macOS / Linux:**
+     ```bash
+     chmod +x ./SuperDownload.ConsoleApp
+     ./SuperDownload.ConsoleApp
+     ```
+
+### Option 2: Build from Source
+
+```bash
+git clone [https://github.com/OwenCoreX/SuperDownload.git](https://github.com/OwenCoreX/SuperDownload.git)
+cd SuperDownload
+
+# Run the zero-dependency console app directly
+dotnet run --project SuperDownload.ConsoleApp -c Release
+```
+
+## 📚 Documentation
+Quick Start & CLI Options: Launch SuperDownload.ConsoleApp directly to enter the interactive htop-style TUI, or pass --help to inspect supported command-line arguments.
+
+Configuration (.jsonc): Tune adaptive micro-chunk bounds (512 KB – 64 MB), rate limits, direct network binding (Windows), and UI language (English / 简体中文) via your local configuration file.
+
+Architecture Deep Dive: Detailed guides covering SuperDownload.Core (AIMD concurrency control, RFC 8305 dual-stack connector, HMAC-SHA256 checkpoints, and RFC 6249 / Metalink mirror discovery) can be found in the doc/ directory.
+
+Keyboard Shortcuts & Logs: Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
+
+## 📚 Documentation
+
+- **Quick Start & CLI Options:** Launch `SuperDownload.ConsoleApp` directly to enter the interactive htop-style TUI, or pass `--help` to inspect supported command-line arguments.
+- **Configuration (`.jsonc`):** Tune adaptive micro-chunk bounds (`512 KB – 64 MB`), rate limits, direct network binding (Windows), and UI language (English / 简体中文) via your local configuration file.
+- **Architecture Deep Dive:** Detailed guides covering `SuperDownload.Core` (AIMD concurrency control, RFC 8305 dual-stack connector, HMAC-SHA256 checkpoints, and RFC 6249 / Metalink mirror discovery) can be found in the `doc/` directory.
+- **Keyboard Shortcuts & Logs:** Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
+
+## 📰 What's New
+
+### v1.0.0 — Initial Release
+
+- **Cross-Platform Support:** Runs across **Windows**, **macOS**, and **Linux** with .NET 11.
+- **Core Engine (`SuperDownload.Core`):** Introduced adaptive micro-chunking (1 MB–64 MB auto / 512 KB–64 MB custom), work stealing, hedged requests, Slow Start + AIMD concurrency control, RFC 8305 Happy Eyeballs multi-IP striping, Winsock direct network binding (Windows), Metalink / RFC 6249 mirror discovery, HMAC-SHA256 resumable checkpoints, single-pass multi-hash verification, and a live async token bucket rate limiter.
+- **Terminal UI (`SuperDownload.ConsoleApp`):** Launched a zero-dependency ANSI TrueColor TUI with row-level diffing, real-time `▁▂▃▄▅▆▇█` sparkline charts, system metrics dashboard, bilingual Error Advisor, inline speed-limit controls, history manager, built-in log viewer, and native Win32 clipboard integration (Windows).
+
+> For full commit history and older versions, check the [Releases page](https://github.com/OwenCoreX/SuperDownload/releases).
