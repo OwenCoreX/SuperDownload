@@ -282,19 +282,37 @@ namespace SuperDownload.ConsoleApp.UI
 
         private void FallbackInputLoop(CancellationToken ct)
         {
+            using IDisposable mouseTracking = EnableVtMouseTracking();
+            var pendingKeys = new System.Collections.Generic.Queue<ConsoleKeyInfo>();
+
             while (!ct.IsCancellationRequested)
             {
                 try
                 {
                     PollWindowResize();
 
-                    if (!Console.KeyAvailable)
+                    ConsoleKeyInfo key;
+                    if (pendingKeys.Count > 0)
                     {
-                        Thread.Sleep(30);
+                        key = pendingKeys.Dequeue();
+                    }
+                    else
+                    {
+                        if (!Console.KeyAvailable)
+                        {
+                            Thread.Sleep(20);
+                            continue;
+                        }
+
+                        key = Console.ReadKey(intercept: true);
+                    }
+
+                    if (TryReadVtMouseEvent(key, pendingKeys, out VtMouseEvent mouseEvt))
+                    {
+                        DispatchVtMouseEvent(mouseEvt);
                         continue;
                     }
 
-                    ConsoleKeyInfo key = Console.ReadKey(intercept: true);
                     var evt = new ConsoleKeyEvent(
                         VirtualKeyCode: (ushort)key.Key,
                         UnicodeChar: key.KeyChar,
@@ -312,6 +330,262 @@ namespace SuperDownload.ConsoleApp.UI
                         Thread.Sleep(40);
                     }
                 }
+            }
+        }
+
+        private void DispatchVtMouseEvent(VtMouseEvent mouseEvt)
+        {
+            switch (mouseEvt.Kind)
+            {
+                case VtMouseEventKind.Wheel:
+                    if (mouseEvt.Delta != 0)
+                    {
+                        MouseWheelScrolled?.Invoke(new ConsoleMouseWheel(mouseEvt.X, mouseEvt.Y, mouseEvt.Delta));
+                    }
+                    break;
+
+                case VtMouseEventKind.LeftClick:
+                    MouseClicked?.Invoke(new ConsoleMouseClick(mouseEvt.X, mouseEvt.Y, IsLeftButton: true));
+                    break;
+
+                case VtMouseEventKind.RightClick:
+                    var rightClick = new ConsoleMouseClick(mouseEvt.X, mouseEvt.Y, IsLeftButton: false);
+                    MouseClicked?.Invoke(rightClick);
+                    MouseRightClicked?.Invoke(rightClick);
+                    break;
+
+                case VtMouseEventKind.LeftDrag:
+                    MouseDragged?.Invoke(new ConsoleMouseClick(mouseEvt.X, mouseEvt.Y, IsLeftButton: true));
+                    break;
+            }
+        }
+
+        internal enum VtMouseEventKind
+        {
+            None = 0,
+            LeftClick = 1,
+            RightClick = 2,
+            LeftDrag = 3,
+            Wheel = 4
+        }
+
+        internal readonly record struct VtMouseEvent(VtMouseEventKind Kind, int X, int Y, int Delta = 0);
+
+        private sealed class VtMouseTrackingScope : IDisposable
+        {
+            private static readonly object MouseModeLock = new();
+            private static int _depth;
+            private int _disposed;
+
+            public static IDisposable Enter()
+            {
+                if (OperatingSystem.IsWindows() || Console.IsInputRedirected || Console.IsOutputRedirected)
+                {
+                    return EmptyDisposable.Instance;
+                }
+
+                lock (MouseModeLock)
+                {
+                    _depth++;
+                    if (_depth == 1)
+                    {
+                        try
+                        {
+                            Console.Write("\x1b[?1000h\x1b[?1002h\x1b[?1006h");
+                        }
+                        catch
+                        {
+                            // Ignore terminals that reject mouse tracking sequences.
+                        }
+                    }
+                }
+
+                return new VtMouseTrackingScope();
+            }
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                {
+                    return;
+                }
+
+                lock (MouseModeLock)
+                {
+                    if (_depth <= 0)
+                    {
+                        return;
+                    }
+
+                    _depth--;
+                    if (_depth == 0)
+                    {
+                        try
+                        {
+                            Console.Write("\x1b[?1006l\x1b[?1002l\x1b[?1000l");
+                        }
+                        catch
+                        {
+                            // Ignore terminal restore errors.
+                        }
+                    }
+                }
+            }
+
+            private sealed class EmptyDisposable : IDisposable
+            {
+                public static readonly EmptyDisposable Instance = new();
+                public void Dispose() { }
+            }
+        }
+
+        /// <summary>
+        /// Enables xterm SGR mouse tracking (press, drag, wheel) on non-Windows terminals using ref-counting.
+        /// 在非 Windows 终端上以引用计数方式启用 xterm SGR 鼠标追踪（点击、拖拽与滚轮）。
+        /// </summary>
+        internal static IDisposable EnableVtMouseTracking() => VtMouseTrackingScope.Enter();
+
+        /// <summary>
+        /// Parses an xterm SGR mouse sequence (<c>ESC [ &lt; b ; x ; y M/m</c>) from <see cref="Console.ReadKey"/>.
+        /// Unrelated keys read while peeking are pushed back into <paramref name="pendingKeys"/>.
+        /// </summary>
+        internal static bool TryReadVtMouseEvent(
+            ConsoleKeyInfo firstKey,
+            System.Collections.Generic.Queue<ConsoleKeyInfo> pendingKeys,
+            out VtMouseEvent mouseEvent)
+        {
+            mouseEvent = default;
+
+            if (firstKey.KeyChar != '\x1b' && firstKey.Key != ConsoleKey.Escape)
+            {
+                return false;
+            }
+
+            // Wait briefly for '[' to distinguish SGR mouse sequence from a real Escape keypress.
+            if (!WaitForNextKey(timeoutMs: 18, out ConsoleKeyInfo bracketKey))
+            {
+                return false;
+            }
+
+            if (bracketKey.KeyChar != '[')
+            {
+                pendingKeys.Enqueue(bracketKey);
+                return false;
+            }
+
+            if (!WaitForNextKey(timeoutMs: 18, out ConsoleKeyInfo ltKey))
+            {
+                pendingKeys.Enqueue(bracketKey);
+                return false;
+            }
+
+            if (ltKey.KeyChar != '<')
+            {
+                pendingKeys.Enqueue(bracketKey);
+                pendingKeys.Enqueue(ltKey);
+                return false;
+            }
+
+            // Read "button;col;row" followed by 'M' (press/motion/wheel) or 'm' (release).
+            var payload = new System.Text.StringBuilder(24);
+            char terminator = '\0';
+            while (payload.Length < 32 && WaitForNextKey(timeoutMs: 20, out ConsoleKeyInfo chKey))
+            {
+                char ch = chKey.KeyChar;
+                if (ch is 'M' or 'm')
+                {
+                    terminator = ch;
+                    break;
+                }
+
+                if ((ch >= '0' && ch <= '9') || ch == ';')
+                {
+                    payload.Append(ch);
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            if (terminator == '\0')
+            {
+                return true; // Consume incomplete sequence safely.
+            }
+
+            string[] parts = payload.ToString().Split(';');
+            if (parts.Length != 3 ||
+                !int.TryParse(parts[0], out int buttonCode) ||
+                !int.TryParse(parts[1], out int col1Based) ||
+                !int.TryParse(parts[2], out int row1Based))
+            {
+                return true;
+            }
+
+            int x = Math.Max(0, col1Based - 1);
+            int y = Math.Max(0, row1Based - 1);
+            bool isRelease = terminator == 'm';
+            bool isMotion = (buttonCode & 32) != 0;
+            bool isWheel = (buttonCode & 64) != 0;
+            int baseButton = buttonCode & 3;
+
+            if (isWheel)
+            {
+                int delta = baseButton switch
+                {
+                    0 => 120,  // wheel up
+                    1 => -120, // wheel down
+                    _ => 0
+                };
+                mouseEvent = new VtMouseEvent(VtMouseEventKind.Wheel, x, y, delta);
+                return true;
+            }
+
+            if (!isRelease && !isMotion)
+            {
+                if (baseButton == 0)
+                {
+                    mouseEvent = new VtMouseEvent(VtMouseEventKind.LeftClick, x, y);
+                }
+                else if (baseButton == 2)
+                {
+                    mouseEvent = new VtMouseEvent(VtMouseEventKind.RightClick, x, y);
+                }
+            }
+            else if (!isRelease && isMotion && baseButton == 0)
+            {
+                mouseEvent = new VtMouseEvent(VtMouseEventKind.LeftDrag, x, y);
+            }
+
+            return true;
+        }
+
+        private static bool WaitForNextKey(int timeoutMs, out ConsoleKeyInfo key)
+        {
+            long deadline = Environment.TickCount64 + timeoutMs;
+            while (true)
+            {
+                try
+                {
+                    if (Console.KeyAvailable)
+                    {
+                        key = Console.ReadKey(intercept: true);
+                        return true;
+                    }
+                }
+                catch
+                {
+                    key = default;
+                    return false;
+                }
+
+                if (Environment.TickCount64 >= deadline)
+                {
+                    key = default;
+                    return false;
+                }
+
+                Thread.Sleep(2);
             }
         }
 

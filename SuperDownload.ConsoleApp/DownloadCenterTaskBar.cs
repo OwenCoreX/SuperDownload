@@ -450,11 +450,60 @@ namespace SuperDownload.ConsoleApp
             RenderTaskBar();
             PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
 
+            using IDisposable mouseTracking = ConsoleInput.EnableVtMouseTracking();
+            var pendingKeys = new Queue<ConsoleKeyInfo>();
+
             try
             {
                 while (true)
                 {
-                    ConsoleKeyInfo key = Console.ReadKey(intercept: true);
+                    ConsoleKeyInfo key;
+                    if (pendingKeys.Count > 0)
+                    {
+                        key = pendingKeys.Dequeue();
+                    }
+                    else
+                    {
+                        if (!Console.KeyAvailable)
+                        {
+                            CheckWindowResize(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                            Thread.Sleep(20);
+                            continue;
+                        }
+
+                        key = Console.ReadKey(intercept: true);
+                    }
+
+                    if (ConsoleInput.TryReadVtMouseEvent(key, pendingKeys, out ConsoleInput.VtMouseEvent mouseEvt))
+                    {
+                        if (mouseEvt.Kind == ConsoleInput.VtMouseEventKind.LeftClick &&
+                            TryHitTest(mouseEvt.X, mouseEvt.Y, out DownloadCenterAction clickedAction))
+                        {
+                            if (clickedAction == DownloadCenterAction.Paste)
+                            {
+                                if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                {
+                                    RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                                }
+
+                                continue;
+                            }
+
+                            ClearTaskBar();
+                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                            return new DownloadCenterPromptResult(clickedAction);
+                        }
+
+                        if (mouseEvt.Kind == ConsoleInput.VtMouseEventKind.RightClick)
+                        {
+                            if (TryInsertClipboardText(buffer, ref cursorIndex))
+                            {
+                                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                            }
+                        }
+
+                        continue;
+                    }
 
                     if ((key.Modifiers & ConsoleModifiers.Alt) != 0 && key.Key == ConsoleKey.A)
                     {
