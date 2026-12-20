@@ -268,9 +268,9 @@ namespace SuperDownload.ConsoleApp.Localization
                     ? $"HTTP {(int)dex.StatusCode.Value} ({dex.StatusCode.Value}) | "
                     : string.Empty;
                 return T(
-                    $"Download failed [{dex.Category}] {httpPart}{dex.Message}",
-                    $"下载失败 [{dex.Category}] {httpPart}{dex.Message}",
-                    $"下載失敗 [{dex.Category}] {httpPart}{dex.Message}");
+                    $"Download failed [{dex.Category}] {httpPart}{FormatExceptionMessage(dex)}",
+                    $"下载失败 [{dex.Category}] {httpPart}{FormatExceptionMessage(dex)}",
+                    $"下載失敗 [{dex.Category}] {httpPart}{FormatExceptionMessage(dex)}");
             }
 
             if (ex is System.Net.Http.HttpRequestException hre)
@@ -279,15 +279,15 @@ namespace SuperDownload.ConsoleApp.Localization
                     ? $"HTTP {(int)hre.StatusCode.Value} ({hre.StatusCode.Value}) | "
                     : string.Empty;
                 return T(
-                    $"HTTP request failed {httpPart}{hre.Message}",
-                    $"网络请求失败 {httpPart}{hre.Message}",
-                    $"網路請求失敗 {httpPart}{hre.Message}");
+                    $"HTTP request failed {httpPart}{FormatExceptionMessage(hre)}",
+                    $"网络请求失败 {httpPart}{FormatExceptionMessage(hre)}",
+                    $"網路請求失敗 {httpPart}{FormatExceptionMessage(hre)}");
             }
 
             return T(
-                $"Download failed [{ex.GetType().Name}] {ex.Message}",
-                $"下载失败 [{ex.GetType().Name}] {ex.Message}",
-                $"下載失敗 [{ex.GetType().Name}] {ex.Message}");
+                $"Download failed [{ex.GetType().Name}] {FormatExceptionMessage(ex)}",
+                $"下载失败 [{ex.GetType().Name}] {FormatExceptionMessage(ex)}",
+                $"下載失敗 [{ex.GetType().Name}] {FormatExceptionMessage(ex)}");
         }
 
         public string LabelUrl => T("Url", "下载地址", "下載網址");

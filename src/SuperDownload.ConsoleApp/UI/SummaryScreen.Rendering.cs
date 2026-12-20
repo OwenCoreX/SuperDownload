@@ -677,7 +677,7 @@ namespace SuperDownload.ConsoleApp.UI
                     ? $"[#{diag.ChunkIndex.Value}] "
                     : string.Empty;
 
-                string body = $"{context}{chunkPart}{diag.Message}";
+                string body = $"{context}{chunkPart}{strings.FormatDiagnosticMessage(diag)}";
                 int prefixWidth = TextWidth.Measure(timeStr) + TextWidth.Measure(badge);
                 int bodyWidth = Math.Max(12, width - prefixWidth);
                 IReadOnlyList<string> wrapped = TextWidth.Wrap(body, bodyWidth);

@@ -35,7 +35,7 @@ namespace SuperDownload.ConsoleApp.UI
             ArgumentNullException.ThrowIfNull(strings);
 
             Exception primary = UnwrapPrimaryException(ex);
-            string rawMessage = BuildFullExceptionChain(ex);
+            string rawMessage = BuildFullExceptionChain(ex, strings);
             int? statusCode = ExtractStatusCode(primary) ?? ExtractStatusCode(ex);
             DownloadErrorCategory? category = ExtractCategory(primary) ?? ExtractCategory(ex);
 
@@ -123,11 +123,16 @@ namespace SuperDownload.ConsoleApp.UI
             ArgumentNullException.ThrowIfNull(strings);
 
             int? statusCode = probe.HttpStatusCodeInt > 0 ? probe.HttpStatusCodeInt : null;
-            string rawMessage = !string.IsNullOrWhiteSpace(probe.ErrorMessage)
-                ? probe.ErrorMessage
-                : (statusCode.HasValue
-                    ? $"HTTP {statusCode.Value} ({probe.HttpStatusCode})"
-                    : "HEAD/GET probe failed without a detailed error message.");
+            string rawMessage = probe.Exception != null
+                ? strings.FormatExceptionMessage(probe.Exception)
+                : !string.IsNullOrWhiteSpace(probe.ErrorMessage)
+                    ? strings.LocalizeKnownCoreMessage(probe.ErrorMessage)
+                    : (statusCode.HasValue
+                        ? $"HTTP {statusCode.Value} ({probe.HttpStatusCode})"
+                        : strings.T(
+                            "HEAD/GET probe failed without a detailed error message.",
+                            "HEAD/GET 探测失败，且未返回详细错误信息。",
+                            "HEAD/GET 探測失敗，且未傳回詳細錯誤訊息。"));
 
             if (probe.ErrorCategory == DownloadErrorCategory.TlsCertificateError || LooksLikeTlsError(rawMessage))
             {
@@ -337,15 +342,15 @@ namespace SuperDownload.ConsoleApp.UI
             return current;
         }
 
-        private static string BuildFullExceptionChain(Exception ex)
+        private static string BuildFullExceptionChain(Exception ex, ConsoleStrings strings)
         {
             var sb = new StringBuilder();
             var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
-            AppendExceptionChain(sb, ex, seen);
+            AppendExceptionChain(sb, ex, seen, strings);
             return sb.ToString();
         }
 
-        private static void AppendExceptionChain(StringBuilder sb, Exception? ex, HashSet<Exception> seen)
+        private static void AppendExceptionChain(StringBuilder sb, Exception? ex, HashSet<Exception> seen, ConsoleStrings strings)
         {
             while (ex != null && seen.Add(ex))
             {
@@ -356,10 +361,10 @@ namespace SuperDownload.ConsoleApp.UI
                         sb.Append(" -> ");
                     }
 
-                    sb.Append($"[{ex.GetType().Name}] {ex.Message}");
+                    sb.Append($"[{ex.GetType().Name}] {strings.FormatExceptionMessage(ex)}");
                     foreach (Exception inner in agg.InnerExceptions)
                     {
-                        AppendExceptionChain(sb, inner, seen);
+                        AppendExceptionChain(sb, inner, seen, strings);
                     }
 
                     return;
@@ -370,7 +375,7 @@ namespace SuperDownload.ConsoleApp.UI
                     sb.Append(" -> ");
                 }
 
-                sb.Append($"[{ex.GetType().Name}] {ex.Message}");
+                sb.Append($"[{ex.GetType().Name}] {strings.FormatExceptionMessage(ex)}");
                 ex = ex.InnerException;
             }
         }

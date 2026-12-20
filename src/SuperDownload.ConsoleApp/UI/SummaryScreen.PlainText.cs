@@ -94,7 +94,7 @@ namespace SuperDownload.ConsoleApp.UI
                 foreach (DiagnosticEvent diag in issues)
                 {
                     string badge = diag.Severity == DiagnosticSeverity.Error ? "[ERR]" : "[WRN]";
-                    Console.WriteLine($"  {diag.Time.ToLocalTime():HH:mm:ss} {badge} {diag.Message}");
+                    Console.WriteLine($"  {diag.Time.ToLocalTime():HH:mm:ss} {badge} {strings.FormatDiagnosticMessage(diag)}");
                 }
             }
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 
 namespace SuperDownload.Core.Models
 {
@@ -94,7 +95,28 @@ namespace SuperDownload.Core.Models
         /// Custom User-Agent request header string.
         /// 自定义请求头中的 User-Agent 字符串。
         /// </summary>
-        public string UserAgent { get; init; } = "SuperDownload-dev/1.0";
+        public string UserAgent { get; init; } = GetDefaultUserAgent();
+
+        /// <summary>
+        /// Returns a mainstream Chrome User-Agent string matching the current operating system.
+        /// 根据当前操作系统返回配套的主流桌面浏览器（Chrome）User-Agent 字符串。
+        /// </summary>
+        public static string GetDefaultUserAgent()
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                return RuntimeInformation.OSArchitecture == Architecture.Arm64
+                    ? "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+                    : "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+            }
+
+            return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+        }
 
         /// <summary>
         /// Proxy routing mode: System (default), Direct (bypasses system proxy &amp; Clash TUN), or Custom.

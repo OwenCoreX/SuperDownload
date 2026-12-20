@@ -51,6 +51,7 @@ public class HttpHeadRequestItem
     public int HttpStatusCodeInt => (int)HttpStatusCode;
     public DownloadErrorCategory? ErrorCategory { get; init; }
     public string? ErrorMessage { get; init; }
+    public Exception? Exception { get; init; }
 
     public string? HttpHeadersString { get; init; }
     public string? RequestHeadersString { get; init; }

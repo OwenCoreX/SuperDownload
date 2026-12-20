@@ -202,17 +202,22 @@ public partial class Program
                 _ => ("INF", UIColors.Green, ConsoleColor.Green, UIColors.White, ConsoleColor.White)
             };
 
+            string localizedMessage = strings.FormatDiagnosticMessage(evt);
             string extra = string.Empty;
             if (evt.HttpStatusCode.HasValue)
             {
                 extra += $" [HTTP {evt.HttpStatusCode.Value}]";
             }
-            if (evt.ChunkIndex.HasValue)
+            if (evt.ChunkIndex.HasValue &&
+                !localizedMessage.Contains($"#{evt.ChunkIndex.Value}", StringComparison.Ordinal))
             {
-                extra += $" [Chunk #{evt.ChunkIndex.Value}]";
+                extra += strings.T(
+                    $" [Chunk #{evt.ChunkIndex.Value}]",
+                    $" [分块 #{evt.ChunkIndex.Value}]",
+                    $" [分塊 #{evt.ChunkIndex.Value}]");
             }
 
-            string body = $"{evt.Message}{extra}";
+            string body = $"{localizedMessage}{extra}";
             string plain = $"[{ts}] [{tag}] [Diag] {body}";
 
             LogLevel logLevel = evt.Severity switch
@@ -250,7 +255,7 @@ public partial class Program
                 string topSuggestion = diagAdvice.Suggestions.Count > 0
                     ? diagAdvice.Suggestions[0]
                     : diagAdvice.Title;
-                string hintTag = strings.IsZhCn ? "建议" : "TIP";
+                string hintTag = strings.T("TIP", "建议", "建議");
                 string hintBody = $"{diagAdvice.Title} -> {topSuggestion}";
                 string hintPlain = $"[{ts}] [{hintTag}] [Diag] {hintBody}";
                 ColoredSegment[] hintSegs =

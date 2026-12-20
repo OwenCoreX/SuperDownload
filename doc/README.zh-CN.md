@@ -136,6 +136,12 @@ dotnet run --project SuperDownload.ConsoleApp -c Release
 
 ## 📰 更新日志
 
+### v1.0.1 — 默认 User-Agent 与三语本地化修复
+
+- **按操作系统自动匹配的浏览器 User-Agent：** 新增 `DownloadOption.GetDefaultUserAgent()`，自动检测当前操作系统（Windows、macOS 或 Linux x86_64/aarch64）并加载配套的主流 Chrome `User-Agent` 请求头，提升对限制自定义下载器标识的服务器与镜像站点的兼容性。
+- **错误与日志三语补全（`en-US` / `zh-CN` / `zh-TW`）：** 补齐错误诊断顾问（Error Advisor）、HTTP 状态码说明、排查建议与诊断提示标签的繁体中文（`zh-TW`）译文，避免部分语言回退显示其他语言文本。
+- **系统异常与核心诊断日志本地化：** 新增对 `SocketException`、磁盘空间不足等系统级异常以及核心引擎诊断日志（分块重试、空闲超时、对冲竞速、慢连接驱逐、HTTPS 降级）的三语格式化输出，避免界面语言与日志/错误信息语言混杂，并修复诊断日志中 `[Chunk #N]` 标签重复显示的问题。
+
 ### v1.0.0 — 首次发布
 
 - **跨平台支持：** 基于 .NET 11，支持 **Windows**、**macOS** 与 **Linux**。

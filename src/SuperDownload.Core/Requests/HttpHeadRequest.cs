@@ -133,6 +133,7 @@ namespace SuperDownload.Core.Requests
                     IsSuccess = false,
                     ErrorCategory = category,
                     ErrorMessage = exception.Message,
+                    Exception = exception,
                     RedirectHops = redirectHops,
                     HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };

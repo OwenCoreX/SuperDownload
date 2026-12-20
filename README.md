@@ -1,4 +1,4 @@
-﻿<h1 align="center">
+<h1 align="center">
   <span>SuperDownload</span>
 </h1>
 
@@ -130,6 +130,12 @@ dotnet run --project SuperDownload.ConsoleApp -c Release
 - **Keyboard Shortcuts & Logs:** Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
 
 ## 📰 What's New
+
+### v1.0.1 — User-Agent & Localization Fixes
+
+- **OS-Aware Browser User-Agent:** Added `DownloadOption.GetDefaultUserAgent()` to automatically detect the host OS (Windows, macOS, or Linux x86_64/aarch64) and select the matching mainstream Chrome `User-Agent` header for better compatibility with servers and mirrors that restrict custom downloaders.
+- **Trilingual Error & Log Localization (`en-US` / `zh-CN` / `zh-TW`):** Completed Traditional Chinese (`zh-TW`) translations across Error Advisor, HTTP status descriptions, diagnostic tips, and runtime log events so no language falls back to another.
+- **OS & Core Diagnostic Message Localization:** Added localized formatting for `SocketException` / disk-full OS errors and core engine diagnostic logs (chunk retries, read idle timeouts, hedged races, straggler evictions, and HTTPS downgrades) to prevent mismatched language output in the TUI, and removed duplicate `[Chunk #N]` tags in diagnostic log lines.
 
 ### v1.0.0 — Initial Release
 

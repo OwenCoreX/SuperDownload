@@ -315,7 +315,7 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public bool FlushToDiskWhenCompleted { get; set; } = true;
 
-        public string UserAgent { get; set; } = "SuperDownload-dev/1.0";
+        public string UserAgent { get; set; } = DownloadOption.GetDefaultUserAgent();
 
         public string ProxyMode { get; set; } = "system";
 
