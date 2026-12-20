@@ -809,49 +809,104 @@ public class Program
             ?? SaveDirectoryResolver.Resolve(settings.SaveDirectory);
 
         ConsoleAppSettings effectiveSettings = settings;
+        List<string> activeMirrors = [];
+        List<string> compatibleMirrors = [];
         ExpectedHashInfo? manualExpectedHash = null;
+        ExpectedHashInfo? activeExpectedHash = info.ExpectedHash;
 
         if (isInteractive)
         {
-            var resumeProbe = new HttpHeadRequestItem
-            {
-                Url = info.Url,
-                FinalUrl = info.Url,
-                FileName = info.FileName,
-                ContentLength = info.TotalBytes > 0 ? info.TotalBytes : null,
-                SupportsRange = true,
-                IsDownloadable = true,
-                IsSuccess = true,
-                HttpStatusCode = HttpStatusCode.OK
-            };
-
-            ConfirmResult confirm = ConfirmScreen.Show(
-                probe: resumeProbe,
-                saveDirectory: saveDirectory,
-                initialFileName: info.FileName,
-                settings: effectiveSettings,
-                strings: strings,
-                readOnlyFileName: true,
-                resumeProgressPercent: info.ProgressPercentage,
-                estimatedChunkCount: 0);
-
-            if (confirm.Action == ConfirmAction.Cancel)
+            while (true)
             {
                 ClearConsoleSafe();
-                return SessionFlowOutcome.ReturnHome;
-            }
+                WriteProbingNotice(info.Url, strings);
 
-            effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirm);
-            manualExpectedHash = confirm.ExpectedHashOverride;
+                HttpHeadRequestItem liveProbe = await ProbeUrlAsync(info.Url, effectiveSettings);
+                HttpHeadRequestItem resumeProbe = BuildResumeConfirmProbe(info, liveProbe);
+
+                if (resumeProbe.IsSuccess && activeMirrors.Count > 0)
+                {
+                    compatibleMirrors = await ProbeCompatibleMirrorsAsync(activeMirrors, resumeProbe, effectiveSettings);
+                }
+                else
+                {
+                    compatibleMirrors = [];
+                }
+
+                activeExpectedHash = manualExpectedHash ?? info.ExpectedHash ?? resumeProbe.DetectedExpectedHash;
+                int estimatedChunks = info.ChunkCount > 0
+                    ? info.ChunkCount
+                    : EstimateChunkCount(resumeProbe, effectiveSettings);
+
+                ConfirmResult confirm = ConfirmScreen.Show(
+                    probe: resumeProbe,
+                    saveDirectory: saveDirectory,
+                    initialFileName: info.FileName,
+                    settings: effectiveSettings,
+                    strings: strings,
+                    readOnlyFileName: true,
+                    resumeProgressPercent: info.ProgressPercentage,
+                    estimatedChunkCount: estimatedChunks,
+                    initialMirrors: activeMirrors,
+                    compatibleMirrorCount: compatibleMirrors.Count,
+                    initialExpectedHash: activeExpectedHash);
+
+                if (confirm.Action == ConfirmAction.Cancel)
+                {
+                    ClearConsoleSafe();
+                    return SessionFlowOutcome.ReturnHome;
+                }
+
+                effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirm);
+
+                if (confirm.MirrorUrlsOverride != null)
+                {
+                    activeMirrors = [.. confirm.MirrorUrlsOverride];
+                }
+
+                if (confirm.ExpectedHashOverride != null)
+                {
+                    manualExpectedHash = confirm.ExpectedHashOverride;
+                    activeExpectedHash = manualExpectedHash;
+                    try
+                    {
+                        DownloadCheckpointManager.UpdateExpectedHash(info.CheckpointFilePath, manualExpectedHash);
+                    }
+                    catch
+                    {
+                        // Best-effort immediate persistence; PrepareResumeTaskAsync will validate the checkpoint on start.
+                    }
+                }
+
+                if (confirm.Action == ConfirmAction.Retry)
+                {
+                    continue;
+                }
+
+                break;
+            }
         }
 
         SessionFlowOutcome outcome = await RunDownloadSessionAsync(
             prepareTaskAsync: async (service, ct) =>
             {
                 DownloadTask restored = await service.PrepareResumeTaskAsync(info.CheckpointFilePath, ct);
-                if (manualExpectedHash != null)
+
+                if (compatibleMirrors.Count > 0)
                 {
-                    restored.ExpectedHash = manualExpectedHash;
+                    foreach (string mirrorUrl in compatibleMirrors)
+                    {
+                        if (!restored.MirrorUrls.Contains(mirrorUrl, StringComparer.Ordinal))
+                        {
+                            restored.MirrorUrls.Add(mirrorUrl);
+                        }
+                    }
+                }
+
+                ExpectedHashInfo? finalExpectedHash = activeExpectedHash ?? restored.ExpectedHash;
+                if (finalExpectedHash != null)
+                {
+                    restored.ExpectedHash = finalExpectedHash;
                 }
 
                 return (restored, null, null);
@@ -873,6 +928,69 @@ public class Program
         }
 
         return outcome;
+    }
+
+    private static HttpHeadRequestItem BuildResumeConfirmProbe(
+        IncompleteDownloadInfo info,
+        HttpHeadRequestItem liveProbe)
+    {
+        DateTimeOffset? fallbackLastModified = info.LastModifiedUtc.HasValue && info.LastModifiedUtc.Value != default
+            ? new DateTimeOffset(DateTime.SpecifyKind(info.LastModifiedUtc.Value, DateTimeKind.Utc))
+            : null;
+
+        if (!liveProbe.IsSuccess)
+        {
+            return new HttpHeadRequestItem
+            {
+                Url = info.Url,
+                FinalUrl = info.Url,
+                FileName = info.FileName,
+                MimeType = !string.IsNullOrWhiteSpace(info.MimeType) ? info.MimeType : null,
+                ETag = !string.IsNullOrWhiteSpace(info.Etag) ? info.Etag : null,
+                LastModified = fallbackLastModified,
+                ContentLength = info.TotalBytes > 0 ? info.TotalBytes : null,
+                SupportsRange = info.SupportsRange,
+                DetectedExpectedHash = info.ExpectedHash,
+                IsDownloadable = true,
+                IsSuccess = true,
+                HttpStatusCode = liveProbe.HttpStatusCode,
+                ErrorMessage = liveProbe.ErrorMessage
+            };
+        }
+
+        return new HttpHeadRequestItem
+        {
+            Url = !string.IsNullOrWhiteSpace(liveProbe.Url) ? liveProbe.Url : info.Url,
+            FinalUrl = !string.IsNullOrWhiteSpace(liveProbe.FinalUrl) ? liveProbe.FinalUrl : info.Url,
+            IsDownloadable = liveProbe.IsDownloadable,
+            MimeType = !string.IsNullOrWhiteSpace(liveProbe.MimeType) ? liveProbe.MimeType : info.MimeType,
+            FileName = !string.IsNullOrWhiteSpace(info.FileName) ? info.FileName : liveProbe.FileName,
+            ContentLength = liveProbe.ContentLength is > 0
+                ? liveProbe.ContentLength
+                : (info.TotalBytes > 0 ? info.TotalBytes : null),
+            SupportsRange = liveProbe.SupportsRange || info.SupportsRange,
+            ETag = !string.IsNullOrWhiteSpace(liveProbe.ETag) ? liveProbe.ETag : info.Etag,
+            LastModified = liveProbe.LastModified ?? fallbackLastModified,
+            ContentMd5 = liveProbe.ContentMd5,
+            DigestHeader = liveProbe.DigestHeader,
+            ReprDigestHeader = liveProbe.ReprDigestHeader,
+            CosMetaMd5 = liveProbe.CosMetaMd5,
+            OssMetaMd5 = liveProbe.OssMetaMd5,
+            DetectedExpectedHash = info.ExpectedHash ?? liveProbe.DetectedExpectedHash,
+            DetectedMirrorUrls = liveProbe.DetectedMirrorUrls,
+            RemoteIp = liveProbe.RemoteIp,
+            ServerLocation = liveProbe.ServerLocation,
+            IsSuccess = true,
+            HttpStatusCode = liveProbe.HttpStatusCode,
+            ErrorCategory = liveProbe.ErrorCategory,
+            ErrorMessage = liveProbe.ErrorMessage,
+            HttpHeadersString = liveProbe.HttpHeadersString,
+            RequestHeadersString = liveProbe.RequestHeadersString,
+            HttpVersion = liveProbe.HttpVersion,
+            RedirectHops = liveProbe.RedirectHops,
+            HasHttpsToHttpDowngrade = liveProbe.HasHttpsToHttpDowngrade,
+            HttpRawResponseMessage = liveProbe.HttpRawResponseMessage
+        };
     }
 
     private static async Task<HttpHeadRequestItem> ProbeUrlAsync(string url, ConsoleAppSettings settings)
@@ -1094,6 +1212,7 @@ public class Program
         ILogger appLogger = loggerFactory.CreateLogger("Download");
         ILogger stateLogger = loggerFactory.CreateLogger("State");
         ILogger stealLogger = loggerFactory.CreateLogger("WorkSteal");
+        ILogger hedgeLogger = loggerFactory.CreateLogger("Hedge");
 
         DownloadOption option = settings.ToDownloadOption();
         await using IDownloadService downloadService = new DownloadService(option, loggerFactory: loggerFactory);
@@ -1376,13 +1495,12 @@ public class Program
                 steal.VictimChunkIndex,
                 steal.StolenChunkIndex);
 
-            stealLogger.LogWarning("{Message}", message);
+            stealLogger.LogDebug("{Message}", message);
             RefreshStatusBar();
         };
 
         downloadService.HedgedRequestWon += (sender, hedge) =>
         {
-            string ts = DateTime.Now.ToString("HH:mm:ss");
             string readableSize = FileHelper.ToReadableFileSize(hedge.BytesDownloaded);
             string body = strings.FormatHedgedRequestWonBody(
                 hedge.WinnerWorkerId,
@@ -1390,22 +1508,8 @@ public class Program
                 hedge.ChunkIndex,
                 readableSize,
                 hedge.Elapsed);
-            string plain = $"[{ts}] [INF] [Hedge] {body}";
 
-            fileLogger.Write(LogLevel.Information, "Hedge", body);
-
-            ColoredSegment[] segs =
-            [
-                new ColoredSegment($"[{ts}] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                new ColoredSegment("INF", Fg: UIColors.BrightGreen, Bold: true, FallbackFg: ConsoleColor.Green),
-                new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                new ColoredSegment("[", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                new ColoredSegment("Hedge", Fg: UIColors.Cyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
-                new ColoredSegment("] ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
-                new ColoredSegment(body, Fg: UIColors.BrightGreen, FallbackFg: ConsoleColor.Green)
-            ];
-            screen.AppendLog(segs, plain);
+            hedgeLogger.LogDebug("{Message}", body);
             RefreshStatusBar();
         };
 

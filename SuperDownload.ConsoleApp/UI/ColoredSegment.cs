@@ -35,6 +35,7 @@ namespace SuperDownload.ConsoleApp.UI
         public static readonly Rgb HtopBlack = new(0, 0, 0);
         public static readonly Rgb PerfPurpleBg = new(88, 28, 135);
         public static readonly Rgb Green = new(34, 197, 94);
+        public static readonly Rgb DarkGreen = new(21, 128, 61);
         public static readonly Rgb BrightGreen = new(0, 230, 118);
         public static readonly Rgb Cyan = new(6, 182, 212);
         public static readonly Rgb Blue = new(59, 130, 246);

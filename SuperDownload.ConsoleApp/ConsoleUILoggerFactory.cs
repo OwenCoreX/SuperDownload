@@ -33,7 +33,11 @@ namespace SuperDownload.ConsoleApp
             bool isCoreCategory = categoryName.StartsWith("SuperDownload.Core.", StringComparison.Ordinal);
             int lastDot = categoryName.LastIndexOf('.');
             string shortName = lastDot >= 0 ? categoryName[(lastDot + 1)..] : categoryName;
-            LogLevel effectiveMinLevel = isCoreCategory ? _coreMinLevel : _appMinLevel;
+            LogLevel effectiveMinLevel = isCoreCategory
+                ? _coreMinLevel
+                : shortName is "WorkSteal" or "Hedge"
+                    ? LogLevel.Debug
+                    : _appMinLevel;
 
             return new LogSinkLogger(_logSink, shortName, effectiveMinLevel, _fileLogger);
         }
@@ -88,11 +92,27 @@ namespace SuperDownload.ConsoleApp
 
                 (Rgb catRgb, ConsoleColor catFallback) = categoryName switch
                 {
-                    "WorkSteal" => (UIColors.Yellow, ConsoleColor.Yellow),
+                    "WorkSteal" => (UIColors.Green, ConsoleColor.Green),
+                    "Hedge" => (UIColors.DarkGreen, ConsoleColor.DarkGreen),
                     "State" => (UIColors.Cyan, ConsoleColor.Cyan),
                     "Progress" => (UIColors.HtopCyan, ConsoleColor.DarkCyan),
                     _ => (UIColors.HtopCyan, ConsoleColor.DarkCyan)
                 };
+
+                if (logLevel == LogLevel.Debug && categoryName == "WorkSteal")
+                {
+                    levelRgb = UIColors.Green;
+                    levelFallback = ConsoleColor.Green;
+                    bodyRgb = UIColors.Green;
+                    bodyFallback = ConsoleColor.Green;
+                }
+                else if (logLevel == LogLevel.Debug && categoryName == "Hedge")
+                {
+                    levelRgb = UIColors.DarkGreen;
+                    levelFallback = ConsoleColor.DarkGreen;
+                    bodyRgb = UIColors.DarkGreen;
+                    bodyFallback = ConsoleColor.DarkGreen;
+                }
 
                 string body = exception != null && !message.Contains(exception.Message, StringComparison.Ordinal)
                     ? $"{message} ({exception.Message})"

@@ -30,6 +30,12 @@ namespace SuperDownload.Core.Persistence
         public DateTime UpdatedAtUtc { get; init; }
         public bool IsIntegrityValid { get; init; }
         public string? ValidationError { get; init; }
+        public string? MimeType { get; init; }
+        public string? Etag { get; init; }
+        public DateTime? LastModifiedUtc { get; init; }
+        public bool SupportsRange { get; init; }
+        public int ChunkCount { get; init; }
+        public ExpectedHashInfo? ExpectedHash { get; init; }
     }
 
     /// <summary>
@@ -56,6 +62,9 @@ namespace SuperDownload.Core.Persistence
         public DateTime CreatedAtUtc { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
         public List<ChunkCheckpointRecord> Chunks { get; set; } = [];
+        public string? ExpectedHashAlgorithm { get; set; }
+        public string? ExpectedHashValue { get; set; }
+        public string? ExpectedHashSource { get; set; }
         public string IntegritySignature { get; set; } = string.Empty;
     }
 
@@ -103,7 +112,7 @@ namespace SuperDownload.Core.Persistence
             List<Chunk> chunks = task.GetChunksSnapshot();
             var record = new DownloadCheckpointRecord
             {
-                FormatVersion = 1,
+                FormatVersion = 2,
                 TaskId = task.Id,
                 Url = task.Url,
                 FileName = task.FileName,
@@ -132,12 +141,38 @@ namespace SuperDownload.Core.Persistence
                     DownloadedBytes = c.DownloadedBytes,
                     State = c.IsCompleted ? ChunkState.Completed : ChunkState.Pending,
                     ETag = c.ETag
-                }).ToList()
+                }).ToList(),
+                ExpectedHashAlgorithm = task.ExpectedHash?.Algorithm,
+                ExpectedHashValue = task.ExpectedHash?.HexValue,
+                ExpectedHashSource = task.ExpectedHash?.Source
             };
 
+            WriteSignedRecord(record, task.CheckpointFilePath);
+        }
+
+        /// <summary>
+        /// Updates only the persisted expected hash metadata in an existing verified checkpoint JSON file.
+        /// 仅更新已校验断点续传 JSON 文件中持久化的预期哈希信息并重新签名落盘。
+        /// </summary>
+        public static void UpdateExpectedHash(string checkpointFilePath, ExpectedHashInfo? expectedHash)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(checkpointFilePath);
+
+            DownloadCheckpointRecord record = ReadAndVerifyRecord(checkpointFilePath);
+            record.FormatVersion = 2;
+            record.ExpectedHashAlgorithm = expectedHash?.Algorithm;
+            record.ExpectedHashValue = expectedHash?.HexValue;
+            record.ExpectedHashSource = expectedHash?.Source;
+            record.UpdatedAtUtc = DateTime.UtcNow;
+
+            WriteSignedRecord(record, checkpointFilePath);
+        }
+
+        private static void WriteSignedRecord(DownloadCheckpointRecord record, string checkpointFilePath)
+        {
             record.IntegritySignature = ComputeSignature(record);
 
-            string checkpointPath = Path.GetFullPath(task.CheckpointFilePath);
+            string checkpointPath = Path.GetFullPath(checkpointFilePath);
             string tempJsonPath = $"{checkpointPath}.tmp";
 
             lock (SaveLock)
@@ -237,7 +272,8 @@ namespace SuperDownload.Core.Persistence
                 LastChunkSize = record.LastChunkSize,
                 UsedMultiThread = record.UsedMultiThread,
                 IsResumedTask = true,
-                AccumulatedElapsedMilliseconds = record.AccumulatedElapsedMilliseconds
+                AccumulatedElapsedMilliseconds = record.AccumulatedElapsedMilliseconds,
+                ExpectedHash = BuildExpectedHashInfo(record)
             };
 
             return task;
@@ -341,7 +377,13 @@ namespace SuperDownload.Core.Persistence
                     ? parsed.UpdatedAtUtc
                     : File.GetLastWriteTimeUtc(checkpointPath),
                 IsIntegrityValid = validationError == null,
-                ValidationError = validationError
+                ValidationError = validationError,
+                MimeType = parsed.MimeType,
+                Etag = parsed.Etag,
+                LastModifiedUtc = parsed.LastModifiedUtc != default ? parsed.LastModifiedUtc : null,
+                SupportsRange = parsed.SupportsRange,
+                ChunkCount = parsed.Chunks?.Count ?? 0,
+                ExpectedHash = BuildExpectedHashInfo(parsed)
             };
         }
 
@@ -377,7 +419,7 @@ namespace SuperDownload.Core.Persistence
 
         private static string? ValidateRecord(DownloadCheckpointRecord record, string checkpointPath)
         {
-            if (record.FormatVersion != 1)
+            if (record.FormatVersion is not (1 or 2))
             {
                 return $"Unsupported checkpoint format version: {record.FormatVersion}.";
             }
@@ -502,9 +544,34 @@ namespace SuperDownload.Core.Persistence
                 }
             }
 
+            if (record.FormatVersion >= 2)
+            {
+                sb.Append("expectedHash=")
+                  .Append(record.ExpectedHashAlgorithm ?? string.Empty).Append('|')
+                  .Append(record.ExpectedHashValue ?? string.Empty).Append('|')
+                  .Append(record.ExpectedHashSource ?? string.Empty).Append('\n');
+            }
+
             byte[] payloadBytes = Encoding.UTF8.GetBytes(sb.ToString());
             byte[] mac = HMACSHA256.HashData(IntegrityKey, payloadBytes);
             return Convert.ToHexStringLower(mac);
+        }
+
+        private static ExpectedHashInfo? BuildExpectedHashInfo(DownloadCheckpointRecord record)
+        {
+            if (string.IsNullOrWhiteSpace(record.ExpectedHashAlgorithm) ||
+                string.IsNullOrWhiteSpace(record.ExpectedHashValue))
+            {
+                return null;
+            }
+
+            string source = string.IsNullOrWhiteSpace(record.ExpectedHashSource)
+                ? "User"
+                : record.ExpectedHashSource;
+            return new ExpectedHashInfo(
+                record.ExpectedHashAlgorithm.Trim(),
+                record.ExpectedHashValue.Trim().ToLowerInvariant(),
+                source);
         }
 
         private static bool FixedTimeHexEquals(string left, string right)
