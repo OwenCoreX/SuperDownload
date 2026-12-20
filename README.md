@@ -100,15 +100,6 @@ dotnet run --project SuperDownload.ConsoleApp -c Release
 ```
 
 ## 📚 Documentation
-Quick Start & CLI Options: Launch SuperDownload.ConsoleApp directly to enter the interactive htop-style TUI, or pass --help to inspect supported command-line arguments.
-
-Configuration (.jsonc): Tune adaptive micro-chunk bounds (512 KB – 64 MB), rate limits, direct network binding (Windows), and UI language (English / 简体中文) via your local configuration file.
-
-Architecture Deep Dive: Detailed guides covering SuperDownload.Core (AIMD concurrency control, RFC 8305 dual-stack connector, HMAC-SHA256 checkpoints, and RFC 6249 / Metalink mirror discovery) can be found in the doc/ directory.
-
-Keyboard Shortcuts & Logs: Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
-
-## 📚 Documentation
 
 - **Quick Start & CLI Options:** Launch `SuperDownload.ConsoleApp` directly to enter the interactive htop-style TUI, or pass `--help` to inspect supported command-line arguments.
 - **Configuration (`.jsonc`):** Tune adaptive micro-chunk bounds (`512 KB – 64 MB`), rate limits, direct network binding (Windows), and UI language (English / 简体中文) via your local configuration file.
