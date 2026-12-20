@@ -388,7 +388,7 @@ namespace SuperDownload.Core.Engine
             }
             catch (OperationCanceledException) when (task.Chunk.IsCompleted)
             {
-                // A hedged backup racer already completed this chunk and cancelled RaceCts.
+                // A hedged backup racer already completed this chunk and canceled RaceCts.
                 // 对冲备份竞速 Worker 已抢先完成该分块并取消了 RaceCts，按正常完成收尾。
                 task.JobTracker?.CompleteChunk(task.Chunk);
                 task.Completion?.TrySetResult();
@@ -985,7 +985,7 @@ namespace SuperDownload.Core.Engine
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested || hedgedWork.Chunk.IsCompleted)
             {
-                // Original worker or another hedged racer already won, or the download was cancelled.
+                // Original worker or another hedged racer already won, or the download was canceled.
                 // 原 Worker 或其他对冲竞速 Worker 已率先完成，或任务已取消，静默退出。
             }
             catch (ObjectDisposedException) when (ct.IsCancellationRequested || hedgedWork.Chunk.IsCompleted)

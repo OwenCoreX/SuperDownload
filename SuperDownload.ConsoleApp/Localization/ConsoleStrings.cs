@@ -251,7 +251,7 @@ namespace SuperDownload.ConsoleApp.Localization
             $"任務已暫停，斷點已儲存至: {checkpointPath}");
 
         public string DownloadCancelledNotice => T(
-            "Download task cancelled and temporary files cleaned up.",
+            "Download task canceled and temporary files cleaned up.",
             "下载任务已取消，临时文件已清理。",
             "下載任務已取消，暫存檔已清理。");
 

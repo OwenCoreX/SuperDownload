@@ -23,7 +23,7 @@ namespace SuperDownload.Core.Models
         // Failed.
         // 失败。
         Failed = 6,
-        // Cancelled by user.
+        // Canceled by user.
         // 已取消。
         Cancelled = 7
     }
