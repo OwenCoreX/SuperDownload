@@ -43,24 +43,24 @@ namespace SuperDownload.Core.Models
         /// 此前已暂停会话累计的有效传输耗时（毫秒）。
         /// </summary>
         public long AccumulatedElapsedMilliseconds { get; set; }
-        
+
         public string FileName { get; set; } = string.Empty;
         public string MimeType { get; init; } = string.Empty;
 
         public string? Etag { get; set; }
         public ExpectedHashInfo? ExpectedHash { get; set; }
 
-    /// <summary>
-    /// Cached physical location of the download server (e.g. "(London, England, United Kingdom)"),
-    /// shared across confirmation, live session, and summary screens.
-    /// 下载服务器物理位置缓存（如 "(London, England, United Kingdom)"），在确认页、会话底部栏与总结页之间统一共享。
-    /// </summary>
-    public string? ServerLocation { get; set; }
+        /// <summary>
+        /// Cached physical location of the download server (e.g. "(London, England, United Kingdom)"),
+        /// shared across confirmation, live session, and summary screens.
+        /// 下载服务器物理位置缓存（如 "(London, England, United Kingdom)"），在确认页、会话底部栏与总结页之间统一共享。
+        /// </summary>
+        public string? ServerLocation { get; set; }
         public DateTime LastModified { get; set; }
 
         public long? ContentLength { get; set; }
         public long TotalBytes => ContentLength ?? -1;
-        
+
         public bool SupportsRange { get; init; }
 
         public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
@@ -148,10 +148,10 @@ namespace SuperDownload.Core.Models
         }
 
         public string FileSize => FileHelper.ToReadableFileSize(ContentLength);
-        
+
         public TaskSpeedTracker SpeedTracker { get; } = new();
         public double SpeedBytesPerSecond => SpeedTracker.CurrentSpeedBps;
-        
+
         /// <summary>
         /// Human-readable formatted download speed (e.g., 12.50 MB/s).
         /// 人类可读的速度格式化输出（如：12.50 MB/s）。

@@ -14,9 +14,15 @@ namespace SuperDownload.Core.Engine
 {
     public partial class WorkerPoolScheduler
     {
-        public async Task DownloadSingleStreamAsync(DownloadTask task, SafeFileHandle fileHandle, CancellationToken cancellationToken)
+        /// <summary>
+        /// Single-stream fallback download for servers that do not support Range requests or omit Content-Length.
+        /// 单流降级下载：用于服务端不支持 Range 或无法确定 Content-Length 的场景。
+        /// </summary>
+        public async Task DownloadSingleStreamAsync(DownloadTask task, SafeFileHandle fileHandle,
+            CancellationToken cancellationToken)
         {
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
+            using var linkedCts =
+                CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
             var ct = linkedCts.Token;
 
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
@@ -25,6 +31,7 @@ namespace SuperDownload.Core.Engine
             {
                 Volatile.Write(ref _workerMetrics[0].IsWorking, 1);
             }
+
             long workStartTimestamp = Stopwatch.GetTimestamp();
             bool forceHttp11 = false;
             try
@@ -40,6 +47,7 @@ namespace SuperDownload.Core.Engine
                         {
                             Interlocked.Exchange(ref _workerMetrics[0].DownloadedBytes, 0);
                         }
+
                         RandomAccess.SetLength(fileHandle, 0);
 
                         using var request = new HttpRequestMessage(HttpMethod.Get, task.Url);
@@ -58,12 +66,14 @@ namespace SuperDownload.Core.Engine
                         using var response = await SendWithHeaderTimeoutAsync(request, ct).ConfigureAwait(false);
                         RetryPolicyHelper.ValidateSingleStreamResponse(response, task.MimeType);
 
-                        if (task.ContentLength is not > 0 && response.Content.Headers.ContentLength is long contentLength and > 0)
+                        if (task.ContentLength is not > 0 &&
+                            response.Content.Headers.ContentLength is long contentLength and > 0)
                         {
                             task.ContentLength = contentLength;
                         }
 
-                        await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                        await using var networkStream =
+                            await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                         using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
                         long offset = 0;
@@ -76,8 +86,10 @@ namespace SuperDownload.Core.Engine
                         {
                             await _rateLimiter.ThrottleAsync(bytesRead, ct).ConfigureAwait(false);
                             long writeStart = Stopwatch.GetTimestamp();
-                            await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, bytesRead), offset, ct).ConfigureAwait(false);
-                            _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(writeStart).TotalMilliseconds);
+                            await RandomAccess.WriteAsync(fileHandle, buffer.AsMemory(0, bytesRead), offset, ct)
+                                .ConfigureAwait(false);
+                            _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(writeStart)
+                                .TotalMilliseconds);
                             offset += bytesRead;
                             task.ReportSingleStreamProgress(bytesRead);
                             if (_workerMetrics.Length > 0)
@@ -88,7 +100,8 @@ namespace SuperDownload.Core.Engine
 
                         if (task.ContentLength is long expectedLength and > 0 && offset < expectedLength)
                         {
-                            throw new IOException($"Single-stream download ended prematurely: received {offset}/{expectedLength} bytes.");
+                            throw new IOException(
+                                $"Single-stream download ended prematurely: received {offset}/{expectedLength} bytes.");
                         }
 
                         if (task.ContentLength is not > 0)
@@ -155,7 +168,8 @@ namespace SuperDownload.Core.Engine
                 if (_workerMetrics.Length > 0)
                 {
                     Volatile.Write(ref _workerMetrics[0].IsWorking, 0);
-                    Interlocked.Add(ref _workerMetrics[0].ActiveStopwatchTicks, Stopwatch.GetTimestamp() - workStartTimestamp);
+                    Interlocked.Add(ref _workerMetrics[0].ActiveStopwatchTicks,
+                        Stopwatch.GetTimestamp() - workStartTimestamp);
                 }
 
                 Interlocked.Decrement(ref _activeWorkers);
@@ -224,7 +238,8 @@ namespace SuperDownload.Core.Engine
             toRelease.TrySetResult();
         }
 
-        private async Task WorkLoopAsync(int workerId, ChannelReader<DownloadChunkTask> channelReader, CancellationToken schedulerToken)
+        private async Task WorkLoopAsync(int workerId, ChannelReader<DownloadChunkTask> channelReader,
+            CancellationToken schedulerToken)
         {
             byte[] buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
 
@@ -291,7 +306,8 @@ namespace SuperDownload.Core.Engine
                                 WorkStolen?.Invoke(this, stealEvent);
                             }
 
-                            await ProcessChunkTaskAsync(workerId, stolenTask, buffer, schedulerToken).ConfigureAwait(false);
+                            await ProcessChunkTaskAsync(workerId, stolenTask, buffer, schedulerToken)
+                                .ConfigureAwait(false);
                             continue;
                         }
 
@@ -301,7 +317,8 @@ namespace SuperDownload.Core.Engine
                             TryAcquireHedgedWork(workerId, out var hedgedWork) &&
                             hedgedWork != null)
                         {
-                            await ExecuteHedgedRequestAsync(workerId, hedgedWork, buffer, schedulerToken).ConfigureAwait(false);
+                            await ExecuteHedgedRequestAsync(workerId, hedgedWork, buffer, schedulerToken)
+                                .ConfigureAwait(false);
                             continue;
                         }
                     }
@@ -331,7 +348,8 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private async Task ProcessChunkTaskAsync(int workerId, DownloadChunkTask task, byte[] buffer, CancellationToken schedulerToken)
+        private async Task ProcessChunkTaskAsync(int workerId, DownloadChunkTask task, byte[] buffer,
+            CancellationToken schedulerToken)
         {
             if (schedulerToken.IsCancellationRequested)
             {
@@ -413,6 +431,7 @@ namespace SuperDownload.Core.Engine
                         TryExtractStatusCode(ex),
                         task.Chunk.Index);
                 }
+
                 if (task.JobTracker != null)
                 {
                     task.JobTracker.FailChunk(task.Chunk, ex);
@@ -427,18 +446,20 @@ namespace SuperDownload.Core.Engine
             finally
             {
                 Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 0);
-                Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks, Stopwatch.GetTimestamp() - workStartTimestamp);
+                Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks,
+                    Stopwatch.GetTimestamp() - workStartTimestamp);
                 Interlocked.Decrement(ref _activeWorkers);
             }
         }
 
-        private async Task ExecuteDownloadAsync(int workerId, DownloadChunkTask task, byte[] buffer, CancellationToken cancellationToken)
+        private async Task ExecuteDownloadAsync(int workerId, DownloadChunkTask task, byte[] buffer,
+            CancellationToken cancellationToken)
         {
             bool forceHttp11 = false;
             string? excludeUrl = null;
             int stragglerEvictions = 0;
 
-            for (int retryCount = 1; ; )
+            for (int retryCount = 1; ;)
             {
                 await WaitForRateLimitCooldownAsync(cancellationToken).ConfigureAwait(false);
                 await AcquireTransferSlotAsync(cancellationToken).ConfigureAwait(false);
@@ -462,7 +483,7 @@ namespace SuperDownload.Core.Engine
                     return;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
-                                                        slot.ConsumeEvictionRequest())
+                                                         slot.ConsumeEvictionRequest())
                 {
                     excludeUrl = lastAttemptUrl;
                     stragglerEvictions++;
@@ -472,7 +493,8 @@ namespace SuperDownload.Core.Engine
                         // or triggering AIMD concurrency pullback.
                         ReleaseTransferSlot();
                         slotHeld = false;
-                        await Task.Delay(TimeSpan.FromMilliseconds(150 + Random.Shared.Next(0, 150)), cancellationToken).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromMilliseconds(150 + Random.Shared.Next(0, 150)), cancellationToken)
+                            .ConfigureAwait(false);
                         continue;
                     }
 
@@ -529,7 +551,8 @@ namespace SuperDownload.Core.Engine
                             task.Chunk.Index);
                     }
 
-                    TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter, burstCount);
+                    TimeSpan delay =
+                        RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter, burstCount);
                     var retryKind = isRateLimited
                         ? DiagnosticKind.RateLimited
                         : (downgradedToHttp11 ? DiagnosticKind.Http11Fallback : DiagnosticKind.ChunkRetry);
@@ -626,7 +649,8 @@ namespace SuperDownload.Core.Engine
                 }
 
                 var parentTask = task.JobTracker?.Task;
-                bool isPrimaryUrl = parentTask == null || string.Equals(requestUrl, parentTask.Url, StringComparison.Ordinal);
+                bool isPrimaryUrl = parentTask == null ||
+                                    string.Equals(requestUrl, parentTask.Url, StringComparison.Ordinal);
                 RetryPolicyHelper.ValidateChunkResponse(
                     response,
                     task.Chunk.Index,
@@ -634,16 +658,20 @@ namespace SuperDownload.Core.Engine
                     expectedEtag: isPrimaryUrl ? parentTask?.Etag : null,
                     expectedMimeType: parentTask?.MimeType,
                     expectedTotalLength: parentTask?.ContentLength,
-                    expectedLastModifiedUtc: isPrimaryUrl && parentTask is { LastModified: var lm } && lm != default ? lm : null);
+                    expectedLastModifiedUtc: isPrimaryUrl && parentTask is { LastModified: var lm } && lm != default
+                        ? lm
+                        : null);
 
-                await using var networkStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using var networkStream =
+                    await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
                 using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 TimeSpan chunkReadTimeout = GetEffectiveChunkReadTimeout();
                 TimeSpan lowSpeedGraceWindow = GetEffectiveLowSpeedGraceWindow(chunkReadTimeout);
                 TimeSpan recentSpeedWindow = GetEffectiveRecentSpeedWindow();
                 attemptStartTimestamp = Stopwatch.GetTimestamp();
                 WorkerMetricSlot activeSlot = _workerMetrics[workerId - 1];
-                Volatile.Write(ref activeSlot.ActiveHost, Uri.TryCreate(requestUrl, UriKind.Absolute, out Uri? reqUri) ? reqUri.Host : null);
+                Volatile.Write(ref activeSlot.ActiveHost,
+                    Uri.TryCreate(requestUrl, UriKind.Absolute, out Uri? reqUri) ? reqUri.Host : null);
                 Interlocked.Exchange(ref activeSlot.ActiveAttemptStartTimestamp, attemptStartTimestamp);
                 Interlocked.Exchange(ref activeSlot.ActiveAttemptBytes, 0);
                 Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, task.Chunk.GetRemainingBytesSnapshot());
@@ -700,7 +728,8 @@ namespace SuperDownload.Core.Engine
                         if (hasPendingWrite)
                         {
                             await pendingWrite.ConfigureAwait(false);
-                            _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(pendingWriteStart).TotalMilliseconds);
+                            _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(pendingWriteStart)
+                                .TotalMilliseconds);
                             task.Chunk.AdvanceProgress(pendingWriteBytes);
                             hasPendingWrite = false;
                             pendingWriteBytes = 0;
@@ -734,12 +763,14 @@ namespace SuperDownload.Core.Engine
                         nextWriteOffset += bytesToWrite;
                         pendingWriteStart = Stopwatch.GetTimestamp();
                         pendingWriteBytes = bytesToWrite;
-                        pendingWrite = RandomAccess.WriteAsync(task.FileHandle, writeBuf.AsMemory(0, bytesToWrite), writeOffset, cancellationToken);
+                        pendingWrite = RandomAccess.WriteAsync(task.FileHandle, writeBuf.AsMemory(0, bytesToWrite),
+                            writeOffset, cancellationToken);
                         hasPendingWrite = true;
 
                         Interlocked.Add(ref activeSlot.DownloadedBytes, bytesToWrite);
                         Interlocked.Add(ref activeSlot.ActiveAttemptBytes, bytesToWrite);
-                        Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes, Math.Max(0L, remainingBeforeWrite - bytesToWrite));
+                        Interlocked.Exchange(ref activeSlot.ActiveChunkRemainingBytes,
+                            Math.Max(0L, remainingBeforeWrite - bytesToWrite));
                         attemptBytesRead += bytesToWrite;
                         recentWindowBytesRead += bytesToWrite;
 
@@ -781,7 +812,8 @@ namespace SuperDownload.Core.Engine
                     if (hasPendingWrite)
                     {
                         await pendingWrite.ConfigureAwait(false);
-                        _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(pendingWriteStart).TotalMilliseconds);
+                        _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(pendingWriteStart)
+                            .TotalMilliseconds);
                         task.Chunk.AdvanceProgress(pendingWriteBytes);
                         hasPendingWrite = false;
                         pendingWriteBytes = 0;
@@ -886,7 +918,9 @@ namespace SuperDownload.Core.Engine
                 using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl)
                 {
                     Version = useHttp11ForHedge ? HttpVersion.Version11 : _httpClient.DefaultRequestVersion,
-                    VersionPolicy = useHttp11ForHedge ? HttpVersionPolicy.RequestVersionExact : _httpClient.DefaultVersionPolicy
+                    VersionPolicy = useHttp11ForHedge
+                        ? HttpVersionPolicy.RequestVersionExact
+                        : _httpClient.DefaultVersionPolicy
                 };
                 request.Headers.AcceptEncoding.ParseAdd("identity");
                 request.Headers.Range = new RangeHeaderValue(hedgedWork.StartOffset, hedgedWork.EndByte);
@@ -902,7 +936,9 @@ namespace SuperDownload.Core.Engine
                     expectedEtag: isPrimaryUrl ? parentTask.Etag : null,
                     expectedMimeType: parentTask.MimeType,
                     expectedTotalLength: parentTask.ContentLength,
-                    expectedLastModifiedUtc: isPrimaryUrl && parentTask.LastModified != default ? parentTask.LastModified : null);
+                    expectedLastModifiedUtc: isPrimaryUrl && parentTask.LastModified != default
+                        ? parentTask.LastModified
+                        : null);
 
                 await using var networkStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -947,7 +983,8 @@ namespace SuperDownload.Core.Engine
                     : memoryStream.ToArray().AsMemory(0, (int)expectedLength);
 
                 long writeStart = Stopwatch.GetTimestamp();
-                await RandomAccess.WriteAsync(hedgedWork.FileHandle, payload, hedgedWork.StartOffset, ct).ConfigureAwait(false);
+                await RandomAccess.WriteAsync(hedgedWork.FileHandle, payload, hedgedWork.StartOffset, ct)
+                    .ConfigureAwait(false);
                 _diagnostics.ObserveDiskWriteLatency(Stopwatch.GetElapsedTime(writeStart).TotalMilliseconds);
 
                 if (hedgedWork.JobTracker.TryCompleteByHedge(hedgedWork))
@@ -1022,7 +1059,8 @@ namespace SuperDownload.Core.Engine
 
                 hedgedWork.JobTracker.ReleaseHedgeAttempt(hedgedWork);
                 Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 0);
-                Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks, Stopwatch.GetTimestamp() - workStartTimestamp);
+                Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks,
+                    Stopwatch.GetTimestamp() - workStartTimestamp);
                 Interlocked.Decrement(ref _activeWorkers);
             }
         }
@@ -1050,9 +1088,9 @@ namespace SuperDownload.Core.Engine
             if (ex is DownloadException
                 {
                     Category: DownloadErrorCategory.FatalClientError
-                        or DownloadErrorCategory.ProtocolViolation
-                        or DownloadErrorCategory.RedirectError
-                        or DownloadErrorCategory.ResourceChanged
+                    or DownloadErrorCategory.ProtocolViolation
+                    or DownloadErrorCategory.RedirectError
+                    or DownloadErrorCategory.ResourceChanged
                 })
             {
                 return DiagnosticKind.FatalHttp;
@@ -1150,6 +1188,5 @@ namespace SuperDownload.Core.Engine
                 Interlocked.Exchange(ref _evictionRequested, 0);
             }
         }
-
     }
 }

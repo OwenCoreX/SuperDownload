@@ -220,13 +220,13 @@ namespace SuperDownload.ConsoleApp.UI
                     return true;
 
                 case ActionCopy:
-                {
-                    string report = AboutInfoProvider.FormatDiagnosticReport(info, strings, state.ShowTransitiveDeps);
-                    bool copied = ClipboardHelper.TrySetText(report);
-                    state.StatusMessage = copied ? strings.AboutCopiedNotice : strings.AboutCopyFailedNotice;
-                    state.StatusColor = copied ? UIColors.Green : UIColors.Yellow;
-                    return false;
-                }
+                    {
+                        string report = AboutInfoProvider.FormatDiagnosticReport(info, strings, state.ShowTransitiveDeps);
+                        bool copied = ClipboardHelper.TrySetText(report);
+                        state.StatusMessage = copied ? strings.AboutCopiedNotice : strings.AboutCopyFailedNotice;
+                        state.StatusColor = copied ? UIColors.Green : UIColors.Yellow;
+                        return false;
+                    }
 
                 case ActionToggleDeps:
                     if (info.TransitiveDependencies.Count > 0)

@@ -55,7 +55,7 @@ namespace SuperDownload.Core.Chunking
 
             long rawChunkSize = DetermineChunkSize(validTotalSize);
             long targetChunkSize = Math.Clamp(rawChunkSize, _minChunkSize, _maxChunkSize);
-            
+
             ChunkSize = targetChunkSize;
 
             // 2. Partition byte ranges and build the Chunk list.

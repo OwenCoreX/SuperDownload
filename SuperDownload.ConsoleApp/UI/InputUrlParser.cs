@@ -249,37 +249,37 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 case "-H":
                 case "--header":
-                {
-                    int colonIdx = value.IndexOf(':');
-                    if (colonIdx > 0)
                     {
-                        string key = value[..colonIdx].Trim();
-                        string val = value[(colonIdx + 1)..].Trim();
-                        if (!string.IsNullOrEmpty(key))
+                        int colonIdx = value.IndexOf(':');
+                        if (colonIdx > 0)
                         {
-                            headers[key] = val;
+                            string key = value[..colonIdx].Trim();
+                            string val = value[(colonIdx + 1)..].Trim();
+                            if (!string.IsNullOrEmpty(key))
+                            {
+                                headers[key] = val;
 
-                            if (key.Equals("Referer", StringComparison.OrdinalIgnoreCase))
-                            {
-                                referer = val;
-                            }
-                            else if (key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
-                            {
-                                cookie = val;
-                            }
-                            else if (key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
-                            {
-                                userAgent = val;
-                            }
-                            else if (key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
-                            {
-                                authorization = val;
+                                if (key.Equals("Referer", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    referer = val;
+                                }
+                                else if (key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    cookie = val;
+                                }
+                                else if (key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    userAgent = val;
+                                }
+                                else if (key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    authorization = val;
+                                }
                             }
                         }
-                    }
 
-                    break;
-                }
+                        break;
+                    }
 
                 case "-b":
                 case "--cookie":

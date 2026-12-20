@@ -47,13 +47,13 @@ namespace SuperDownload.Core.Models
         /// 最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64 以防被服务端限流封锁）。
         /// </summary>
         public int MaxDegreeOfParallelism { get; init; } = 32;
-        
+
         /// <summary>
         /// Timeout for HTTP probing and response header handshake.
         /// HTTP 探测与握手超时时限 (Header Timeout)。
         /// </summary>
         public TimeSpan HeaderTimeout { get; init; } = TimeSpan.FromSeconds(30);
-        
+
         /// <summary>
         /// Idle timeout while reading from the network stream.
         /// 数据流读取空闲超时时限 (Read Idle Timeout)。
@@ -77,25 +77,25 @@ namespace SuperDownload.Core.Models
         /// 网络流读取与无锁写入的单块缓冲区大小（默认 64 KiB，适合千兆吞吐）。
         /// </summary>
         public int BufferSize { get; init; } = 1024 * 64;
-        
+
         /// <summary>
         /// Whether to pre-allocate disk space at startup to prevent file fragmentation.
         /// 是否在启动时进行磁盘空间预分配 (Pre-allocation)，防止碎片化。
         /// </summary>
         public bool EnablePreAllocation { get; init; } = true;
-        
+
         /// <summary>
         /// Whether to flush file buffers to physical disk on completion or pause.
         /// 任务完成或暂停时是否强制执行底层物理刷盘 (Flush to Disk)。
         /// </summary>
         public bool FlushToDiskWhenCompleted { get; init; } = true;
-        
+
         /// <summary>
         /// Custom User-Agent request header string.
         /// 自定义请求头中的 User-Agent 字符串。
         /// </summary>
         public string UserAgent { get; init; } = "SuperDownload-dev/1.0";
-        
+
         /// <summary>
         /// Proxy routing mode: System (default), Direct (bypasses system proxy &amp; Clash TUN), or Custom.
         /// 代理路由模式：System（默认跟随系统）、Direct（强制直连并绕过 Clash/TUN）、Custom（使用自定义代理）。

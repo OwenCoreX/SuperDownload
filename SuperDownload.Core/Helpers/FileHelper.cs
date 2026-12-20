@@ -49,7 +49,7 @@ namespace SuperDownload.Core.Helpers
 
             return $"{size:N3} {SizeSuffixes[i]}";
         }
-        
+
         /// <summary>
         /// Formats transfer speed into a human-readable string using Byte/s, KB/s, MB/s, GB/s (1024-based).
         /// 将传输速度格式化为人类可读的字符串，自动在 Byte/s、KB/s、MB/s、GB/s（1024 进制）间切换。

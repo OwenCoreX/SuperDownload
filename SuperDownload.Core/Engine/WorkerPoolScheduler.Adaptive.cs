@@ -14,14 +14,20 @@ namespace SuperDownload.Core.Engine
 {
     public partial class WorkerPoolScheduler
     {
+        /// <summary>
+        /// Evaluates slow-start ramp-up, adaptive concurrency probing, and AIMD pullback using throughput, RTT, and retry telemetry
+        /// after a post-change handshake warmup cooldown and steady-state sampling window.
+        /// 在并发调整后的握手冷静期与稳态采样窗口之后，综合吞吐量、RTT 延迟与重试计数执行慢启动爬坡、自适应探测及 AIMD 主动回退。
         /// </summary>
-        public void TickAdaptiveController(double currentSmoothedBytesPerSecond, long remainingBytes, long totalDownloadedBytes = -1)
+        public void TickAdaptiveController(double currentSmoothedBytesPerSecond, long remainingBytes,
+            long totalDownloadedBytes = -1)
         {
             long now = Stopwatch.GetTimestamp();
             if (double.IsFinite(currentSmoothedBytesPerSecond) && currentSmoothedBytesPerSecond >= 0)
             {
                 Volatile.Write(ref _lastObservedAggregateBps, currentSmoothedBytesPerSecond);
             }
+
             int newWorkerTarget = 0;
             TaskCompletionSource? slotToRelease = null;
             DownloadTelemetrySnapshot telemetry = _diagnostics.GetTelemetrySnapshot();
@@ -71,13 +77,17 @@ namespace SuperDownload.Core.Engine
                     long lastEvictionTs = Interlocked.Read(ref _lastStragglerEvictionTimestamp);
                     bool recentStragglerEviction = lastEvictionTs >= _evalStateTimestamp;
                     bool severeRttSpike = !recentStragglerEviction &&
-                                          IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.35);
+                                          IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs,
+                                              severityMultiplier: 1.35);
 
-                    if ((warmupHardThrottle || severeRttSpike) && phase is AdaptiveScalingPhase.SlowStart or AdaptiveScalingPhase.Probing)
+                    if ((warmupHardThrottle || severeRttSpike) &&
+                        phase is AdaptiveScalingPhase.SlowStart or AdaptiveScalingPhase.Probing)
                     {
                         int activeFloor = warmupHardThrottle ? hardFloor : healthyFloor;
                         int pullbackTarget = _probeInFlight
-                            ? Math.Max(activeFloor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers)))
+                            ? Math.Max(activeFloor,
+                                Math.Min(_probePreviousWorkers,
+                                    ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers)))
                             : ComputePullbackTargetLocked(activeFloor, _effectiveMaxWorkers);
                         _logger.LogDebug(
                             "Adaptive warmup aborted early due to congestion (retries={Retries}, hardThrottle={HardThrottle}, rtt={RttMs:F0}ms); pulling back {Previous} -> {Target} workers.",
@@ -89,8 +99,10 @@ namespace SuperDownload.Core.Engine
                         _probeInFlight = false;
                         _consecutiveDegradations = 0;
                         _consecutiveCleanLockedWindows = 0;
-                        Volatile.Write(ref _adaptivePhase, (int)(warmupHardThrottle ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
-                        ApplyWorkerLimitChangeLocked(pullbackTarget, now, telemetry.TotalRetryCount, totalDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                        Volatile.Write(ref _adaptivePhase,
+                            (int)(warmupHardThrottle ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                        ApplyWorkerLimitChangeLocked(pullbackTarget, now, telemetry.TotalRetryCount,
+                            totalDownloadedBytes, out newWorkerTarget, out slotToRelease);
                         goto ReleaseAndExit;
                     }
 
@@ -112,7 +124,8 @@ namespace SuperDownload.Core.Engine
 
                 // Stage 2: Steady-State Sampling Window.
                 TimeSpan requiredSampleWindow = phase == AdaptiveScalingPhase.Locked
-                    ? TimeSpan.FromSeconds(Math.Max(LockedMonitorWindow.TotalSeconds, GetEffectiveSampleWindow(effectiveRttMs).TotalSeconds))
+                    ? TimeSpan.FromSeconds(Math.Max(LockedMonitorWindow.TotalSeconds,
+                        GetEffectiveSampleWindow(effectiveRttMs).TotalSeconds))
                     : GetEffectiveSampleWindow(effectiveRttMs);
                 TimeSpan sampleElapsed = Stopwatch.GetElapsedTime(_evalStateTimestamp, now);
                 if (sampleElapsed < requiredSampleWindow)
@@ -133,7 +146,8 @@ namespace SuperDownload.Core.Engine
                 long lastEvictionInSample = Interlocked.Read(ref _lastStragglerEvictionTimestamp);
                 bool recentEviction = lastEvictionInSample > 0 &&
                                       (lastEvictionInSample >= _evalStateTimestamp ||
-                                       Stopwatch.GetElapsedTime(lastEvictionInSample, now) < GetEffectiveWarmupCooldown(effectiveRttMs));
+                                       Stopwatch.GetElapsedTime(lastEvictionInSample, now) <
+                                       GetEffectiveWarmupCooldown(effectiveRttMs));
                 bool latencyCongested = !recentEviction && IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs);
                 bool anyCongestion = hasNewRetries || latencyCongested;
                 int floor = hasNewRetries ? hardFloor : healthyFloor;
@@ -235,7 +249,8 @@ namespace SuperDownload.Core.Engine
             }
 
             double effectiveRttMs = GetLiveEffectiveRttMs();
-            TimeSpan evalInterval = TimeSpan.FromSeconds(Math.Clamp(Math.Max(1.5, effectiveRttMs / 1000.0 * 3.0), 1.5, 6.0));
+            TimeSpan evalInterval =
+                TimeSpan.FromSeconds(Math.Clamp(Math.Max(1.5, effectiveRttMs / 1000.0 * 3.0), 1.5, 6.0));
             long lastEval = Interlocked.Read(ref _lastStragglerEvalTimestamp);
             if (lastEval != 0 && Stopwatch.GetElapsedTime(lastEval, now) < evalInterval)
             {
@@ -391,8 +406,10 @@ namespace SuperDownload.Core.Engine
                     int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
                     _bestWorkers = target;
                     _bestThroughputBps = measuredBps;
-                    Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
-                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    Volatile.Write(ref _adaptivePhase,
+                        (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes,
+                        out newWorkerTarget, out slotToRelease);
                     return;
                 }
 
@@ -412,7 +429,8 @@ namespace SuperDownload.Core.Engine
                     int step = GetSlowStartStepSize(effectiveRttMs, _effectiveMaxWorkers);
                     int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
                     _probeInFlight = true;
-                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                        out slotToRelease);
                 }
                 else
                 {
@@ -439,8 +457,10 @@ namespace SuperDownload.Core.Engine
 
                 _probeInFlight = false;
                 _consecutiveDegradations = 0;
-                Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
-                ApplyWorkerLimitChangeLocked(rollbackTarget, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                Volatile.Write(ref _adaptivePhase,
+                    (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                ApplyWorkerLimitChangeLocked(rollbackTarget, now, currentRetries, currentDownloadedBytes,
+                    out newWorkerTarget, out slotToRelease);
                 return;
             }
 
@@ -456,7 +476,8 @@ namespace SuperDownload.Core.Engine
 
                 _probeInFlight = false;
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
-                ApplyWorkerLimitChangeLocked(optimal, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                ApplyWorkerLimitChangeLocked(optimal, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
                 return;
             }
 
@@ -475,14 +496,16 @@ namespace SuperDownload.Core.Engine
             {
                 // HyStart multiplicative fast ramp-up (+50% capped at +16) while Retry == 0,
                 // RTT stays within 1.25x baseline, and throughput scales strongly (>= +15%).
-                bool strongGrowth = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * HyStartImprovementThreshold;
+                bool strongGrowth = _probeBaselineBps > 0 &&
+                                    measuredBps >= _probeBaselineBps * HyStartImprovementThreshold;
                 bool rttStable = _baselineRttMs <= 0 || effectiveRttMs <= _baselineRttMs * HyStartRttHeadroomRatio;
                 int step = (!hasNewRetries && strongGrowth && rttStable)
                     ? Math.Clamp((int)Math.Ceiling(_effectiveMaxWorkers * 0.5), WorkerStepSize, SlowStartMaxStepSize)
                     : GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
                 int next = Math.Min(upperCap, _effectiveMaxWorkers + step);
                 _probeInFlight = true;
-                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
             }
             else
             {
@@ -530,7 +553,10 @@ namespace SuperDownload.Core.Engine
             if (!_downloadOption.EnableAdaptiveWorkers || upperCap <= _configuredWorkers)
             {
                 _probeInFlight = false;
-                Volatile.Write(ref _adaptivePhase, (int)(_downloadOption.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Locked : AdaptiveScalingPhase.Disabled));
+                Volatile.Write(ref _adaptivePhase,
+                    (int)(_downloadOption.EnableAdaptiveWorkers
+                        ? AdaptiveScalingPhase.Locked
+                        : AdaptiveScalingPhase.Disabled));
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
                 return;
             }
@@ -541,8 +567,10 @@ namespace SuperDownload.Core.Engine
                 {
                     int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
                     _consecutiveDegradations = 0;
-                    Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
-                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    Volatile.Write(ref _adaptivePhase,
+                        (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes,
+                        out newWorkerTarget, out slotToRelease);
                     return;
                 }
 
@@ -573,14 +601,16 @@ namespace SuperDownload.Core.Engine
                     next,
                     _probeBaselineBps);
 
-                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
                 return;
             }
 
             // Evaluate an active probe step.
             if (anyCongestion)
             {
-                int target = Math.Max(floor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)));
+                int target = Math.Max(floor,
+                    Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)));
                 _logger.LogDebug(
                     "Adaptive probe hit congestion ({BaselineBps:F0} -> {CurrentBps:F0} B/s, retries={HasRetries}); pulling back {Current} -> {Target} workers.",
                     _probeBaselineBps,
@@ -591,8 +621,10 @@ namespace SuperDownload.Core.Engine
 
                 _probeInFlight = false;
                 _consecutiveDegradations = 0;
-                Volatile.Write(ref _adaptivePhase, (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
-                ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                Volatile.Write(ref _adaptivePhase,
+                    (int)(hasNewRetries ? AdaptiveScalingPhase.Throttled : AdaptiveScalingPhase.Locked));
+                ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
                 return;
             }
 
@@ -620,7 +652,8 @@ namespace SuperDownload.Core.Engine
                     int probeStep = GetProbeStepSize(effectiveRttMs, _effectiveMaxWorkers);
                     int next = Math.Min(upperCap, _effectiveMaxWorkers + probeStep);
                     _probeInFlight = true;
-                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                        out slotToRelease);
                 }
                 else
                 {
@@ -641,7 +674,8 @@ namespace SuperDownload.Core.Engine
                 _probeInFlight = false;
                 _consecutiveDegradations = 0;
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
-                ApplyWorkerLimitChangeLocked(reverted, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                ApplyWorkerLimitChangeLocked(reverted, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
             }
         }
 
@@ -723,7 +757,8 @@ namespace SuperDownload.Core.Engine
                     // instead of comparing against the higher-concurrency peak and spiraling downward.
                     _bestThroughputBps = 0;
 
-                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    ApplyWorkerLimitChangeLocked(target, now, currentRetries, currentDownloadedBytes,
+                        out newWorkerTarget, out slotToRelease);
                     return;
                 }
             }
@@ -750,7 +785,8 @@ namespace SuperDownload.Core.Engine
                 _probeBaselineBps = measuredBps;
                 _probeInFlight = true;
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
-                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
                 return;
             }
 
@@ -780,7 +816,8 @@ namespace SuperDownload.Core.Engine
                         next,
                         measuredBps);
                     Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
-                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                    ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                        out slotToRelease);
                     return;
                 }
             }
@@ -801,7 +838,8 @@ namespace SuperDownload.Core.Engine
             newWorkerTarget = 0;
             slotToRelease = null;
 
-            int upperCap = Math.Min(_downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers, _adaptiveUpperBound);
+            int upperCap = Math.Min(_downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers,
+                _adaptiveUpperBound);
             if (anyCongestion || !hasEnoughWork || _effectiveMaxWorkers >= upperCap)
             {
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: !anyCongestion);
@@ -826,8 +864,12 @@ namespace SuperDownload.Core.Engine
                 _probePreviousWorkers = _effectiveMaxWorkers;
                 _probeBaselineBps = measuredBps;
                 _probeInFlight = false;
-                Volatile.Write(ref _adaptivePhase, (int)(_downloadOption.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Probing : AdaptiveScalingPhase.Locked));
-                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget, out slotToRelease);
+                Volatile.Write(ref _adaptivePhase,
+                    (int)(_downloadOption.EnableAdaptiveWorkers
+                        ? AdaptiveScalingPhase.Probing
+                        : AdaptiveScalingPhase.Locked));
+                ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
+                    out slotToRelease);
             }
             else
             {
@@ -835,7 +877,8 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private void ResetEvalWindowLocked(long now, int currentRetries, long currentDownloadedBytes, bool skipWarmup = false)
+        private void ResetEvalWindowLocked(long now, int currentRetries, long currentDownloadedBytes,
+            bool skipWarmup = false)
         {
             _evalWindowState = skipWarmup ? AdaptiveEvalWindowState.Sampling : AdaptiveEvalWindowState.Warmup;
             _evalStateTimestamp = now;
@@ -967,7 +1010,8 @@ namespace SuperDownload.Core.Engine
 
             if (effectiveRttMs > HighRttThresholdMs)
             {
-                return Math.Clamp((int)Math.Ceiling(currentWorkers * 0.5), HighRttSlowStartStepSize, SlowStartMaxStepSize);
+                return Math.Clamp((int)Math.Ceiling(currentWorkers * 0.5), HighRttSlowStartStepSize,
+                    SlowStartMaxStepSize);
             }
 
             return Math.Clamp(currentWorkers, WorkerStepSize, SlowStartMaxStepSize);
@@ -993,7 +1037,8 @@ namespace SuperDownload.Core.Engine
                 return AdaptiveWarmupCooldown;
             }
 
-            double seconds = Math.Clamp(Math.Max(AdaptiveWarmupCooldown.TotalSeconds, effectiveRttMs / 1000.0 * 4.0), AdaptiveWarmupCooldown.TotalSeconds, 8.0);
+            double seconds = Math.Clamp(Math.Max(AdaptiveWarmupCooldown.TotalSeconds, effectiveRttMs / 1000.0 * 4.0),
+                AdaptiveWarmupCooldown.TotalSeconds, 8.0);
             return TimeSpan.FromSeconds(seconds);
         }
 
@@ -1004,7 +1049,8 @@ namespace SuperDownload.Core.Engine
                 return AdaptiveSampleWindow;
             }
 
-            double seconds = Math.Clamp(Math.Max(AdaptiveSampleWindow.TotalSeconds, effectiveRttMs / 1000.0 * 3.0), AdaptiveSampleWindow.TotalSeconds, 6.0);
+            double seconds = Math.Clamp(Math.Max(AdaptiveSampleWindow.TotalSeconds, effectiveRttMs / 1000.0 * 3.0),
+                AdaptiveSampleWindow.TotalSeconds, 6.0);
             return TimeSpan.FromSeconds(seconds);
         }
 
@@ -1209,6 +1255,5 @@ namespace SuperDownload.Core.Engine
 
             return results;
         }
-
     }
 }

@@ -294,9 +294,10 @@ namespace SuperDownload.Core.Engine
             else
             {
                 _effectiveMaxWorkers = _configuredWorkers;
-                AdaptiveScalingPhase initialPhase = (_downloadOption.EnableAdaptiveWorkers && _maxAdaptiveWorkers > _configuredWorkers)
-                    ? AdaptiveScalingPhase.Probing
-                    : AdaptiveScalingPhase.Disabled;
+                AdaptiveScalingPhase initialPhase =
+                    (_downloadOption.EnableAdaptiveWorkers && _maxAdaptiveWorkers > _configuredWorkers)
+                        ? AdaptiveScalingPhase.Probing
+                        : AdaptiveScalingPhase.Disabled;
                 Volatile.Write(ref _adaptivePhase, (int)initialPhase);
             }
 
@@ -323,16 +324,12 @@ namespace SuperDownload.Core.Engine
                 while (_spawnedWorkerCount < clampedTarget)
                 {
                     int workerId = _spawnedWorkerCount + 1;
-                    _workerTasks.Add(Task.Run(() => WorkLoopAsync(workerId, _channel.Reader, _cancellationTokenSource.Token)));
+                    _workerTasks.Add(Task.Run(() =>
+                        WorkLoopAsync(workerId, _channel.Reader, _cancellationTokenSource.Token)));
                     Volatile.Write(ref _spawnedWorkerCount, workerId);
                 }
             }
         }
-
-        /// <summary>
-        /// Evaluates slow-start ramp-up, adaptive concurrency probing, and AIMD pullback using throughput, RTT, and retry telemetry
-        /// after a post-change handshake warmup cooldown and steady-state sampling window.
-        /// 在并发调整后的握手冷静期与稳态采样窗口之后，综合吞吐量、RTT 延迟与重试计数执行慢启动爬坡、自适应探测及 AIMD 主动回退。
 
         public void RegisterJob(DownloadJobTracker job)
         {
@@ -346,7 +343,8 @@ namespace SuperDownload.Core.Engine
             _activeJobs.TryRemove(job.Task.Id, out _);
         }
 
-        public async ValueTask EnqueueChunkAsync(DownloadChunkTask downloadChunkTask, CancellationToken cancellationToken = default)
+        public async ValueTask EnqueueChunkAsync(DownloadChunkTask downloadChunkTask,
+            CancellationToken cancellationToken = default)
         {
             await _channel.Writer.WriteAsync(downloadChunkTask, cancellationToken).ConfigureAwait(false);
             NotifyWorkAvailable();
@@ -368,6 +366,7 @@ namespace SuperDownload.Core.Engine
                 toRelease = _workSignal;
                 _workSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             }
+
             toRelease.TrySetResult();
         }
 

@@ -33,9 +33,9 @@ namespace SuperDownload.ConsoleApp.UI
 
     /// <summary>
     /// Unified cross-platform console input reader supporting Windows <c>ReadConsoleInputW</c>
-    /// (keyboard, mouse clicks, and window resize) with non-Windows <see cref="Console.ReadKey"/> fallback.
+    /// (keyboard, mouse clicks, and window resize) with non-Windows <see cref="Console.ReadKey(bool)"/> fallback.
     /// 统一的跨平台控制台输入读取器，在 Windows 上使用 <c>ReadConsoleInputW</c> 捕获键盘、鼠标点击与窗口缩放，
-    /// 在非 Windows 平台自动回退至 <see cref="Console.ReadKey"/>。
+    /// 在非 Windows 平台自动回退至 <see cref="Console.ReadKey(bool)"/>。
     /// </summary>
     public sealed partial class ConsoleInput : IDisposable
     {

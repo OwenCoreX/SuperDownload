@@ -326,28 +326,28 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, bool> getter,
             Action<ConsoleAppSettings, bool> setter) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.Bool,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = s => getter(s) ? "true" : "false",
-            GetDisplayToken = s => getter(s) ? "true" : "false",
-            IsNullValue = _ => false,
-            ToggleOrCycle = s => setter(s, !getter(s)),
-            TryApplyText = (s, raw, _) =>
             {
-                if (bool.TryParse(raw.Trim(), out bool val))
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.Bool,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = s => getter(s) ? "true" : "false",
+                GetDisplayToken = s => getter(s) ? "true" : "false",
+                IsNullValue = _ => false,
+                ToggleOrCycle = s => setter(s, !getter(s)),
+                TryApplyText = (s, raw, _) =>
                 {
-                    setter(s, val);
-                    return null;
-                }
+                    if (bool.TryParse(raw.Trim(), out bool val))
+                    {
+                        setter(s, val);
+                        return null;
+                    }
 
-                return "true / false";
-            },
-            HasChanged = (a, b) => getter(a) != getter(b)
-        };
+                    return "true / false";
+                },
+                HasChanged = (a, b) => getter(a) != getter(b)
+            };
 
         private static SettingEntry MakeEnumEntry(
             string key,
@@ -357,31 +357,31 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, string> getter,
             Action<ConsoleAppSettings, string> setter) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.Enum,
-            EnumOptions = options,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = getter,
-            GetDisplayToken = s => JsonSerializer.Serialize(getter(s)),
-            IsNullValue = _ => false,
-            ToggleOrCycle = s => setter(s, CycleOption(getter(s), options)),
-            TryApplyText = (s, raw, _) =>
             {
-                string trimmed = raw.Trim().Trim('"');
-                string? matched = options.FirstOrDefault(o => o.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
-                if (matched == null)
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.Enum,
+                EnumOptions = options,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = getter,
+                GetDisplayToken = s => JsonSerializer.Serialize(getter(s)),
+                IsNullValue = _ => false,
+                ToggleOrCycle = s => setter(s, CycleOption(getter(s), options)),
+                TryApplyText = (s, raw, _) =>
                 {
-                    return string.Join(" / ", options);
-                }
+                    string trimmed = raw.Trim().Trim('"');
+                    string? matched = options.FirstOrDefault(o => o.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+                    if (matched == null)
+                    {
+                        return string.Join(" / ", options);
+                    }
 
-                setter(s, matched);
-                return null;
-            },
-            HasChanged = (a, b) => !string.Equals(getter(a), getter(b), StringComparison.OrdinalIgnoreCase)
-        };
+                    setter(s, matched);
+                    return null;
+                },
+                HasChanged = (a, b) => !string.Equals(getter(a), getter(b), StringComparison.OrdinalIgnoreCase)
+            };
 
         private static SettingEntry MakeStringEntry(
             string key,
@@ -391,29 +391,29 @@ namespace SuperDownload.ConsoleApp.UI
             Func<ConsoleAppSettings, string> getter,
             Action<ConsoleAppSettings, string> setter,
             bool allowEmpty) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.String,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = getter,
-            GetDisplayToken = s => JsonSerializer.Serialize(getter(s)),
-            IsNullValue = _ => false,
-            ToggleOrCycle = _ => { },
-            TryApplyText = (s, raw, str) =>
             {
-                string trimmed = raw.Trim();
-                if (!allowEmpty && string.IsNullOrWhiteSpace(trimmed))
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.String,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = getter,
+                GetDisplayToken = s => JsonSerializer.Serialize(getter(s)),
+                IsNullValue = _ => false,
+                ToggleOrCycle = _ => { },
+                TryApplyText = (s, raw, str) =>
                 {
-                    return str.IsZhCn ? "不能为空" : "Cannot be empty";
-                }
+                    string trimmed = raw.Trim();
+                    if (!allowEmpty && string.IsNullOrWhiteSpace(trimmed))
+                    {
+                        return str.IsZhCn ? "不能为空" : "Cannot be empty";
+                    }
 
-                setter(s, trimmed);
-                return null;
-            },
-            HasChanged = (a, b) => !string.Equals(getter(a), getter(b), StringComparison.Ordinal)
-        };
+                    setter(s, trimmed);
+                    return null;
+                },
+                HasChanged = (a, b) => !string.Equals(getter(a), getter(b), StringComparison.Ordinal)
+            };
 
         private static SettingEntry MakeNullableStringEntry(
             string key,
@@ -422,32 +422,32 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, string?> getter,
             Action<ConsoleAppSettings, string?> setter) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.NullableString,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = s => getter(s) ?? string.Empty,
-            GetDisplayToken = s => getter(s) == null ? "null" : JsonSerializer.Serialize(getter(s)),
-            IsNullValue = s => getter(s) == null,
-            ToggleOrCycle = _ => { },
-            TryApplyText = (s, raw, _) =>
             {
-                string trimmed = raw.Trim();
-                if (string.IsNullOrEmpty(trimmed) || trimmed.Equals("null", StringComparison.OrdinalIgnoreCase))
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.NullableString,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = s => getter(s) ?? string.Empty,
+                GetDisplayToken = s => getter(s) == null ? "null" : JsonSerializer.Serialize(getter(s)),
+                IsNullValue = s => getter(s) == null,
+                ToggleOrCycle = _ => { },
+                TryApplyText = (s, raw, _) =>
                 {
-                    setter(s, null);
-                }
-                else
-                {
-                    setter(s, trimmed);
-                }
+                    string trimmed = raw.Trim();
+                    if (string.IsNullOrEmpty(trimmed) || trimmed.Equals("null", StringComparison.OrdinalIgnoreCase))
+                    {
+                        setter(s, null);
+                    }
+                    else
+                    {
+                        setter(s, trimmed);
+                    }
 
-                return null;
-            },
-            HasChanged = (a, b) => !string.Equals(getter(a), getter(b), StringComparison.Ordinal)
-        };
+                    return null;
+                },
+                HasChanged = (a, b) => !string.Equals(getter(a), getter(b), StringComparison.Ordinal)
+            };
 
         private static SettingEntry MakeIntEntry(
             string key,
@@ -457,30 +457,30 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, int> getter,
             Action<ConsoleAppSettings, int> setter) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.Int,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = s => getter(s).ToString(CultureInfo.InvariantCulture),
-            GetDisplayToken = s => getter(s).ToString(CultureInfo.InvariantCulture),
-            IsNullValue = _ => false,
-            ToggleOrCycle = _ => { },
-            TryApplyText = (s, raw, str) =>
             {
-                if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int val) || val < minValue)
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.Int,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = s => getter(s).ToString(CultureInfo.InvariantCulture),
+                GetDisplayToken = s => getter(s).ToString(CultureInfo.InvariantCulture),
+                IsNullValue = _ => false,
+                ToggleOrCycle = _ => { },
+                TryApplyText = (s, raw, str) =>
                 {
-                    if (minValue == 1) return str.SettingsEditorValidationPositiveInt;
-                    if (minValue == 0) return str.SettingsEditorValidationNonNegativeInt;
-                    return str.SettingsEditorValidationMinInt(minValue);
-                }
+                    if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int val) || val < minValue)
+                    {
+                        if (minValue == 1) return str.SettingsEditorValidationPositiveInt;
+                        if (minValue == 0) return str.SettingsEditorValidationNonNegativeInt;
+                        return str.SettingsEditorValidationMinInt(minValue);
+                    }
 
-                setter(s, val);
-                return null;
-            },
-            HasChanged = (a, b) => getter(a) != getter(b)
-        };
+                    setter(s, val);
+                    return null;
+                },
+                HasChanged = (a, b) => getter(a) != getter(b)
+            };
 
         private static SettingEntry MakeLongEntry(
             string key,
@@ -490,28 +490,28 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, long> getter,
             Action<ConsoleAppSettings, long> setter) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.Long,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = s => getter(s).ToString(CultureInfo.InvariantCulture),
-            GetDisplayToken = s => getter(s).ToString(CultureInfo.InvariantCulture),
-            IsNullValue = _ => false,
-            ToggleOrCycle = _ => { },
-            TryApplyText = (s, raw, str) =>
             {
-                if (!long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long val) || val < minValue)
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.Long,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = s => getter(s).ToString(CultureInfo.InvariantCulture),
+                GetDisplayToken = s => getter(s).ToString(CultureInfo.InvariantCulture),
+                IsNullValue = _ => false,
+                ToggleOrCycle = _ => { },
+                TryApplyText = (s, raw, str) =>
                 {
-                    return str.SettingsEditorValidationMinLong(minValue);
-                }
+                    if (!long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long val) || val < minValue)
+                    {
+                        return str.SettingsEditorValidationMinLong(minValue);
+                    }
 
-                setter(s, val);
-                return null;
-            },
-            HasChanged = (a, b) => getter(a) != getter(b)
-        };
+                    setter(s, val);
+                    return null;
+                },
+                HasChanged = (a, b) => getter(a) != getter(b)
+            };
 
         private static SettingEntry MakeDoubleEntry(
             string key,
@@ -522,30 +522,30 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, double> getter,
             Action<ConsoleAppSettings, double> setter) => new()
-        {
-            Key = key,
-            IndentLevel = indent,
-            Kind = SettingKind.Double,
-            EnComment = en,
-            ZhComment = zh,
-            GetEditText = s => getter(s).ToString("0.####", CultureInfo.InvariantCulture),
-            GetDisplayToken = s => getter(s).ToString("0.####", CultureInfo.InvariantCulture),
-            IsNullValue = _ => false,
-            ToggleOrCycle = _ => { },
-            TryApplyText = (s, raw, str) =>
             {
-                if (!double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val) ||
-                    double.IsNaN(val) || double.IsInfinity(val) ||
-                    val <= exclusiveMin || val > inclusiveMax)
+                Key = key,
+                IndentLevel = indent,
+                Kind = SettingKind.Double,
+                EnComment = en,
+                ZhComment = zh,
+                GetEditText = s => getter(s).ToString("0.####", CultureInfo.InvariantCulture),
+                GetDisplayToken = s => getter(s).ToString("0.####", CultureInfo.InvariantCulture),
+                IsNullValue = _ => false,
+                ToggleOrCycle = _ => { },
+                TryApplyText = (s, raw, str) =>
                 {
-                    return str.SettingsEditorValidationRangeDouble(exclusiveMin, inclusiveMax);
-                }
+                    if (!double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double val) ||
+                        double.IsNaN(val) || double.IsInfinity(val) ||
+                        val <= exclusiveMin || val > inclusiveMax)
+                    {
+                        return str.SettingsEditorValidationRangeDouble(exclusiveMin, inclusiveMax);
+                    }
 
-                setter(s, val);
-                return null;
-            },
-            HasChanged = (a, b) => Math.Abs(getter(a) - getter(b)) > 1e-9
-        };
+                    setter(s, val);
+                    return null;
+                },
+                HasChanged = (a, b) => Math.Abs(getter(a) - getter(b)) > 1e-9
+            };
 
         private static void TryAddEvent(BlockingCollection<ScreenEvent> events, ScreenEvent ev)
         {

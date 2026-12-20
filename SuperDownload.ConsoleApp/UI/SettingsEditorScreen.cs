@@ -677,6 +677,5 @@ namespace SuperDownload.ConsoleApp.UI
                 RestartRecommended: restartRecommended,
                 UpdatedSettings: state.Edited);
         }
-
     }
 }

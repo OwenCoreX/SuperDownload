@@ -9,7 +9,7 @@ namespace SuperDownload.Core.Models
         /// 任务唯一标识（用于跟踪 Worker 日志与工单分流）。
         /// </summary>
         public string Id { get; init; } = string.Empty;
-        
+
         /// <summary>
         /// Physical file handle for lock-free RandomAccess writes (owned and disposed by the caller).
         /// 物理文件写入句柄（供 RandomAccess 执行无锁落盘；由调用方打开并持有，本类不负责释放）。
@@ -51,25 +51,25 @@ namespace SuperDownload.Core.Models
         /// 目标资源总字节长度（用于 Content-Range 与分块越界防御）。
         /// </summary>
         public long ContentLength { get; init; }
-        
+
         /// <summary>
         /// Optional progress reporter channel for throttled reporting loops.
         /// 周期性宏观报表上报通道（可选，供节流循环使用）。
         /// </summary>
         public IProgress<DownloadReport>? ProgressReport { get; init; }
-        
+
         /// <summary>
         /// Expected ETag header value for strict consistency verification during resume.
         /// 预期的 ETag 标头（用于断点续传强一致性校验）。
         /// </summary>
         public string? ExpectedEtag { get; init; }
-        
+
         /// <summary>
         /// Target resource download URL.
         /// 目标资源下载 URL。
         /// </summary>
         public string Url { get; init; } = string.Empty;
-        
+
         /// <summary>
         /// Pipeline lifecycle cancellation token supporting cascading Pause/Cancel shutdown.
         /// 管线生命周期取消令牌（支持 Pause / Cancel 级联退出）。

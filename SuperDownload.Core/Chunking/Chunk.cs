@@ -9,7 +9,7 @@ namespace SuperDownload.Core.Chunking
         Completed,
         Failed
     }
-    
+
     public class Chunk
     {
         public string Uuid = Guid.NewGuid().ToString();
@@ -20,25 +20,25 @@ namespace SuperDownload.Core.Chunking
         /// </summary>
         public int AssignedWorkerId { get; set; }
         public ChunkState State { get; set; } = ChunkState.Pending;
-        
+
         public long StartByte { get; set; }
         public long EndByte { get; set; }
         public long TotalBytes => EndByte - StartByte + 1;
 
         public long CurrentOffset => StartByte + DownloadedBytes;
-        
+
         public long DownloadedBytes { get; set; }
         public long RemainingBytes => TotalBytes - DownloadedBytes;
         public bool IsCompleted => TotalBytes > 0 && DownloadedBytes >= TotalBytes;
-        
+
         public int RetryCount { get; set; }
         public string? LastErrorMessage { get; set; }
-        
+
         public string? ETag { get; set; }
         // Optional hash checksum for this chunk (e.g., MD5/SHA256).
         // 该 Chunk 的哈希校验值（如 MD5/SHA256，可选）。
         public string? Checksum { get; set; }
-        
+
         private readonly object _syncRoot = new object();
 
         public Chunk(int index, long startByte, long endByte)

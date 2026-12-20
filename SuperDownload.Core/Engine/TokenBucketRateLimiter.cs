@@ -42,7 +42,7 @@ public sealed class TokenBucketRateLimiter
     /// <summary>
     /// Updates the rate limit immediately without blocking.
     /// Values less than or equal to 0 disable rate limiting and immediately release any waiting callers.
-    /// 立即热更新限速值（<= 0 表示取消限速），并唤醒正在等待限速延迟的调用方。
+    /// 立即热更新限速值（&lt;= 0 表示取消限速），并唤醒正在等待限速延迟的调用方。
     /// </summary>
     public void SetRateLimit(long bytesPerSecond)
     {

@@ -48,8 +48,8 @@ namespace SuperDownload.ConsoleApp.UI
 
     /// <summary>
     /// Full-frame htop-style live download session screen with strict non-overlapping regions,
-    /// differential row rendering (<= 10 fps), clickable wrapped action bar, and modal full-log viewer.
-    /// 全帧自绘 htop 风格实时下载会话屏幕，具备严格不重叠分区、差量行渲染（<=10fps）、可点击折行功能栏与模态完整日志查看器。
+    /// differential row rendering (&lt;= 10 fps), clickable wrapped action bar, and modal full-log viewer.
+    /// 全帧自绘 htop 风格实时下载会话屏幕，具备严格不重叠分区、差量行渲染（&lt;=10fps）、可点击折行功能栏与模态完整日志查看器。
     /// </summary>
     public sealed partial class DownloadSessionScreen : ILogSink, IDisposable
     {

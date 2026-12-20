@@ -35,7 +35,8 @@ namespace SuperDownload.Core.Engine
             return false;
         }
 
-        private bool TryStealChunk(int thiefWorkerId, out DownloadChunkTask? stolenTask, out WorkStealEventArgs? stealEvent)
+        private bool TryStealChunk(int thiefWorkerId, out DownloadChunkTask? stolenTask,
+            out WorkStealEventArgs? stealEvent)
         {
             stolenTask = null;
             stealEvent = null;
@@ -87,7 +88,8 @@ namespace SuperDownload.Core.Engine
                 return configured;
             }
 
-            double scaledSeconds = Math.Clamp(Math.Max(configured.TotalSeconds, rttMs / 1000.0 * 4.0), configured.TotalSeconds, 15.0);
+            double scaledSeconds = Math.Clamp(Math.Max(configured.TotalSeconds, rttMs / 1000.0 * 4.0),
+                configured.TotalSeconds, 15.0);
             return TimeSpan.FromSeconds(scaledSeconds);
         }
 
@@ -421,7 +423,8 @@ namespace SuperDownload.Core.Engine
 
                 return response;
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && headerCts.IsCancellationRequested)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
+                                                     headerCts.IsCancellationRequested)
             {
                 throw new TimeoutException(
                     $"HTTP response header timed out after {_downloadOption.HeaderTimeout.TotalSeconds:F1}s.");
@@ -496,16 +499,12 @@ namespace SuperDownload.Core.Engine
                 readTimeoutCts.CancelAfter(Timeout.InfiniteTimeSpan);
                 return bytesRead;
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && readTimeoutCts.IsCancellationRequested)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
+                                                     readTimeoutCts.IsCancellationRequested)
             {
                 throw new TimeoutException(
                     $"Network stream read idle timeout ({effectiveTimeout.TotalSeconds:F1}s without data; zombie connection aborted).");
             }
         }
-
-        /// <summary>
-        /// Single-stream fallback download for servers that do not support Range requests or omit Content-Length.
-        /// 单流降级下载：用于服务端不支持 Range 或无法确定 Content-Length 的场景。
-        /// </summary>
     }
 }
