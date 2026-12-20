@@ -575,15 +575,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static void ClearConsoleSafe()
         {
-            try
-            {
-                Console.ResetColor();
-                Console.Clear();
-            }
-            catch
-            {
-                // Ignore clear failures.
-            }
+            AnsiWriter.ClearViewport();
         }
     }
 }

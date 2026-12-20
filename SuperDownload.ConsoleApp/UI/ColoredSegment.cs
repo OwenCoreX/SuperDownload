@@ -60,12 +60,132 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static readonly object WriteLock = new();
         private static readonly Lazy<bool> VtEnabledLazy = new(TryEnableVirtualTerminalOutputOnce);
+        private static int _altScreenDepth;
 
         /// <summary>
         /// Gets whether ANSI Virtual Terminal processing is active on stdout.
         /// 获取标准输出是否已启用 ANSI 虚拟终端处理。
         /// </summary>
         public static bool VtEnabled => VtEnabledLazy.Value;
+
+        /// <summary>
+        /// Gets whether the writer is currently inside the terminal alternate screen buffer.
+        /// 获取当前是否处于终端备用屏幕缓冲区中。
+        /// </summary>
+        public static bool IsInAlternateScreen
+        {
+            get
+            {
+                lock (WriteLock)
+                {
+                    return _altScreenDepth > 0;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Enters the terminal alternate screen buffer (ref-counted) with line wrapping disabled
+        /// so full-screen UIs never trigger a shell scrollbar or leave scrollback artifacts on resize.
+        /// 进入引用计数的终端备用屏幕缓冲区并禁用自动换行，避免全屏界面触发宿主滚动条或在缩放时产生错版残影。
+        /// </summary>
+        public static IDisposable EnterAlternateScreen()
+        {
+            if (Console.IsOutputRedirected || !VtEnabled)
+            {
+                return NoopDisposable.Instance;
+            }
+
+            lock (WriteLock)
+            {
+                _altScreenDepth++;
+                if (_altScreenDepth == 1)
+                {
+                    try
+                    {
+                        Console.Write("\x1b[?1049h\x1b[?7l\x1b[2J\x1b[H");
+                    }
+                    catch
+                    {
+                        // Ignore terminal capability errors.
+                    }
+                }
+            }
+
+            return new AlternateScreenScope();
+        }
+
+        /// <summary>
+        /// Clears the visible viewport cleanly using ANSI VT sequences when enabled,
+        /// avoiding legacy <see cref="Console.Clear"/> scrollback/ConPTY resize desync.
+        /// 在支持 VT 时使用 ANSI 序列清空当前可视视口，避免传统 Console.Clear 在缩放时导致滚动条与错版。
+        /// </summary>
+        public static void ClearViewport()
+        {
+            if (Console.IsOutputRedirected)
+            {
+                return;
+            }
+
+            lock (WriteLock)
+            {
+                try
+                {
+                    if (VtEnabled)
+                    {
+                        Console.Write("\x1b[0m\x1b[2J\x1b[H");
+                    }
+                    else
+                    {
+                        Console.ResetColor();
+                        Console.Clear();
+                    }
+                }
+                catch
+                {
+                    // Ignore clear failures.
+                }
+            }
+        }
+
+        private sealed class NoopDisposable : IDisposable
+        {
+            public static readonly NoopDisposable Instance = new();
+            public void Dispose() { }
+        }
+
+        private sealed class AlternateScreenScope : IDisposable
+        {
+            private int _disposed;
+
+            public void Dispose()
+            {
+                if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0)
+                {
+                    return;
+                }
+
+                lock (WriteLock)
+                {
+                    if (_altScreenDepth <= 0)
+                    {
+                        return;
+                    }
+
+                    _altScreenDepth--;
+                    if (_altScreenDepth == 0)
+                    {
+                        try
+                        {
+                            Console.Write("\x1b[0m\x1b[?7h\x1b[?1049l");
+                        }
+                        catch
+                        {
+                            // Ignore terminal restore errors.
+                        }
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// Renders a sequence of styled segments into a single ANSI-formatted string whose visible display width
@@ -184,29 +304,42 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 try
                 {
-                    int bufferWidth = Console.BufferWidth;
-                    int bufferHeight = Console.BufferHeight;
-                    if (bufferWidth <= 0 || bufferHeight <= 0 || row < 0 || row >= bufferHeight)
-                    {
-                        return;
-                    }
-
-                    int safeCol = Math.Clamp(col, 0, bufferWidth - 1);
-                    int clampedMaxCols = Math.Min(maxColumns, bufferWidth - safeCol);
-                    if (clampedMaxCols <= 0)
-                    {
-                        return;
-                    }
-
-                    Console.SetCursorPosition(safeCol, row);
-
                     if (VtEnabled)
                     {
+                        int winWidth = Console.WindowWidth;
+                        int winHeight = Console.WindowHeight;
+                        if (winWidth <= 0 || winHeight <= 0 || row < 0 || row >= winHeight)
+                        {
+                            return;
+                        }
+
+                        int safeCol = Math.Clamp(col, 0, winWidth - 1);
+                        int clampedMaxCols = Math.Min(maxColumns, winWidth - safeCol);
+                        if (clampedMaxCols <= 0)
+                        {
+                            return;
+                        }
+
                         string rendered = RenderLine(segments, clampedMaxCols, padRight, padBg, ellipsize);
-                        Console.Write(rendered);
+                        Console.Write($"\x1b[{row + 1};{safeCol + 1}H{rendered}");
                     }
                     else
                     {
+                        int bufferWidth = Console.BufferWidth;
+                        int bufferHeight = Console.BufferHeight;
+                        if (bufferWidth <= 0 || bufferHeight <= 0 || row < 0 || row >= bufferHeight)
+                        {
+                            return;
+                        }
+
+                        int safeCol = Math.Clamp(col, 0, bufferWidth - 1);
+                        int clampedMaxCols = Math.Min(maxColumns, bufferWidth - safeCol);
+                        if (clampedMaxCols <= 0)
+                        {
+                            return;
+                        }
+
+                        Console.SetCursorPosition(safeCol, row);
                         WriteFallbackSegments(segments, clampedMaxCols, padRight, padBg, ellipsize);
                     }
                 }
@@ -232,21 +365,27 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 try
                 {
-                    int bufferWidth = Console.BufferWidth;
-                    int bufferHeight = Console.BufferHeight;
-                    if (bufferWidth <= 0 || bufferHeight <= 0 || row < 0 || row >= bufferHeight)
-                    {
-                        return;
-                    }
-
-                    int clampedWidth = Math.Min(width, bufferWidth);
-                    Console.SetCursorPosition(0, row);
                     if (VtEnabled)
                     {
-                        Console.Write($"\x1b[0m{new string(' ', clampedWidth)}");
+                        int winHeight = Console.WindowHeight;
+                        if (winHeight <= 0 || row < 0 || row >= winHeight)
+                        {
+                            return;
+                        }
+
+                        Console.Write($"\x1b[{row + 1};1H\x1b[0m\x1b[2K");
                     }
                     else
                     {
+                        int bufferWidth = Console.BufferWidth;
+                        int bufferHeight = Console.BufferHeight;
+                        if (bufferWidth <= 0 || bufferHeight <= 0 || row < 0 || row >= bufferHeight)
+                        {
+                            return;
+                        }
+
+                        int clampedWidth = Math.Min(width, bufferWidth);
+                        Console.SetCursorPosition(0, row);
                         Console.ResetColor();
                         Console.Write(new string(' ', clampedWidth));
                     }

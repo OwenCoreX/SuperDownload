@@ -80,17 +80,31 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.Start();
 
+            using IDisposable altScreen = AnsiWriter.EnterAlternateScreen();
             try
             {
                 ClearConsoleSafe();
                 Render(info, state, strings);
 
+                ScreenEvent? pendingEvent = null;
                 while (true)
                 {
-                    ScreenEvent ev = events.Take();
+                    ScreenEvent ev = pendingEvent ?? events.Take();
+                    pendingEvent = null;
 
                     if (ev is ResizeScreenEvent)
                     {
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is ResizeScreenEvent)
+                            {
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
                         ClearConsoleSafe();
                         Render(info, state, strings);
                         continue;
@@ -531,6 +545,11 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static int SafeWindowTop()
         {
+            if (AnsiWriter.IsInAlternateScreen)
+            {
+                return 0;
+            }
+
             try
             {
                 return Console.WindowTop;
@@ -558,20 +577,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static void ClearConsoleSafe()
         {
-            if (Console.IsOutputRedirected)
-            {
-                return;
-            }
-
-            try
-            {
-                Console.ResetColor();
-                Console.Clear();
-            }
-            catch
-            {
-                // Ignore clear failures on non-interactive terminals.
-            }
+            AnsiWriter.ClearViewport();
         }
     }
 }

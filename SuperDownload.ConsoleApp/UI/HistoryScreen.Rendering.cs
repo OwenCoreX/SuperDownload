@@ -766,14 +766,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static void ClearConsoleSafe()
         {
-            try
-            {
-                Console.Clear();
-            }
-            catch
-            {
-                // Ignore console clear errors.
-            }
+            AnsiWriter.ClearViewport();
         }
 
         private static void TryAddEvent(BlockingCollection<ScreenEvent> events, ScreenEvent ev)

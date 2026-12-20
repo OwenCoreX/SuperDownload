@@ -188,17 +188,31 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.Start();
 
+            using IDisposable altScreen = AnsiWriter.EnterAlternateScreen();
             try
             {
                 ClearConsoleSafe();
                 Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
 
+                ScreenEvent? pendingEvent = null;
                 while (true)
                 {
-                    ScreenEvent ev = events.Take();
+                    ScreenEvent ev = pendingEvent ?? events.Take();
+                    pendingEvent = null;
 
                     if (ev is ResizeScreenEvent)
                     {
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is ResizeScreenEvent)
+                            {
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
                         ClearConsoleSafe();
                         Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
                         continue;

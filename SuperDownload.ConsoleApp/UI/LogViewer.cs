@@ -63,6 +63,8 @@ namespace SuperDownload.ConsoleApp.UI
                 _wakeEvent.Set();
             });
 
+            using IDisposable altScreen = AnsiWriter.EnterAlternateScreen();
+
             _input.KeyPressed += OnKeyPressed;
             _input.MouseClicked += OnMouseClicked;
             _input.Resized += OnResized;
@@ -110,7 +112,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (fullRedraw)
             {
-                try { Console.Clear(); } catch { }
+                AnsiWriter.ClearViewport();
                 lastWidth = width;
                 lastHeight = height;
                 rowCache = new string?[height];

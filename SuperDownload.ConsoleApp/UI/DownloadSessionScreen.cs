@@ -68,6 +68,7 @@ namespace SuperDownload.ConsoleApp.UI
         private readonly object _dataLock = new();
         private readonly object _lifecycleLock = new();
         private readonly object _renderLock = new();
+        private IDisposable? _altScreen;
 
         private readonly IReadOnlyList<ColoredSegment>[] _logRing = new IReadOnlyList<ColoredSegment>[MaxLogEntries];
         private int _logWriteIndex;
@@ -226,8 +227,9 @@ namespace SuperDownload.ConsoleApp.UI
                     return;
                 }
 
+                _altScreen = AnsiWriter.EnterAlternateScreen();
                 try { Console.CursorVisible = false; } catch { }
-                try { Console.Clear(); } catch { }
+                AnsiWriter.ClearViewport();
 
                 lock (_renderLock)
                 {
@@ -293,16 +295,27 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (!_isRedirected)
             {
-                try
+                bool wasAltScreen = AnsiWriter.IsInAlternateScreen;
+                try { _altScreen?.Dispose(); } catch { }
+                _altScreen = null;
+
+                if (!wasAltScreen)
                 {
-                    Console.ResetColor();
-                    int targetRow = Math.Max(0, Console.WindowHeight - 1);
-                    Console.SetCursorPosition(0, targetRow);
-                    Console.WriteLine();
+                    try
+                    {
+                        Console.ResetColor();
+                        int targetRow = Math.Max(0, Console.WindowHeight - 1);
+                        Console.SetCursorPosition(0, targetRow);
+                        Console.WriteLine();
+                    }
+                    catch
+                    {
+                        // Ignore terminal state restoration errors.
+                    }
                 }
-                catch
+                else
                 {
-                    // Ignore terminal state restoration errors.
+                    try { Console.ResetColor(); } catch { }
                 }
 
                 try { Console.CursorVisible = true; } catch { }
@@ -548,7 +561,7 @@ namespace SuperDownload.ConsoleApp.UI
 
                 if (_forceFullRedraw || width != _lastWidth || height != _lastHeight)
                 {
-                    try { Console.Clear(); } catch { }
+                    AnsiWriter.ClearViewport();
                     _lastWidth = width;
                     _lastHeight = height;
                     _rowCache = new string?[height];

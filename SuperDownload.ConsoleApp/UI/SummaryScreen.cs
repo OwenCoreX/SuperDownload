@@ -145,17 +145,32 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.Start();
 
+            using IDisposable altScreen = AnsiWriter.EnterAlternateScreen();
             try
             {
                 ClearConsoleSafe();
                 Render(data, settings, strings, isClassic, workerMode, state);
 
+                ScreenEvent? pendingEvent = null;
                 while (true)
                 {
-                    ScreenEvent ev = events.Take();
+                    ScreenEvent ev = pendingEvent ?? events.Take();
+                    pendingEvent = null;
 
                     if (ev is ResizeScreenEvent)
                     {
+                        // Coalesce consecutive resize events during window dragging to avoid redundant full redraws.
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is ResizeScreenEvent)
+                            {
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
                         ClearConsoleSafe();
                         Render(data, settings, strings, isClassic, workerMode, state);
                         continue;

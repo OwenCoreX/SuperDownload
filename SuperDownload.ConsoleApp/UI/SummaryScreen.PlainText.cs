@@ -156,15 +156,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static void ClearConsoleSafe()
         {
-            try
-            {
-                Console.ResetColor();
-                Console.Clear();
-            }
-            catch
-            {
-                // Ignore clear failures.
-            }
+            AnsiWriter.ClearViewport();
         }
 
         private static void TryAddEvent(BlockingCollection<ScreenEvent> queue, ScreenEvent ev)
