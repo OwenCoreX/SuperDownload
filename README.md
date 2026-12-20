@@ -13,7 +13,7 @@
 <div align="center">
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-green.svg)](#)
+[![Version](https://img.shields.io/badge/version-1.0.1-green.svg)](#)
 [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
 
 </div>
@@ -27,6 +27,29 @@
   <span> · </span>
   <a href="#-whats-new">Release notes</a>
 </h3>
+
+<details open>
+<summary><b>📸 Screenshots & TUI Demos (Click to collapse)</b></summary>
+<figure align="center">
+  <img src="doc/images/en-demo-downloading.png" alt="SuperDownload.ConsoleApp Downloading Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp Downloading Page (Demo)</figcaption>
+</figure>
+
+<figure align="center">
+  <img src="doc/images/en-demo-task-confirm.png" alt="SuperDownload.ConsoleApp Confirm Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp Confirm Page (Demo)</figcaption>
+</figure>
+
+<figure align="center">
+  <img src="doc/images/en-demo-download-result.png" alt="SuperDownload.ConsoleApp Task Result Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp Task Result Page (Demo)</figcaption>
+</figure>
+
+<figure align="center">
+  <img src="doc/images/en-demo-about.png" alt="SuperDownload.ConsoleApp About Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp About Page (Demo)</figcaption>
+</figure>
+</details>
 
 ## ✨ Highlights
 
@@ -66,7 +89,7 @@
 5. **📋 Native Win32 Clipboard Integration**
    `ConsoleApp` achieves **zero third-party NuGet dependencies**, relying solely on native Win32 P/Invoke for reliable clipboard URL reading and result copying—keeping the published binary ultra-lean.
 
-   ## 📦 Installation
+## 📦 Installation
 
 ### Prerequisites
 

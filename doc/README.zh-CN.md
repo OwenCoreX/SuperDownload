@@ -14,7 +14,7 @@
 <div align="center">
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](../LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-green.svg)](#)
+[![Version](https://img.shields.io/badge/version-1.0.1-green.svg)](#)
 [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
 
 </div>
@@ -28,6 +28,29 @@
   <span> · </span>
   <a href="#-更新日志">更新日志</a>
 </h3>
+
+<details open>
+<summary><b>📸 截图 & TUI 页面示例 (点击此处以收起)</b></summary>
+<figure align="center">
+  <img src="images/zh-demo-downloading.png" alt="SuperDownload.ConsoleApp Downloading Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp 下载页面 (演示)</figcaption>
+</figure>
+
+<figure align="center">
+  <img src="images/zh-demo-task-confirm.png" alt="SuperDownload.ConsoleApp Confirm Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp 任务确认页面 (演示)</figcaption>
+</figure>
+
+<figure align="center">
+  <img src="images/zh-demo-download-result.png" alt="SuperDownload.ConsoleApp Task Result Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp 任务总结页面 (演示)</figcaption>
+</figure>
+
+<figure align="center">
+  <img src="images/zh-demo-about.png" alt="SuperDownload.ConsoleApp About Page (Demo）" width="80%">
+  <figcaption>SuperDownload.ConsoleApp 关于 (演示)</figcaption>
+</figure>
+</details>
 
 ## ✨ 核心亮点
 
