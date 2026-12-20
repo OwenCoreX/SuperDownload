@@ -1,6 +1,39 @@
-bin/
-obj/
-/packages/
-riderModule.iml
-/_ReSharper.Caches/
+# ====== .NET Build Output ======
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+artifacts/
+publish/
+
+# ====== NuGet Cache ======
+packages/
+*.nupkg
+*.snupkg
+
+# ====== JetBrains Rider & ReSharper ======
 .idea/
+*.iml
+_ReSharper.Caches/
+*.sln.iml
+*.DotSettings.user
+
+# ====== Visual Studio / VS Code ======
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vscode/
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# ====== SuperDownload Runtime Artifacts ======
+*.log
+*.checkpoint.json
+
+# ====== OS Generated ======
+.DS_Store
+Thumbs.db
+Desktop.ini
