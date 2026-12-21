@@ -12,9 +12,10 @@
 
 <div align="center">
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.1-green.svg)](#)
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
+[![License](https://img.shields.io/github/license/OwenCoreX/SuperDownload?color=blue)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/OwenCoreX/SuperDownload?color=green)](https://github.com/OwenCoreX/SuperDownload/releases/latest)
+[![.NET](https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![Downloads](https://img.shields.io/github/downloads/OwenCoreX/SuperDownload/total?color=brightgreen)](https://github.com/OwenCoreX/SuperDownload/releases)
 
 </div>
 
@@ -30,25 +31,38 @@
 
 <details open>
 <summary><b>📸 Screenshots & TUI Demos (Click to collapse)</b></summary>
-<figure align="center">
-  <img src="doc/images/en-demo-downloading.png" alt="SuperDownload.ConsoleApp Downloading Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp Downloading Page (Demo)</figcaption>
-</figure>
+<br>
 
-<figure align="center">
-  <img src="doc/images/en-demo-task-confirm.png" alt="SuperDownload.ConsoleApp Confirm Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp Confirm Page (Demo)</figcaption>
-</figure>
+<p align="center">
+  <img src="doc/images/en-demo-downloading.png" alt="SuperDownload.ConsoleApp Downloading Page (Demo)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp Downloading Page (Demo)</em>
+</p>
 
-<figure align="center">
-  <img src="doc/images/en-demo-download-result.png" alt="SuperDownload.ConsoleApp Task Result Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp Task Result Page (Demo)</figcaption>
-</figure>
+<br>
 
-<figure align="center">
-  <img src="doc/images/en-demo-about.png" alt="SuperDownload.ConsoleApp About Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp About Page (Demo)</figcaption>
-</figure>
+<p align="center">
+  <img src="doc/images/en-demo-task-confirm.png" alt="SuperDownload.ConsoleApp Confirm Page (Demo)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp Confirm Page (Demo)</em>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="doc/images/en-demo-download-result.png" alt="SuperDownload.ConsoleApp Task Result Page (Demo)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp Task Result Page (Demo)</em>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="doc/images/en-demo-about.png" alt="SuperDownload.ConsoleApp About Page (Demo)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp About Page (Demo)</em>
+</p>
+
 </details>
 
 ## ✨ Highlights

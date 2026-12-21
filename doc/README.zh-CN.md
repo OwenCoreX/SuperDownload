@@ -13,9 +13,10 @@
 
 <div align="center">
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](../LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.1-green.svg)](#)
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](#)
+[![License](https://img.shields.io/github/license/OwenCoreX/SuperDownload?color=blue)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/OwenCoreX/SuperDownload?color=green)](https://github.com/OwenCoreX/SuperDownload/releases/latest)
+[![.NET](https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![Downloads](https://img.shields.io/github/downloads/OwenCoreX/SuperDownload/total?color=brightgreen)](https://github.com/OwenCoreX/SuperDownload/releases)
 
 </div>
 
@@ -31,25 +32,38 @@
 
 <details open>
 <summary><b>📸 截图 & TUI 页面示例 (点击此处以收起)</b></summary>
-<figure align="center">
-  <img src="images/zh-demo-downloading.png" alt="SuperDownload.ConsoleApp Downloading Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp 下载页面 (演示)</figcaption>
-</figure>
+<br>
 
-<figure align="center">
-  <img src="images/zh-demo-task-confirm.png" alt="SuperDownload.ConsoleApp Confirm Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp 任务确认页面 (演示)</figcaption>
-</figure>
+<p align="center">
+  <img src="images/zh-demo-downloading.png" alt="SuperDownload.ConsoleApp 下载页面 (演示)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp 下载页面 (演示)</em>
+</p>
 
-<figure align="center">
-  <img src="images/zh-demo-download-result.png" alt="SuperDownload.ConsoleApp Task Result Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp 任务总结页面 (演示)</figcaption>
-</figure>
+<br>
 
-<figure align="center">
-  <img src="images/zh-demo-about.png" alt="SuperDownload.ConsoleApp About Page (Demo）" width="80%">
-  <figcaption>SuperDownload.ConsoleApp 关于 (演示)</figcaption>
-</figure>
+<p align="center">
+  <img src="images/zh-demo-task-confirm.png" alt="SuperDownload.ConsoleApp 任务确认页面 (演示)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp 任务确认页面 (演示)</em>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="images/zh-demo-download-result.png" alt="SuperDownload.ConsoleApp 任务总结页面 (演示)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp 任务总结页面 (演示)</em>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="images/zh-demo-about.png" alt="SuperDownload.ConsoleApp 关于 (演示)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp 关于 (演示)</em>
+</p>
+
 </details>
 
 ## ✨ 核心亮点
