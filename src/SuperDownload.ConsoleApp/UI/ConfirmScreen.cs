@@ -84,6 +84,8 @@ namespace SuperDownload.ConsoleApp.UI
                 IsEditingFileName || IsEditingSaveDirectory || IsEditingProxyUrl || IsEditingHeader || IsEditingMirror || IsEditingExpectedHash;
             public string EditBuffer { get; set; } = string.Empty;
             public int EditCursor { get; set; }
+            public bool IsViewingDetails { get; set; }
+            public int SavedMainScrollOffset { get; set; }
             public int ScrollOffset { get; set; }
             public int FileNameContentLineIndex { get; set; } = -1;
             public int SaveDirectoryContentLineIndex { get; set; } = -1;
@@ -314,6 +316,11 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
+            if (state.IsViewingDetails)
+            {
+                return null;
+            }
+
             if (state.IsAnyInlineEdit)
             {
                 return null;
@@ -375,6 +382,55 @@ namespace SuperDownload.ConsoleApp.UI
             RenderState state,
             BlockingCollection<ScreenEvent> events)
         {
+            if (state.IsViewingDetails)
+            {
+                if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
+                {
+                    CopyDetailsToClipboard(probe, strings, state);
+                    return null;
+                }
+
+                switch (key.ConsoleKey)
+                {
+                    case ConsoleKey.C:
+                        CopyDetailsToClipboard(probe, strings, state);
+                        return null;
+
+                    case ConsoleKey.Escape:
+                    case ConsoleKey.Backspace:
+                    case ConsoleKey.F6:
+                        ExitDetailsView(state);
+                        return null;
+
+                    case ConsoleKey.UpArrow:
+                        state.ScrollOffset = Math.Max(0, state.ScrollOffset - 1);
+                        return null;
+
+                    case ConsoleKey.DownArrow:
+                        state.ScrollOffset = Math.Min(GetMaxScroll(state), state.ScrollOffset + 1);
+                        return null;
+
+                    case ConsoleKey.PageUp:
+                        state.ScrollOffset = Math.Max(0, state.ScrollOffset - Math.Max(1, state.ContentViewportRows - 1));
+                        return null;
+
+                    case ConsoleKey.PageDown:
+                        state.ScrollOffset = Math.Min(GetMaxScroll(state), state.ScrollOffset + Math.Max(1, state.ContentViewportRows - 1));
+                        return null;
+
+                    case ConsoleKey.Home:
+                        state.ScrollOffset = 0;
+                        return null;
+
+                    case ConsoleKey.End:
+                        state.ScrollOffset = GetMaxScroll(state);
+                        return null;
+
+                    default:
+                        return null;
+                }
+            }
+
             if (state.ConfirmingInsecureTls)
             {
                 switch (key.ConsoleKey)
@@ -392,6 +448,11 @@ namespace SuperDownload.ConsoleApp.UI
                     default:
                         return null;
                 }
+            }
+
+            if (state.IsViewingDetails)
+            {
+                return null;
             }
 
             if (state.IsAnyInlineEdit)
@@ -491,6 +552,10 @@ namespace SuperDownload.ConsoleApp.UI
 
                     return null;
 
+                case ConsoleKey.F6:
+                    EnterDetailsView(state);
+                    return null;
+
                 case ConsoleKey.D:
                     OpenFolderInShell(state.CurrentSaveDirectory, strings, state);
                     return null;
@@ -580,6 +645,18 @@ namespace SuperDownload.ConsoleApp.UI
                 case "expand":
                     state.Expanded = !state.Expanded;
                     state.ScrollOffset = 0;
+                    return null;
+
+                case "details":
+                    EnterDetailsView(state);
+                    return null;
+
+                case "details_copy":
+                    CopyDetailsToClipboard(probe, strings, state);
+                    return null;
+
+                case "details_back":
+                    ExitDetailsView(state);
                     return null;
 
                 case "edit_confirm":

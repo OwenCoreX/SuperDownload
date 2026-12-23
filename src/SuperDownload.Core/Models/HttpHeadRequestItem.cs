@@ -55,6 +55,9 @@ public class HttpHeadRequestItem
 
     public string? HttpHeadersString { get; init; }
     public string? RequestHeadersString { get; init; }
+    public string? HttpStatusLine { get; init; }
+    public IReadOnlyList<KeyValuePair<string, IReadOnlyList<string>>> ResponseHeaders { get; init; } = [];
+    public IReadOnlyList<KeyValuePair<string, IReadOnlyList<string>>> ContentHeaders { get; init; } = [];
     public Version? HttpVersion { get; init; }
     public IReadOnlyList<HttpRedirectHop> RedirectHops { get; init; } = [];
     public int RedirectCount => RedirectHops.Count;

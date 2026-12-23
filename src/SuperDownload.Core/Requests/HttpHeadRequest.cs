@@ -77,6 +77,9 @@ namespace SuperDownload.Core.Requests
                             ErrorMessage = $"Too many redirects (> {_maxRedirects} hops).",
                             RequestHeadersString = result.RequestHeaders,
                             HttpHeadersString = GetHttpHeaderString(result.Response),
+                            HttpStatusLine = GetHttpStatusLine(result.Response),
+                            ResponseHeaders = CaptureResponseHeaders(result.Response),
+                            ContentHeaders = CaptureContentHeaders(result.Response),
                             RedirectHops = redirectHops,
                             HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                         };
@@ -175,6 +178,9 @@ namespace SuperDownload.Core.Requests
                         ErrorMessage = $"Too many redirects (> {_maxRedirects} hops).",
                         RequestHeadersString = result.RequestHeaders,
                         HttpHeadersString = GetHttpHeaderString(result.Response),
+                        HttpStatusLine = GetHttpStatusLine(result.Response),
+                        ResponseHeaders = CaptureResponseHeaders(result.Response),
+                        ContentHeaders = CaptureContentHeaders(result.Response),
                         RedirectHops = redirectHops,
                         HasHttpsToHttpDowngrade = result.HasHttpsToHttpDowngrade
                     };
@@ -310,6 +316,9 @@ namespace SuperDownload.Core.Requests
             CancellationToken cancellationToken)
         {
             string responseHeadersString = GetHttpHeaderString(response);
+            string statusLine = GetHttpStatusLine(response);
+            var responseHeaders = CaptureResponseHeaders(response);
+            var contentHeaders = CaptureContentHeaders(response);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -326,6 +335,9 @@ namespace SuperDownload.Core.Requests
                     ErrorMessage = statusEx.Message,
                     RequestHeadersString = requestHeadersString,
                     HttpHeadersString = responseHeadersString,
+                    HttpStatusLine = statusLine,
+                    ResponseHeaders = responseHeaders,
+                    ContentHeaders = contentHeaders,
                     RedirectHops = redirectHops,
                     HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };
@@ -345,6 +357,9 @@ namespace SuperDownload.Core.Requests
                     ErrorMessage = $"HTTP {(int)response.StatusCode} {response.StatusCode} returned empty body; no downloadable content.",
                     RequestHeadersString = requestHeadersString,
                     HttpHeadersString = responseHeadersString,
+                    HttpStatusLine = statusLine,
+                    ResponseHeaders = responseHeaders,
+                    ContentHeaders = contentHeaders,
                     RedirectHops = redirectHops,
                     HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade
                 };
@@ -373,6 +388,9 @@ namespace SuperDownload.Core.Requests
                 IsDownloadable = IsDownloadableBinaryFile(response),
                 RequestHeadersString = requestHeadersString,
                 HttpHeadersString = responseHeadersString,
+                HttpStatusLine = statusLine,
+                ResponseHeaders = responseHeaders,
+                ContentHeaders = contentHeaders,
                 RedirectHops = redirectHops,
                 HasHttpsToHttpDowngrade = hasHttpsToHttpDowngrade,
                 HttpRawResponseMessage = response
@@ -416,6 +434,48 @@ namespace SuperDownload.Core.Requests
             }
 
             return builder.ToString().TrimEnd();
+        }
+
+        private static string GetHttpStatusLine(HttpResponseMessage? response)
+        {
+            if (response == null)
+            {
+                return string.Empty;
+            }
+
+            return $"HTTP/{response.Version} {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd();
+        }
+
+        private static IReadOnlyList<KeyValuePair<string, IReadOnlyList<string>>> CaptureResponseHeaders(HttpResponseMessage? response)
+        {
+            if (response == null)
+            {
+                return [];
+            }
+
+            var list = new List<KeyValuePair<string, IReadOnlyList<string>>>();
+            foreach (var header in response.Headers)
+            {
+                list.Add(new KeyValuePair<string, IReadOnlyList<string>>(header.Key, [.. header.Value]));
+            }
+
+            return list;
+        }
+
+        private static IReadOnlyList<KeyValuePair<string, IReadOnlyList<string>>> CaptureContentHeaders(HttpResponseMessage? response)
+        {
+            if (response?.Content == null)
+            {
+                return [];
+            }
+
+            var list = new List<KeyValuePair<string, IReadOnlyList<string>>>();
+            foreach (var header in response.Content.Headers)
+            {
+                list.Add(new KeyValuePair<string, IReadOnlyList<string>>(header.Key, [.. header.Value]));
+            }
+
+            return list;
         }
 
         private static string GetHttpHeaderString(HttpResponseMessage? response)

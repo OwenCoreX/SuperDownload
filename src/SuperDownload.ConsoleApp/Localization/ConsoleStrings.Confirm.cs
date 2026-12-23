@@ -159,5 +159,32 @@ namespace SuperDownload.ConsoleApp.Localization
             $"{algorithm}: {hexValue} (source: {source})",
             $"{algorithm}: {hexValue} (来源: {source})",
             $"{algorithm}: {hexValue} (來源: {source})");
+
+        // HTTP Response Headers Details subpage
+        public string ConfirmBarDetails => T("Details", "详细信息", "詳細資訊");
+        public string ConfirmDetailsTitle => T(
+            "SuperDownload.ConsoleApp ─ HTTP Response Details",
+            "SuperDownload.ConsoleApp ─ HTTP 响应详细信息",
+            "SuperDownload.ConsoleApp ─ HTTP 回應詳細資訊");
+        public string ConfirmDetailsBarCopy => T("Copy", "复制", "複製");
+        public string ConfirmDetailsBarBack => T("Back", "返回", "返回");
+        public string ConfirmDetailsCopiedNotice => T(
+            "✓ Copied HTTP response headers to clipboard.",
+            "✓ 已复制 HTTP 响应头信息到剪贴板。",
+            "✓ 已複製 HTTP 回應標頭資訊到剪貼簿。");
+        public string ConfirmDetailsCopyFailedNotice => T(
+            "Failed to copy to clipboard.",
+            "复制到剪贴板失败。",
+            "複製到剪貼簿失敗。");
+        public string ConfirmDetailsEmptyNotice => T(
+            "No HTTP response headers were received from the server.",
+            "未从服务器接收到 HTTP 响应头信息。",
+            "未從伺服器接收到 HTTP 回應標頭資訊。");
+        public string ConfirmDetailsSectionOverview => T("Overview", "响应概览", "回應概覽");
+        public string ConfirmDetailsSectionResponseHeaders(int count) =>
+            $"HttpResponseMessage.Headers ({count})";
+        public string ConfirmDetailsSectionContentHeaders(int count) =>
+            $"HttpResponseMessage.Content.Headers ({count})";
+        public string ConfirmDetailsEmptyGroup => T("(None)", "（无）", "（無）");
     }
 }

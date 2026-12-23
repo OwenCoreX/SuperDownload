@@ -27,9 +27,10 @@ namespace SuperDownload.ConsoleApp.UI
             GetWindowSize(out int width, out int height);
 
             // 1. Top title bar (dark green on probe success, dark red on probe failure)
+            string titleText = state.IsViewingDetails ? strings.ConfirmDetailsTitle : strings.ConfirmScreenTitle;
             IReadOnlyList<ColoredSegment> titleSegs = probe.IsSuccess
-                ? HtopBar.TitleGreen(strings.ConfirmScreenTitle, width)
-                : HtopBar.TitleRed(strings.ConfirmScreenTitle, width);
+                ? HtopBar.TitleGreen(titleText, width)
+                : HtopBar.TitleRed(titleText, width);
             AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop bar items
@@ -54,16 +55,18 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 3. Build content lines
             int contentWidth = Math.Max(20, width - 2); // reserve 1 col left padding + 1 col right scrollbar
-            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(
-                probe,
-                settings,
-                strings,
-                readOnlyFileName,
-                readOnlySaveDirectory,
-                resumeProgressPercent,
-                estimatedChunkCount,
-                contentWidth,
-                state);
+            List<IReadOnlyList<ColoredSegment>> lines = state.IsViewingDetails
+                ? BuildDetailsContentLines(probe, strings, contentWidth)
+                : BuildContentLines(
+                    probe,
+                    settings,
+                    strings,
+                    readOnlyFileName,
+                    readOnlySaveDirectory,
+                    resumeProgressPercent,
+                    estimatedChunkCount,
+                    contentWidth,
+                    state);
 
             state.TotalContentLines = lines.Count;
             int maxScroll = GetMaxScroll(state);
@@ -175,6 +178,15 @@ namespace SuperDownload.ConsoleApp.UI
             RenderState state,
             ConsoleStrings strings)
         {
+            if (state.IsViewingDetails)
+            {
+                return
+                [
+                    new HtopItem("C", strings.ConfirmDetailsBarCopy, "details_copy", Enabled: true),
+                    new HtopItem("Esc", strings.ConfirmDetailsBarBack, "details_back", Enabled: true)
+                ];
+            }
+
             if (state.ConfirmingInsecureTls)
             {
                 return
@@ -246,6 +258,7 @@ namespace SuperDownload.ConsoleApp.UI
                 failItems.Add(new HtopItem("H", strings.ConfirmLabelHeaders, "edit_header", Enabled: true));
                 failItems.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
                 failItems.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
+                failItems.Add(new HtopItem("F6", strings.ConfirmBarDetails, "details", Enabled: true));
                 failItems.Add(new HtopItem("Esc", strings.ConfirmBarBack, "cancel", Enabled: true));
                 return failItems;
             }
@@ -272,6 +285,7 @@ namespace SuperDownload.ConsoleApp.UI
             items.Add(new HtopItem("V", strings.ConfirmLabelExpectedHash, "edit_hash", Enabled: true));
             items.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
             items.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
+            items.Add(new HtopItem("F6", strings.ConfirmBarDetails, "details", Enabled: true));
             items.Add(new HtopItem("Esc", strings.ConfirmBarCancel, "cancel", Enabled: true));
             return items;
         }
