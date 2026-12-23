@@ -127,7 +127,7 @@ namespace SuperDownload.Core.Engine
                         {
                             NotifyRateLimited(retryAfter);
                         }
-                        else if (statusCode == 503)
+                        else if (statusCode is 503 or (>= 600 and <= 699))
                         {
                             NotifyServerOverloaded(retryAfter);
                         }
@@ -373,6 +373,7 @@ namespace SuperDownload.Core.Engine
             }
 
             Interlocked.Increment(ref _activeWorkers);
+            Interlocked.Increment(ref _activeHedgeWorkers);
             Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 1);
             long workStartTimestamp = Stopwatch.GetTimestamp();
             CancellationToken raceToken = task.JobTracker != null
@@ -458,6 +459,7 @@ namespace SuperDownload.Core.Engine
             bool forceHttp11 = false;
             string? excludeUrl = null;
             int stragglerEvictions = 0;
+            int lowSpeedReconnects = 0;
 
             for (int retryCount = 1; ;)
             {
@@ -477,10 +479,36 @@ namespace SuperDownload.Core.Engine
                         buffer,
                         forceHttp11,
                         excludeUrl,
+                        allowLowSpeedAbort: lowSpeedReconnects < MaxLowSpeedReconnectsPerChunk,
                         url => lastAttemptUrl = url,
                         attemptCts.Token).ConfigureAwait(false);
                     NotifyChunkSuccess();
                     return;
+                }
+                catch (ChunkLowSpeedException lowSpeedEx) when (!cancellationToken.IsCancellationRequested)
+                {
+                    excludeUrl = lastAttemptUrl;
+                    lowSpeedReconnects++;
+                    // Soft low-speed reconnect: do not deplete the hard retry budget. Once the soft cap is reached,
+                    // the next attempt runs with allowLowSpeedAbort=false and degrades gracefully to finish downloading.
+                    TimeSpan cooldown = TimeSpan.FromSeconds(1.5 + lowSpeedReconnects + Random.Shared.NextDouble() * 1.0);
+                    _diagnostics.Report(
+                        DiagnosticSeverity.Warning,
+                        DiagnosticKind.ChunkRetry,
+                        $"Chunk #{task.Chunk.Index} low-speed reconnect {lowSpeedReconnects}/{MaxLowSpeedReconnectsPerChunk} in {cooldown.TotalSeconds:F1}s: {lowSpeedEx.Message}",
+                        lowSpeedEx,
+                        chunkIndex: task.Chunk.Index);
+                    _logger.LogDebug(
+                        lowSpeedEx,
+                        "Chunk #{ChunkIndex} soft low-speed reconnect ({Attempt}/{MaxAttempts}); degrading to persistent download after cap.",
+                        task.Chunk.Index,
+                        lowSpeedReconnects,
+                        MaxLowSpeedReconnectsPerChunk);
+
+                    ReleaseTransferSlot();
+                    slotHeld = false;
+                    await Task.Delay(cooldown, cancellationToken).ConfigureAwait(false);
+                    continue;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested &&
                                                          slot.ConsumeEvictionRequest())
@@ -525,7 +553,7 @@ namespace SuperDownload.Core.Engine
                     {
                         NotifyRateLimited(retryAfter);
                     }
-                    else if (statusCode == 503)
+                    else if (statusCode is 503 or (>= 600 and <= 699))
                     {
                         NotifyServerOverloaded(retryAfter);
                     }
@@ -596,6 +624,7 @@ namespace SuperDownload.Core.Engine
             byte[] buffer,
             bool forceHttp11,
             string? excludeUrl,
+            bool allowLowSpeedAbort,
             Action<string>? onUrlSelected,
             CancellationToken cancellationToken)
         {
@@ -774,12 +803,13 @@ namespace SuperDownload.Core.Engine
                         attemptBytesRead += bytesToWrite;
                         recentWindowBytesRead += bytesToWrite;
 
-                        // RTT-aware per-chunk sustained low-speed circuit breaker:
-                        // waits for an RTT-scaled grace window and checks BOTH cumulative and recent-window throughput
-                        // so TCP slow-start connections that are actively ramping up are never prematurely aborted.
-                        // RTT 自适应单分块持续低速熔断器：在高 RTT 链路自动放宽观察窗口，并同时检查累计均速与近期滑动速度，
-                        // 避免误杀仍在 TCP 慢启动爬坡阶段的正常连接（用户主动限速时跳过）。
-                        if (_downloadOption.MinChunkSpeedBytesPerSecond > 0 &&
+                        // RTT-aware & dynamic per-chunk sustained low-speed circuit breaker:
+                        // scales threshold with pool fair-share throughput (min(configured, totalSpeed / activeWorkers * 0.2))
+                        // so slow/high-RTT links are never falsely aborted while genuinely stalled edges still reconnect.
+                        // RTT 与全局速率自适应单分块持续低速熔断器：按当前平均单块速率的 20% 动态调整阈值，
+                        // 避免弱网高并发下误杀正常分块（用户主动限速或已达软重连上限降级续传时跳过）。
+                        if (allowLowSpeedAbort &&
+                            _downloadOption.MinChunkSpeedBytesPerSecond > 0 &&
                             _rateLimiter.RateLimitBytesPerSecond <= 0 &&
                             remainingBeforeWrite - bytesToWrite > 0)
                         {
@@ -789,13 +819,15 @@ namespace SuperDownload.Core.Engine
 
                             if (attemptElapsed >= lowSpeedGraceWindow && recentElapsed >= recentSpeedWindow)
                             {
+                                double effectiveThresholdBps = GetEffectiveLowSpeedThresholdBps();
                                 double attemptAvgSpeed = attemptBytesRead / attemptElapsed.TotalSeconds;
                                 double recentAvgSpeed = recentWindowBytesRead / recentElapsed.TotalSeconds;
-                                if (attemptAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond &&
-                                    recentAvgSpeed < _downloadOption.MinChunkSpeedBytesPerSecond)
+                                if (effectiveThresholdBps > 0 &&
+                                    attemptAvgSpeed < effectiveThresholdBps &&
+                                    recentAvgSpeed < effectiveThresholdBps)
                                 {
-                                    throw new TimeoutException(
-                                        $"Chunk #{task.Chunk.Index} sustained low speed (avg {attemptAvgSpeed:F0} B/s, recent {recentAvgSpeed:F0} B/s < {_downloadOption.MinChunkSpeedBytesPerSecond} B/s over {attemptElapsed.TotalSeconds:F1}s); reconnecting.");
+                                    throw new ChunkLowSpeedException(
+                                        $"Chunk #{task.Chunk.Index} sustained low speed (avg {attemptAvgSpeed:F0} Byte/s, recent {recentAvgSpeed:F0} Byte/s < {effectiveThresholdBps:F0} Byte/s over {attemptElapsed.TotalSeconds:F1}s); reconnecting.");
                                 }
 
                                 recentWindowStartTimestamp = nowTs;
@@ -874,6 +906,7 @@ namespace SuperDownload.Core.Engine
             var ct = linkedCts.Token;
 
             Interlocked.Increment(ref _activeWorkers);
+            Interlocked.Increment(ref _activeHedgeWorkers);
             Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 1);
             long workStartTimestamp = Stopwatch.GetTimestamp();
             bool slotHeld = false;
@@ -1061,6 +1094,7 @@ namespace SuperDownload.Core.Engine
                 Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 0);
                 Interlocked.Add(ref _workerMetrics[workerId - 1].ActiveStopwatchTicks,
                     Stopwatch.GetTimestamp() - workStartTimestamp);
+                Interlocked.Decrement(ref _activeHedgeWorkers);
                 Interlocked.Decrement(ref _activeWorkers);
             }
         }
@@ -1098,6 +1132,8 @@ namespace SuperDownload.Core.Engine
 
             return DiagnosticKind.ChunkFailed;
         }
+
+        private sealed class ChunkLowSpeedException(string message) : TimeoutException(message);
 
         private sealed class WorkerMetricSlot
         {

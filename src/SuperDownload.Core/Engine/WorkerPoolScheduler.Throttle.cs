@@ -16,17 +16,22 @@ namespace SuperDownload.Core.Engine
     {
         public bool HasHedgeableStraggler()
         {
-            if (!_downloadOption.EnableHedgedRequests || _activeJobs.IsEmpty)
+            if (!_downloadOption.EnableHedgedRequests ||
+                _activeJobs.IsEmpty ||
+                _channel.Reader.TryPeek(out _) ||
+                Volatile.Read(ref _activeHedgeWorkers) >= MaxActiveHedgedRequests ||
+                ActiveWorkers >= EffectiveMaxWorkers + MaxActiveHedgedRequests)
             {
                 return false;
             }
 
             int maxCopies = Math.Clamp(_downloadOption.MaxHedgedCopiesPerChunk, 1, 4);
             TimeSpan triggerDelay = GetEffectiveHedgeTriggerDelay();
+            double perChunkAvgBps = GetPoolPerChunkAverageBps();
 
             foreach (var job in _activeJobs.Values)
             {
-                if (job.HasHedgeableStraggler(triggerDelay, maxCopies))
+                if (job.HasHedgeableStraggler(triggerDelay, maxCopies, perChunkAvgBps))
                 {
                     return true;
                 }
@@ -62,12 +67,20 @@ namespace SuperDownload.Core.Engine
         {
             hedgedWork = null;
 
+            if (_channel.Reader.TryPeek(out _) ||
+                Volatile.Read(ref _activeHedgeWorkers) >= MaxActiveHedgedRequests ||
+                ActiveWorkers >= EffectiveMaxWorkers + MaxActiveHedgedRequests)
+            {
+                return false;
+            }
+
             int maxCopies = Math.Clamp(_downloadOption.MaxHedgedCopiesPerChunk, 1, 4);
             TimeSpan triggerDelay = GetEffectiveHedgeTriggerDelay();
+            double perChunkAvgBps = GetPoolPerChunkAverageBps();
 
             foreach (var job in _activeJobs.Values)
             {
-                if (job.TryAcquireHedgedTask(racerWorkerId, triggerDelay, maxCopies, out hedgedWork) &&
+                if (job.TryAcquireHedgedTask(racerWorkerId, triggerDelay, maxCopies, out hedgedWork, perChunkAvgBps) &&
                     hedgedWork != null)
                 {
                     return true;
@@ -75,6 +88,18 @@ namespace SuperDownload.Core.Engine
             }
 
             return false;
+        }
+
+        private double GetPoolPerChunkAverageBps()
+        {
+            double aggregateBps = Volatile.Read(ref _lastObservedAggregateBps);
+            if (!double.IsFinite(aggregateBps) || aggregateBps <= 0)
+            {
+                return 0;
+            }
+
+            int active = Math.Max(1, ActiveWorkers);
+            return aggregateBps / active;
         }
 
         private TimeSpan GetEffectiveHedgeTriggerDelay()
@@ -154,6 +179,33 @@ namespace SuperDownload.Core.Engine
             }
 
             return TimeSpan.FromSeconds(Math.Clamp(rttMs / 1000.0 * 4.0, 4.0, 8.0));
+        }
+
+        /// <summary>
+        /// Computes a dynamic per-chunk low-speed threshold scaled to the active pool's fair-share throughput:
+        /// <c>min(configuredCap, aggregateBps / activeWorkers * 0.20)</c> with a safe floor (1024 Byte/s),
+        /// preventing high-concurrency slow links from falsely tripping the circuit breaker on healthy chunks.
+        /// 按当前全局速率与活跃并发数动态计算单分块低速熔断阈值（平均单块速率的 20%，封顶为配置值，下限 1024 Byte/s），
+        /// 避免弱网高并发场景下误杀正常下载中的分块。
+        /// </summary>
+        private double GetEffectiveLowSpeedThresholdBps()
+        {
+            double configuredCap = _downloadOption.MinChunkSpeedBytesPerSecond;
+            if (configuredCap <= 0)
+            {
+                return 0;
+            }
+
+            double minFloor = Math.Min(configuredCap, LowSpeedMinFloorBps);
+            double aggregateBps = Volatile.Read(ref _lastObservedAggregateBps);
+            if (!double.IsFinite(aggregateBps) || aggregateBps <= 0)
+            {
+                return Math.Max(minFloor, Math.Min(configuredCap, LowSpeedColdStartCapBps));
+            }
+
+            int activeCount = Math.Max(1, Volatile.Read(ref _activeWorkers));
+            double fairShareThreshold = (aggregateBps / activeCount) * LowSpeedDynamicShareRatio;
+            return Math.Clamp(fairShareThreshold, minFloor, configuredCap);
         }
 
         private void NotifyRateLimited(TimeSpan? retryAfter)

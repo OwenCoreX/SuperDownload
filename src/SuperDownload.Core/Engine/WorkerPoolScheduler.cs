@@ -54,7 +54,6 @@ namespace SuperDownload.Core.Engine
         private const int HighRttWorkerStepSize = 8;
         private const int VeryHighRttWorkerStepSize = 4;
         private const int ThrottleRecoveryStepSize = 4;
-        private const int AggressiveMinInitialWorkers = 16;
         private const int RetryBurstCongestionThreshold = 3;
         private const double HighRttThresholdMs = 300.0;
         private const double VeryHighRttThresholdMs = 800.0;
@@ -69,13 +68,18 @@ namespace SuperDownload.Core.Engine
         private const long StragglerMinRemainingBytes = 1024L * 1024L;
         private const int StragglerConsecutiveTicksRequired = 2;
         private const int MaxStragglerEvictionsPerChunk = 2;
+        private const int MaxActiveHedgedRequests = 2;
+        private const double LowSpeedDynamicShareRatio = 0.20;
+        private const double LowSpeedMinFloorBps = 1024.0;
+        private const double LowSpeedColdStartCapBps = 4096.0;
+        private const int MaxLowSpeedReconnectsPerChunk = 2;
         private const double AdaptiveImprovementThreshold = 1.03;
         private const double DegradationPullbackThreshold = 0.85;
         private const double PullbackFactor = 0.75;
         private const double SoftPullbackFactor = 0.85;
-        private const int LowRttHealthyFloor = 8;
-        private const int HighRttHealthyFloor = 16;
-        private const int HardThrottleFloor = 6;
+        private const int LowRttHealthyFloor = 4;
+        private const int HighRttHealthyFloor = 6;
+        private const int HardThrottleFloor = 4;
         private const int LockedDegradationsRequired = 3;
         private const int LockedCleanWindowsForRecovery = 3;
         private const double RttCongestionRatio = 1.75;
@@ -139,6 +143,7 @@ namespace SuperDownload.Core.Engine
         private int _activeTransfers;
         private long _rateLimitCooldownUntilTicks;
         private int _activeWorkers;
+        private int _activeHedgeWorkers;
         private int _serverHintCaptured;
         private long _lastThroughputSampleTimestamp;
         private long _lastStragglerEvalTimestamp;
@@ -285,10 +290,9 @@ namespace SuperDownload.Core.Engine
 
             if (_configuredWorkers >= _slowStartThreshold)
             {
-                // Aggressive racing mode: start at a bold baseline (at least 16 when configured >= 16)
-                // so large downloads saturate high-BDP pipes quickly without sluggish initial ramp-up.
-                int initialCap = Math.Max(_slowStartInitialCap, AggressiveMinInitialWorkers);
-                _effectiveMaxWorkers = Math.Max(1, Math.Min(initialCap, _configuredWorkers));
+                // Start at SlowStartInitialWorkers (default 8) and ramp up only if throughput scales cleanly.
+                // 从 SlowStartInitialWorkers（默认 8）起步慢启动爬坡，避免高延迟弱网开局即打满并发连接。
+                _effectiveMaxWorkers = Math.Max(1, Math.Min(_slowStartInitialCap, _configuredWorkers));
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.SlowStart);
             }
             else

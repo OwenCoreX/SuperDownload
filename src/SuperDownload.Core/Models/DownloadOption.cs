@@ -137,10 +137,10 @@ namespace SuperDownload.Core.Models
         public bool EnableWorkStealing { get; init; } = true;
 
         /// <summary>
-        /// Minimum byte size per chunk after a work-stealing split (default: 512 KiB; stealing requires remaining bytes >= 2x this value).
-        /// 工作窃取拆分后每个分块的最小字节数（默认 512 KiB；仅当目标分块剩余字节数 >= 2 倍此值时才允许窃取）。
+        /// Minimum byte size per chunk after a work-stealing split (default: 2 MiB; stealing requires remaining bytes >= 2x this value, i.e., 4 MiB).
+        /// 工作窃取拆分后每个分块的最小字节数（默认 2 MiB；仅当目标分块剩余字节数 >= 2 倍此值即 4 MiB 时才允许窃取）。
         /// </summary>
-        public long MinStealChunkSize { get; init; } = 512 * 1024;
+        public long MinStealChunkSize { get; init; } = 2L * 1024 * 1024;
 
         /// <summary>
         /// Maximum number of concurrently active workers allowed to expand via work stealing during the tail phase (default: 32; 0 disables cap).
@@ -212,13 +212,13 @@ namespace SuperDownload.Core.Models
         /// Delay before an idle worker launches a hedged backup request for an active slow tail chunk.
         /// 空闲 Worker 对活跃慢速尾块发起对冲备份请求前的触发等待延迟。
         /// </summary>
-        public TimeSpan HedgeTriggerDelay { get; init; } = TimeSpan.FromSeconds(3);
+        public TimeSpan HedgeTriggerDelay { get; init; } = TimeSpan.FromSeconds(5);
 
         /// <summary>
         /// Maximum concurrent hedged backup racers per chunk (clamped to 1..4).
         /// 单个分块允许同时发起的最大对冲备份竞速并发数（自动钳制在 1..4 范围内）。
         /// </summary>
-        public int MaxHedgedCopiesPerChunk { get; init; } = 2;
+        public int MaxHedgedCopiesPerChunk { get; init; } = 1;
 
         /// <summary>
         /// Optional additional custom HTTP request headers.

@@ -29,7 +29,9 @@ namespace SuperDownload.Core.Engine
     public sealed class DownloadJobTracker
     {
         private const long MaxHedgeChunkBytes = 4L * 1024 * 1024;
-        private static readonly TimeSpan MinVictimAgeBeforeSteal = TimeSpan.FromMilliseconds(250);
+        private const int TailOnlyMaxActiveChunks = 4;
+        private const double HedgeSlowSpeedRatio = 0.25;
+        private static readonly TimeSpan MinVictimAgeBeforeSteal = TimeSpan.FromSeconds(2);
 
         private readonly ConcurrentDictionary<string, ActiveChunkEntry> _activeChunks = new();
         private readonly TaskCompletionSource _completionTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -300,28 +302,21 @@ namespace SuperDownload.Core.Engine
 
         /// <summary>
         /// Checks whether any active chunk qualifies as a slow tail straggler eligible for a hedged backup request.
-        /// 检查当前是否存在符合对冲备份竞速条件的慢速尾块。
+        /// 检查当前是否存在符合对冲备份竞速条件的慢速尾块（仅在收尾阶段活跃分块较少且明显落后于均速时触发）。
         /// </summary>
-        public bool HasHedgeableStraggler(TimeSpan triggerDelay, int maxHedgedCopies)
+        public bool HasHedgeableStraggler(TimeSpan triggerDelay, int maxHedgedCopies, double poolPerChunkAvgBps = 0)
         {
-            if (TaskCts.IsCancellationRequested || _activeChunks.IsEmpty || maxHedgedCopies <= 0)
+            if (TaskCts.IsCancellationRequested ||
+                _activeChunks.IsEmpty ||
+                maxHedgedCopies <= 0 ||
+                _activeChunks.Count > TailOnlyMaxActiveChunks)
             {
                 return false;
             }
 
             foreach (var entry in _activeChunks.Values)
             {
-                if (entry.IsUnregistered ||
-                    Volatile.Read(ref entry.WinnerClaimed) != 0 ||
-                    Volatile.Read(ref entry.ActiveHedgeCount) >= maxHedgedCopies)
-                {
-                    continue;
-                }
-
-                long remaining = entry.Chunk.GetRemainingBytesSnapshot();
-                if (remaining > 0 &&
-                    remaining <= MaxHedgeChunkBytes &&
-                    Stopwatch.GetElapsedTime(entry.StartedTimestamp) >= triggerDelay)
+                if (IsChunkHedgeEligible(entry, triggerDelay, maxHedgedCopies, poolPerChunkAvgBps))
                 {
                     return true;
                 }
@@ -338,22 +333,23 @@ namespace SuperDownload.Core.Engine
             int racerWorkerId,
             TimeSpan triggerDelay,
             int maxHedgedCopies,
-            out HedgedChunkWork? work)
+            out HedgedChunkWork? work,
+            double poolPerChunkAvgBps = 0)
         {
             work = null;
 
-            if (TaskCts.IsCancellationRequested || _activeChunks.IsEmpty || maxHedgedCopies <= 0)
+            if (TaskCts.IsCancellationRequested ||
+                _activeChunks.IsEmpty ||
+                maxHedgedCopies <= 0 ||
+                _activeChunks.Count > TailOnlyMaxActiveChunks)
             {
                 return false;
             }
 
             var candidates = _activeChunks.Values
                 .Where(entry =>
-                    !entry.IsUnregistered &&
                     entry.OwnerWorkerId != racerWorkerId &&
-                    Volatile.Read(ref entry.WinnerClaimed) == 0 &&
-                    Volatile.Read(ref entry.ActiveHedgeCount) < maxHedgedCopies &&
-                    Stopwatch.GetElapsedTime(entry.StartedTimestamp) >= triggerDelay)
+                    IsChunkHedgeEligible(entry, triggerDelay, maxHedgedCopies, poolPerChunkAvgBps))
                 .OrderBy(entry => entry.StartedTimestamp);
 
             foreach (var entry in candidates)
@@ -398,6 +394,48 @@ namespace SuperDownload.Core.Engine
             }
 
             return false;
+        }
+
+        private static bool IsChunkHedgeEligible(
+            ActiveChunkEntry entry,
+            TimeSpan triggerDelay,
+            int maxHedgedCopies,
+            double poolPerChunkAvgBps)
+        {
+            if (entry.IsUnregistered ||
+                Volatile.Read(ref entry.WinnerClaimed) != 0 ||
+                Volatile.Read(ref entry.ActiveHedgeCount) >= maxHedgedCopies)
+            {
+                return false;
+            }
+
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(entry.StartedTimestamp);
+            if (elapsed < triggerDelay)
+            {
+                return false;
+            }
+
+            long remaining = entry.Chunk.GetRemainingBytesSnapshot();
+            if (remaining <= 0 || remaining > MaxHedgeChunkBytes)
+            {
+                return false;
+            }
+
+            // Always allow hedging if the chunk hasn't received any bytes yet after triggerDelay;
+            // otherwise require it to be significantly slower than the pool's per-chunk average speed.
+            long downloaded = entry.Chunk.DownloadedBytes;
+            if (downloaded <= 0)
+            {
+                return true;
+            }
+
+            if (poolPerChunkAvgBps > 0 && elapsed.TotalSeconds > 0.1)
+            {
+                double chunkAvgBps = downloaded / elapsed.TotalSeconds;
+                return chunkAvgBps < poolPerChunkAvgBps * HedgeSlowSpeedRatio;
+            }
+
+            return true;
         }
 
         /// <summary>

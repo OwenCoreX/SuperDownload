@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 
 namespace SuperDownload.Core.Chunking
 {
@@ -85,8 +85,8 @@ namespace SuperDownload.Core.Chunking
         {
             return totalSize switch
             {
-                <= 10 * Megabyte => 1 * Megabyte,
-                <= 100 * Megabyte => 2 * Megabyte,
+                <= 8 * Megabyte => 1 * Megabyte,
+                <= 100 * Megabyte => 4 * Megabyte,
                 <= 500 * Megabyte => 4 * Megabyte,
                 <= 2 * Gigabyte => 8 * Megabyte,
                 <= 10 * Gigabyte => 16 * Megabyte,
