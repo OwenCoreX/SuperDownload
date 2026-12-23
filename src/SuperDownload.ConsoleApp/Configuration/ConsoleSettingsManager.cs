@@ -95,6 +95,8 @@ namespace SuperDownload.ConsoleApp.Configuration
                 {
                     loaded.TelemetryMode = "geek";
                 }
+                loaded.TaskbarColor = UI.UIColors.NormalizeHexRgb(loaded.TaskbarColor);
+                UI.UIColors.ApplyTaskbarColor(loaded.TaskbarColor);
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -126,6 +128,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             {
                 settings.TelemetryMode = "geek";
             }
+            settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
+            UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
 
             string targetPath = string.IsNullOrWhiteSpace(filePath)
                 ? GetConfigFilePath()
@@ -266,6 +270,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Conflict handling when re-downloading a file that already exists. Supported values: \"ask\" (default), \"keep\", \"overwrite\".");
             sb.AppendLine("  // 重新下载已存在文件时的冲突处理策略。可选值：\"ask\"（默认，每次询问）、\"keep\"（保留旧文件并自动重命名）、\"overwrite\"（直接覆盖）。");
             sb.AppendLine($"  \"redownloadConflict\": {SerializeString(settings.RedownloadConflict)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Hex background color for the bottom taskbar (default: \"#00AFD7\").");
+            sb.AppendLine("  // 底部任务栏背景十六进制颜色（默认：\"#00AFD7\"）。");
+            sb.AppendLine($"  \"taskbarColor\": {SerializeString(UI.UIColors.NormalizeHexRgb(settings.TaskbarColor))},");
             sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");

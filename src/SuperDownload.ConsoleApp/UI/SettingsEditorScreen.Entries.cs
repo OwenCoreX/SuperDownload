@@ -112,6 +112,37 @@ namespace SuperDownload.ConsoleApp.UI
                     "重新下载已存在文件时的冲突策略（\"ask\" 询问、\"keep\" 保留重命名、\"overwrite\" 覆盖）。",
                     s => s.RedownloadConflict, (s, v) => s.RedownloadConflict = v),
 
+                new SettingEntry
+                {
+                    Key = "taskbarColor",
+                    IndentLevel = 1,
+                    Kind = SettingKind.String,
+                    EnComment = "Hex background color for the bottom taskbar (e.g. \"#00AFD7\").",
+                    ZhComment = "底部任务栏十六进制背景颜色（默认 \"#00AFD7\"，支持 #RRGGBB 格式）。",
+                    GetEditText = s => UIColors.NormalizeHexRgb(s.TaskbarColor),
+                    GetDisplayToken = s => JsonSerializer.Serialize(UIColors.NormalizeHexRgb(s.TaskbarColor)),
+                    IsNullValue = _ => false,
+                    ToggleOrCycle = _ => { },
+                    TryApplyText = (s, raw, str) =>
+                    {
+                        if (!UIColors.TryParseHexRgb(raw, out _))
+                        {
+                            return str.T(
+                                "Invalid hex color. Expected #RRGGBB (e.g. #00AFD7).",
+                                "无效的十六进制颜色，格式应为 #RRGGBB（例如 #00AFD7）。",
+                                "無效的十六進位顏色，格式應為 #RRGGBB（例如 #00AFD7）。");
+                        }
+
+                        s.TaskbarColor = UIColors.NormalizeHexRgb(raw);
+                        UIColors.ApplyTaskbarColor(s.TaskbarColor);
+                        return null;
+                    },
+                    HasChanged = (a, b) => !string.Equals(
+                        UIColors.NormalizeHexRgb(a.TaskbarColor),
+                        UIColors.NormalizeHexRgb(b.TaskbarColor),
+                        StringComparison.OrdinalIgnoreCase)
+                },
+
                 // Nested download.* settings
                 MakeIntEntry(
                     "maxDegreeOfParallelism", 2, 1,

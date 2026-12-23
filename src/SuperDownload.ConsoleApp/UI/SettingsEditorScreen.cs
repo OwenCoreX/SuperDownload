@@ -379,12 +379,14 @@ namespace SuperDownload.ConsoleApp.UI
             // Ctrl+C -> Cancel/Back
             if (key.Ctrl && !key.Alt && (key.ConsoleKey == ConsoleKey.C || key.UnicodeChar == '\u0003'))
             {
+                UIColors.ApplyTaskbarColor(state.Original.TaskbarColor);
                 return new SettingsEditorResult(Saved: false, RestartRecommended: false, UpdatedSettings: state.Original);
             }
 
             switch (key.ConsoleKey)
             {
                 case ConsoleKey.Escape:
+                    UIColors.ApplyTaskbarColor(state.Original.TaskbarColor);
                     return new SettingsEditorResult(Saved: false, RestartRecommended: false, UpdatedSettings: state.Original);
 
                 case ConsoleKey.UpArrow:
@@ -514,6 +516,7 @@ namespace SuperDownload.ConsoleApp.UI
                     return null;
 
                 case "back":
+                    UIColors.ApplyTaskbarColor(state.Original.TaskbarColor);
                     return new SettingsEditorResult(Saved: false, RestartRecommended: false, UpdatedSettings: state.Original);
 
                 case "commit":
@@ -746,6 +749,7 @@ namespace SuperDownload.ConsoleApp.UI
         {
             state.IsEditing = false;
             state.Edited = ConsoleSettingsManager.CreateDefaultSettings();
+            UIColors.ApplyTaskbarColor(state.Edited.TaskbarColor);
             state.IsDirty = true;
             state.StatusMessage = strings.SettingsEditorResetNotice;
             state.StatusColor = UIColors.Yellow;

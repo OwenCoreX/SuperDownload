@@ -280,6 +280,11 @@ namespace SuperDownload.ConsoleApp.UI
                 if (isSelected && state.IsEditing)
                 {
                     AppendInlineEditorSegments(kvSegs, state.EditBuffer, state.EditCursor, Math.Max(16, contentWidth - gutterWidth - indent.Length - entry.Key.Length - 8));
+                    if (entry.Key == "taskbarColor" && UIColors.TryParseHexRgb(state.EditBuffer, out Rgb liveRgb))
+                    {
+                        kvSegs.Add(new ColoredSegment(" ", Bg: rowBg));
+                        kvSegs.Add(new ColoredSegment("■", Fg: liveRgb, Bg: rowBg, FallbackFg: AnsiWriter.ApproximateConsoleColor(liveRgb)));
+                    }
                 }
                 else
                 {
@@ -363,6 +368,12 @@ namespace SuperDownload.ConsoleApp.UI
             };
 
             segs.Add(new ColoredSegment(token, Fg: fg, Bg: rowBg, FallbackFg: fallback));
+
+            if (entry.Key == "taskbarColor" && UIColors.TryParseHexRgb(entry.GetEditText(settings), out Rgb previewRgb))
+            {
+                segs.Add(new ColoredSegment(" ", Bg: rowBg));
+                segs.Add(new ColoredSegment("■", Fg: previewRgb, Bg: rowBg, FallbackFg: AnsiWriter.ApproximateConsoleColor(previewRgb)));
+            }
         }
 
         private static void AppendInlineEditorSegments(

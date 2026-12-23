@@ -30,9 +30,15 @@ namespace SuperDownload.ConsoleApp.UI
     /// </summary>
     public static class UIColors
     {
+        public const string DefaultTaskbarColorHex = "#00AFD7";
+
         public static readonly Rgb HtopCyan = new(0, 175, 215);
         public static readonly Rgb HtopKeyFg = new(210, 210, 210);
         public static readonly Rgb HtopBlack = new(0, 0, 0);
+        public static Rgb TaskbarBg { get; private set; } = HtopCyan;
+        public static Rgb TaskbarFg { get; private set; } = HtopBlack;
+        public static ConsoleColor TaskbarFallbackBg { get; private set; } = ConsoleColor.Cyan;
+        public static ConsoleColor TaskbarFallbackFg { get; private set; } = ConsoleColor.Black;
         public static readonly Rgb PerfPurpleBg = new(88, 28, 135);
         public static readonly Rgb Green = new(34, 197, 94);
         public static readonly Rgb DarkGreen = new(21, 128, 61);
@@ -46,6 +52,63 @@ namespace SuperDownload.ConsoleApp.UI
         public static readonly Rgb Gray = new(156, 163, 175);
         public static readonly Rgb DarkGray = new(107, 114, 128);
         public static readonly Rgb StatusBarBg = new(22, 163, 74);
+
+        public static bool TryParseHexRgb(string? hex, out Rgb rgb)
+        {
+            rgb = default;
+            if (string.IsNullOrWhiteSpace(hex))
+            {
+                return false;
+            }
+
+            ReadOnlySpan<char> span = hex.AsSpan().Trim();
+            if (span.StartsWith("#", StringComparison.Ordinal))
+            {
+                span = span[1..];
+            }
+
+            if (span.Length != 6)
+            {
+                return false;
+            }
+
+            if (!byte.TryParse(span[..2], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out byte r) ||
+                !byte.TryParse(span[2..4], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out byte g) ||
+                !byte.TryParse(span[4..6], System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out byte b))
+            {
+                return false;
+            }
+
+            rgb = new Rgb(r, g, b);
+            return true;
+        }
+
+        public static string NormalizeHexRgb(string? hex)
+        {
+            return TryParseHexRgb(hex, out Rgb rgb)
+                ? $"#{rgb.R:X2}{rgb.G:X2}{rgb.B:X2}"
+                : DefaultTaskbarColorHex;
+        }
+
+        public static void ApplyTaskbarColor(string? hex)
+        {
+            if (TryParseHexRgb(hex, out Rgb bg))
+            {
+                TaskbarBg = bg;
+                TaskbarFallbackBg = AnsiWriter.ApproximateConsoleColor(bg);
+                double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
+                bool useBlackFg = luminance > 0.42;
+                TaskbarFg = useBlackFg ? HtopBlack : White;
+                TaskbarFallbackFg = useBlackFg ? ConsoleColor.Black : ConsoleColor.White;
+            }
+            else
+            {
+                TaskbarBg = HtopCyan;
+                TaskbarFallbackBg = ConsoleColor.Cyan;
+                TaskbarFg = HtopBlack;
+                TaskbarFallbackFg = ConsoleColor.Black;
+            }
+        }
     }
 
     /// <summary>

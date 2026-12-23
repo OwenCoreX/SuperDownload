@@ -64,6 +64,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// </summary>
         public string RedownloadConflict { get; set; } = "ask";
 
+        /// <summary>
+        /// Hex background color for the bottom taskbar (default "#00AFD7", classic htop blue-cyan).
+        /// 底部任务栏十六进制背景颜色（默认 "#00AFD7"，经典 htop 蓝青色）。
+        /// </summary>
+        public string TaskbarColor { get; set; } = UI.UIColors.DefaultTaskbarColorHex;
+
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
@@ -82,6 +88,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             HashAlgorithms = HashAlgorithms != null ? [.. HashAlgorithms] : ["SHA256"],
             ServerHashVerifyMode = ServerHashVerifyMode,
             RedownloadConflict = RedownloadConflict,
+            TaskbarColor = TaskbarColor,
             Download = (Download ?? new DownloadSettings()).Clone()
         };
 
@@ -323,7 +330,7 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public bool EnableWorkStealing { get; set; } = true;
 
-        public long MinStealChunkSize { get; set; } = 512 * 1024;
+        public long MinStealChunkSize { get; set; } = 2L * 1024 * 1024;
 
         public bool EnableSpeedSmoothing { get; set; } = true;
 
@@ -345,9 +352,9 @@ namespace SuperDownload.ConsoleApp.Configuration
 
         public bool EnableHedgedRequests { get; set; } = true;
 
-        public int HedgeTriggerDelaySeconds { get; set; } = 3;
+        public int HedgeTriggerDelaySeconds { get; set; } = 5;
 
-        public int MaxHedgedCopiesPerChunk { get; set; } = 2;
+        public int MaxHedgedCopiesPerChunk { get; set; } = 1;
 
         public long MaxBytesPerSecond { get; set; } = 0;
 

@@ -94,11 +94,11 @@ namespace SuperDownload.ConsoleApp.UI
                         {
                             currentRow.Add(new ColoredSegment(
                                 fittedLabel,
-                                Fg: UIColors.HtopBlack,
-                                Bg: UIColors.HtopCyan,
+                                Fg: UIColors.TaskbarFg,
+                                Bg: UIColors.TaskbarBg,
                                 Bold: false,
-                                FallbackFg: ConsoleColor.Black,
-                                FallbackBg: ConsoleColor.Cyan));
+                                FallbackFg: UIColors.TaskbarFallbackFg,
+                                FallbackBg: UIColors.TaskbarFallbackBg));
                         }
                         else
                         {
