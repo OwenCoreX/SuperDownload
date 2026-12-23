@@ -738,9 +738,10 @@ public partial class Program
         await downloadService.DisposeAsync();
 
         ErrorAdvice? failureAdvice = null;
+        Exception? failureException = null;
         if (isFailure)
         {
-            Exception failureException = downloadException
+            failureException = downloadException
                 ?? diagnostics.LastOrDefault(e => e.Exception != null)?.Exception
                 ?? new InvalidOperationException(string.IsNullOrWhiteSpace(task.ErrorMessage) ? "Download failed." : task.ErrorMessage);
             failureAdvice = ErrorAdvisor.Describe(failureException, strings);
@@ -771,7 +772,8 @@ public partial class Program
             IsSuccess: !isFailure,
             FailureAdvice: failureAdvice,
             HashVerification: hashVerification,
-            ServerLocation: finalServerLocation);
+            ServerLocation: finalServerLocation,
+            FailureException: failureException);
 
         // Record completed or failed download in persistent history store.
         // 将已完成或失败的下载任务写入持久化历史记录。

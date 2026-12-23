@@ -25,12 +25,14 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 1. Top title bar (green on success, red on failure)
             string fileName = data.Task.FileName ?? Path.GetFileName(data.FullFilePath);
-            string titleText = data.IsSuccess
-                ? strings.SummaryScreenTitle(fileName)
-                : strings.SummaryScreenFailureTitle(fileName);
-            IReadOnlyList<ColoredSegment> titleSegs = data.IsSuccess
-                ? HtopBar.TitleGreen(titleText, width)
-                : HtopBar.TitleRed(titleText, width);
+            string titleText = state.IsViewingErrorDetails
+                ? strings.SummaryErrorDetailsTitle(fileName)
+                : data.IsSuccess
+                    ? strings.SummaryScreenTitle(fileName)
+                    : strings.SummaryScreenFailureTitle(fileName);
+            IReadOnlyList<ColoredSegment> titleSegs = (state.IsViewingErrorDetails || !data.IsSuccess)
+                ? HtopBar.TitleRed(titleText, width)
+                : HtopBar.TitleGreen(titleText, width);
             AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop action bar
@@ -117,7 +119,11 @@ namespace SuperDownload.ConsoleApp.UI
                 bodyStartRow = 2;
             }
 
-            if (useSideBySide)
+            if (state.IsViewingErrorDetails)
+            {
+                RenderErrorDetailsView(data, strings, width, 1, contentBottomRow, state);
+            }
+            else if (useSideBySide)
             {
                 RenderDualSideBySide(data, strings, width, bodyStartRow, contentBottomRow, state);
             }
@@ -714,6 +720,15 @@ namespace SuperDownload.ConsoleApp.UI
             RenderState state,
             ConsoleStrings strings)
         {
+            if (state.IsViewingErrorDetails)
+            {
+                return
+                [
+                    new HtopItem("C", strings.SummaryErrorDetailsBarCopy, "error_details_copy", Enabled: true),
+                    new HtopItem("Esc", strings.SummaryErrorDetailsBarBack, "error_details_back", Enabled: true)
+                ];
+            }
+
             if (state.ConfirmingDelete)
             {
                 return
@@ -757,8 +772,159 @@ namespace SuperDownload.ConsoleApp.UI
                 items.Add(new HtopItem("W", strings.SummaryBarToggleWorkers, "toggle_workers", Enabled: true));
             }
 
+            if (HasErrorDetails(data))
+            {
+                items.Add(new HtopItem("E", strings.SummaryBarErrorDetails, "error_details", Enabled: true));
+            }
+
             items.Add(new HtopItem("Ctrl+Q", strings.SummaryBarQuit, "quit", Enabled: true));
             return items;
+        }
+
+        private static string BuildErrorDetailsText(SummaryData data)
+        {
+            if (data.FailureException != null)
+            {
+                return $"Exception: {data.FailureException}";
+            }
+
+            if (!string.IsNullOrWhiteSpace(data.FailureAdvice?.RawMessage))
+            {
+                return data.FailureAdvice.RawMessage;
+            }
+
+            return data.Task.ErrorMessage ?? string.Empty;
+        }
+
+        private static void RenderErrorDetailsView(
+            SummaryData data,
+            ConsoleStrings strings,
+            int width,
+            int bodyStartRow,
+            int contentBottomRow,
+            RenderState state)
+        {
+            state.IsSideBySide = false;
+            state.DividerCol = -1;
+            state.LeftScrollbarCol = -1;
+            state.RightScrollbarCol = width - 1;
+            state.ContentStartRow = bodyStartRow;
+
+            int viewportRows = Math.Max(1, contentBottomRow - bodyStartRow);
+            state.ViewportRows = viewportRows;
+
+            int contentWidth = Math.Max(20, width - 2);
+            var lines = new List<IReadOnlyList<ColoredSegment>>
+            {
+                Array.Empty<ColoredSegment>(),
+                MakeSectionHeader(strings.SummaryErrorDetailsTitle(data.Task.FileName ?? Path.GetFileName(data.FullFilePath)), contentWidth)
+            };
+
+            string rawText = BuildErrorDetailsText(data);
+            if (string.IsNullOrWhiteSpace(rawText))
+            {
+                lines.Add([new ColoredSegment(strings.SummaryErrorDetailsEmptyNotice, Fg: UIColors.Yellow, FallbackFg: ConsoleColor.Yellow)]);
+            }
+            else
+            {
+                foreach (string rawLine in rawText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+                {
+                    if (string.IsNullOrEmpty(rawLine))
+                    {
+                        lines.Add(Array.Empty<ColoredSegment>());
+                        continue;
+                    }
+
+                    foreach (string wrapped in TextWidth.Wrap(rawLine, contentWidth))
+                    {
+                        lines.Add(HighlightExceptionLine(wrapped));
+                    }
+                }
+            }
+
+            state.ErrorDetailsTotalLines = lines.Count;
+            int maxScroll = Math.Max(0, lines.Count - viewportRows);
+            state.ErrorDetailsScrollOffset = Math.Clamp(state.ErrorDetailsScrollOffset, 0, maxScroll);
+
+            ComputeScrollbar(lines.Count, viewportRows, state.ErrorDetailsScrollOffset, out bool showBar, out int thumbStart, out int thumbSize);
+
+            for (int r = 0; r < viewportRows; r++)
+            {
+                int screenRow = bodyStartRow + r;
+                int idx = state.ErrorDetailsScrollOffset + r;
+                if (idx < lines.Count)
+                {
+                    var rowSegs = new List<ColoredSegment>(lines[idx].Count + 1) { new(" ") };
+                    rowSegs.AddRange(lines[idx]);
+                    AnsiWriter.WriteAt(0, screenRow, rowSegs, width - 1, padRight: true);
+                }
+                else
+                {
+                    AnsiWriter.ClearRow(screenRow, width - 1);
+                }
+
+                bool isThumb = r >= thumbStart && r < thumbStart + thumbSize;
+                WriteScrollbarCell(width - 1, screenRow, showBar, isThumb, focused: true);
+            }
+        }
+
+        private static IReadOnlyList<ColoredSegment> HighlightExceptionLine(string line)
+        {
+            string trimmed = line.TrimStart();
+            if (trimmed.StartsWith("Exception:", StringComparison.Ordinal))
+            {
+                int firstColon = line.IndexOf(':');
+                string prefix = line[..(firstColon + 1)];
+                string rest = line[(firstColon + 1)..];
+                int secondColon = rest.IndexOf(':');
+                if (secondColon > 0)
+                {
+                    return
+                    [
+                        new ColoredSegment(prefix, Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow),
+                        new ColoredSegment(rest[..secondColon], Fg: UIColors.Red, Bold: true, FallbackFg: ConsoleColor.Red),
+                        new ColoredSegment(rest[secondColon..], Fg: UIColors.White, FallbackFg: ConsoleColor.White)
+                    ];
+                }
+
+                return [new ColoredSegment(line, Fg: UIColors.Red, Bold: true, FallbackFg: ConsoleColor.Red)];
+            }
+
+            if (trimmed.StartsWith("--->", StringComparison.Ordinal) ||
+                trimmed.StartsWith("--- End of", StringComparison.Ordinal))
+            {
+                return [new ColoredSegment(line, Fg: UIColors.Orange, Bold: true, FallbackFg: ConsoleColor.DarkYellow)];
+            }
+
+            if (trimmed.StartsWith("at ", StringComparison.Ordinal))
+            {
+                int inIdx = line.IndexOf(" in ", StringComparison.Ordinal);
+                if (inIdx > 0)
+                {
+                    string methodPart = line[..inIdx];
+                    string locationPart = line[inIdx..];
+                    int lineMarkerIdx = locationPart.LastIndexOf(":line ", StringComparison.Ordinal);
+                    if (lineMarkerIdx > 0)
+                    {
+                        return
+                        [
+                            new ColoredSegment(methodPart, Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                            new ColoredSegment(locationPart[..lineMarkerIdx], Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray),
+                            new ColoredSegment(locationPart[lineMarkerIdx..], Fg: UIColors.Yellow, FallbackFg: ConsoleColor.Yellow)
+                        ];
+                    }
+
+                    return
+                    [
+                        new ColoredSegment(methodPart, Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan),
+                        new ColoredSegment(locationPart, Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+                    ];
+                }
+
+                return [new ColoredSegment(line, Fg: UIColors.Cyan, FallbackFg: ConsoleColor.Cyan)];
+            }
+
+            return [new ColoredSegment(line, Fg: UIColors.White, FallbackFg: ConsoleColor.White)];
         }
 
         private static IReadOnlyList<ColoredSegment> MakeSectionHeader(string title, int width)

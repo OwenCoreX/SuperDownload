@@ -445,9 +445,9 @@ namespace SuperDownload.ConsoleApp.Localization
 
         // Stall / ReadIdleTimeout
         public string ErrTitleStallTimeout => T(
-            "Transfer Stalled (0 B/s Idle Timeout)",
-            "传输长时间无数据响应（0 B/s 假死超时）",
-            "傳輸長時間無資料回應（0 B/s 假死逾時）");
+            "Transfer Stalled (0 Byte/s Idle Timeout)",
+            "传输长时间无数据响应（0 Byte/s 假死超时）",
+            "傳輸長時間無資料回應（0 Byte/s 假死逾時）");
         public string[] ErrReasonsStallTimeout => IsZhTw
             ?
             [
@@ -862,13 +862,85 @@ namespace SuperDownload.ConsoleApp.Localization
 
         /// <summary>
         /// Formats an exception message in the active UI language when the exception comes from
-        /// OS-localized sockets or known SuperDownload.Core messages.
-        /// 将系统语言套接字异常或核心库已知诊断异常格式化为当前界面语言。
+        /// OS-localized sockets or known SuperDownload.Core messages, optionally appending the innermost
+        /// <see cref="Exception.InnerException"/> message when present and distinct.
+        /// 将系统语言套接字异常或核心库已知诊断异常格式化为当前界面语言，并默认拼出最内层 InnerException.Message。
         /// </summary>
-        public string FormatExceptionMessage(Exception ex)
+        public string FormatExceptionMessage(Exception ex, bool includeInnermost = true)
         {
             ArgumentNullException.ThrowIfNull(ex);
 
+            string outerMessage = FormatSingleExceptionMessage(ex);
+            if (!includeInnermost)
+            {
+                return outerMessage;
+            }
+
+            Exception? innermost = GetInnermostException(ex);
+            if (innermost == null)
+            {
+                return outerMessage;
+            }
+
+            string innerMessage = FormatSingleExceptionMessage(innermost);
+            if (string.IsNullOrWhiteSpace(innerMessage) ||
+                outerMessage.Contains(innerMessage, StringComparison.OrdinalIgnoreCase))
+            {
+                return outerMessage;
+            }
+
+            return $"{outerMessage} -> [{innermost.GetType().Name}] {innerMessage}";
+        }
+
+        /// <summary>
+        /// Returns <c>ex.Message</c> with the innermost <see cref="Exception.InnerException"/> message appended when present and distinct.
+        /// 返回异常消息，若存在最内层 <see cref="Exception.InnerException"/> 且消息不重复则自动拼接在后。
+        /// </summary>
+        public static string FormatRawExceptionWithInnermost(Exception ex)
+        {
+            ArgumentNullException.ThrowIfNull(ex);
+
+            string outerMessage = ex.Message;
+            Exception? innermost = GetInnermostException(ex);
+            if (innermost == null)
+            {
+                return outerMessage;
+            }
+
+            string innerMessage = innermost.Message;
+            if (string.IsNullOrWhiteSpace(innerMessage) ||
+                outerMessage.Contains(innerMessage, StringComparison.OrdinalIgnoreCase))
+            {
+                return outerMessage;
+            }
+
+            return $"{outerMessage} -> [{innermost.GetType().Name}] {innerMessage}";
+        }
+
+        private static Exception? GetInnermostException(Exception ex)
+        {
+            Exception current = ex;
+            var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance) { current };
+
+            while (true)
+            {
+                Exception? next = current is AggregateException agg && agg.InnerExceptions.Count > 0
+                    ? agg.InnerExceptions[0]
+                    : current.InnerException;
+
+                if (next == null || !seen.Add(next))
+                {
+                    break;
+                }
+
+                current = next;
+            }
+
+            return ReferenceEquals(current, ex) ? null : current;
+        }
+
+        private string FormatSingleExceptionMessage(Exception ex)
+        {
             if (ex is SocketException sockEx)
             {
                 return DescribeSocketError(sockEx.SocketErrorCode);
@@ -930,6 +1002,23 @@ namespace SuperDownload.ConsoleApp.Localization
                     $"分塊 #{chunk} 第 {attempt}/{max} 次重試（{delay}s 後）: {reason}");
             }
 
+            // 1b. Chunk #{idx} low-speed reconnect {attempt}/{max} in {delay}s: {reason}
+            Match lowSpeedMatch = ChunkLowSpeedReconnectRegex().Match(message);
+            if (lowSpeedMatch.Success)
+            {
+                string chunk = lowSpeedMatch.Groups["chunk"].Value;
+                string attempt = lowSpeedMatch.Groups["attempt"].Value;
+                string max = lowSpeedMatch.Groups["max"].Value;
+                string delay = lowSpeedMatch.Groups["delay"].Value;
+                string reason = exception != null
+                    ? FormatExceptionMessage(exception)
+                    : LocalizeKnownCoreMessage(lowSpeedMatch.Groups["reason"].Value);
+                return T(
+                    $"Chunk #{chunk} low-speed reconnect {attempt}/{max} in {delay}s: {reason}",
+                    $"分块 #{chunk} 第 {attempt}/{max} 次低速重连（{delay}s 后）: {reason}",
+                    $"分塊 #{chunk} 第 {attempt}/{max} 次低速重連（{delay}s 後）: {reason}");
+            }
+
             // 2. Single-stream retry {attempt}/{max} in {delay}s: {reason}
             Match singleRetryMatch = SingleStreamRetryRegex().Match(message);
             if (singleRetryMatch.Success)
@@ -971,15 +1060,15 @@ namespace SuperDownload.ConsoleApp.Localization
                     $"網路串流讀取閒置逾時（{sec}s 無資料；已中止僵死連線）。");
             }
 
-            // 5. Download stalled at 0 B/s for over {sec}s (ReadIdleTimeout exceeded).
+            // 5. Download stalled at 0 Byte/s for over {sec}s (ReadIdleTimeout exceeded).
             Match stallMatch = StallTimeoutRegex().Match(message);
             if (stallMatch.Success)
             {
                 string sec = stallMatch.Groups["sec"].Value;
                 return T(
-                    $"Download stalled at 0 B/s for over {sec}s (ReadIdleTimeout exceeded).",
-                    $"下载速度持续 0 B/s 超过 {sec}s（已触发空闲超时 ReadIdleTimeout）。",
-                    $"下載速度持續 0 B/s 超過 {sec}s（已觸發閒置逾時 ReadIdleTimeout）。");
+                    $"Download stalled at 0 Byte/s for over {sec}s (ReadIdleTimeout exceeded).",
+                    $"下载速度持续 0 Byte/s 超过 {sec}s（已触发空闲超时 ReadIdleTimeout）。",
+                    $"下載速度持續 0 Byte/s 超過 {sec}s（已觸發閒置逾時 ReadIdleTimeout）。");
             }
 
             // 6. Hedged request won: Worker #{w} beat Worker #{o} on Chunk #{c} ({bytes} bytes in {ms} ms).
@@ -1059,7 +1148,10 @@ namespace SuperDownload.ConsoleApp.Localization
         [GeneratedRegex(@"^Network stream read idle timeout \((?<sec>[\d.]+)s without data; zombie connection aborted\)\.$", RegexOptions.CultureInvariant)]
         private static partial Regex ReadIdleTimeoutRegex();
 
-        [GeneratedRegex(@"^Download stalled at 0 B/s for over (?<sec>[\d.]+)s \(ReadIdleTimeout exceeded\)\.$", RegexOptions.CultureInvariant)]
+        [GeneratedRegex(@"^Chunk #(?<chunk>\d+) low-speed reconnect (?<attempt>\d+)/(?<max>\d+) in (?<delay>[\d.]+)s: (?<reason>.+)$", RegexOptions.CultureInvariant)]
+        private static partial Regex ChunkLowSpeedReconnectRegex();
+
+        [GeneratedRegex(@"^Download stalled at 0 (?:B|Byte)/s for over (?<sec>[\d.]+)s \(ReadIdleTimeout exceeded\)\.$", RegexOptions.CultureInvariant)]
         private static partial Regex StallTimeoutRegex();
 
         [GeneratedRegex(@"^Hedged request won: Worker #(?<winner>\d+) beat Worker #(?<orig>\d+) on Chunk #(?<chunk>\d+) \((?<bytes>\d+) bytes in (?<ms>[\d.]+) ms\)\.$", RegexOptions.CultureInvariant)]

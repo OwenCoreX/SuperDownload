@@ -48,7 +48,8 @@ namespace SuperDownload.ConsoleApp.UI
         bool IsSuccess = true,
         ErrorAdvice? FailureAdvice = null,
         HashVerificationResult? HashVerification = null,
-        string? ServerLocation = null);
+        string? ServerLocation = null,
+        Exception? FailureException = null);
 
     /// <summary>
     /// Interactive post-download summary screen supporting a side-by-side dual-column layout
@@ -76,6 +77,9 @@ namespace SuperDownload.ConsoleApp.UI
         {
             public bool ConfirmingDelete { get; set; }
             public bool ConfirmingRedownload { get; set; }
+            public bool IsViewingErrorDetails { get; set; }
+            public int ErrorDetailsScrollOffset { get; set; }
+            public int ErrorDetailsTotalLines { get; set; }
             public HashVerificationResult? CurrentVerification { get; set; }
             public string? StatusNotice { get; set; }
             public bool StatusNoticeIsError { get; set; }
@@ -287,6 +291,13 @@ namespace SuperDownload.ConsoleApp.UI
         private static void HandleMouseWheel(ConsoleMouseWheel wheel, RenderState state)
         {
             int delta = wheel.Delta > 0 ? -3 : 3;
+            if (state.IsViewingErrorDetails)
+            {
+                int maxErr = Math.Max(0, state.ErrorDetailsTotalLines - state.ViewportRows);
+                state.ErrorDetailsScrollOffset = Math.Clamp(state.ErrorDetailsScrollOffset + delta, 0, maxErr);
+                return;
+            }
+
             if (state.IsSideBySide && state.DividerCol > 0)
             {
                 if (wheel.X < state.DividerCol)
@@ -335,7 +346,14 @@ namespace SuperDownload.ConsoleApp.UI
             }
             else if (inViewportRows)
             {
-                if (state.IsSideBySide)
+                if (state.IsViewingErrorDetails)
+                {
+                    if (state.RightScrollbarCol >= 0 && x == state.RightScrollbarCol)
+                    {
+                        targetBar = 3;
+                    }
+                }
+                else if (state.IsSideBySide)
                 {
                     if (state.LeftScrollbarCol >= 0 && x == state.LeftScrollbarCol)
                     {
@@ -374,6 +392,11 @@ namespace SuperDownload.ConsoleApp.UI
                 state.RightScrollOffset = Math.Clamp((int)Math.Round(ratio * maxRight), 0, maxRight);
                 state.FocusedColumn = 1;
             }
+            else if (targetBar == 3)
+            {
+                int maxErr = Math.Max(0, state.ErrorDetailsTotalLines - state.ViewportRows);
+                state.ErrorDetailsScrollOffset = Math.Clamp((int)Math.Round(ratio * maxErr), 0, maxErr);
+            }
             else
             {
                 int maxSingle = Math.Max(0, state.SingleTotalLines - state.ViewportRows);
@@ -392,6 +415,55 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleStrings strings,
             RenderState state)
         {
+            if (state.IsViewingErrorDetails)
+            {
+                if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
+                {
+                    CopyErrorDetailsToClipboard(data, strings, state);
+                    return null;
+                }
+
+                switch (key.ConsoleKey)
+                {
+                    case ConsoleKey.C:
+                        CopyErrorDetailsToClipboard(data, strings, state);
+                        return null;
+
+                    case ConsoleKey.Escape:
+                    case ConsoleKey.Backspace:
+                    case ConsoleKey.E:
+                        ExitErrorDetailsView(state);
+                        return null;
+
+                    case ConsoleKey.UpArrow:
+                        ScrollErrorDetails(state, -1);
+                        return null;
+
+                    case ConsoleKey.DownArrow:
+                        ScrollErrorDetails(state, 1);
+                        return null;
+
+                    case ConsoleKey.PageUp:
+                        ScrollErrorDetails(state, -Math.Max(1, state.ViewportRows - 1));
+                        return null;
+
+                    case ConsoleKey.PageDown:
+                        ScrollErrorDetails(state, Math.Max(1, state.ViewportRows - 1));
+                        return null;
+
+                    case ConsoleKey.Home:
+                        state.ErrorDetailsScrollOffset = 0;
+                        return null;
+
+                    case ConsoleKey.End:
+                        state.ErrorDetailsScrollOffset = Math.Max(0, state.ErrorDetailsTotalLines - state.ViewportRows);
+                        return null;
+
+                    default:
+                        return null;
+                }
+            }
+
             if (state.ConfirmingDelete)
             {
                 switch (key.ConsoleKey)
@@ -470,6 +542,14 @@ namespace SuperDownload.ConsoleApp.UI
 
                 case ConsoleKey.L:
                     return FileExistsSafe(data.LogFilePath) ? SummaryAction.ShowLog : null;
+
+                case ConsoleKey.E:
+                    if (HasErrorDetails(data))
+                    {
+                        EnterErrorDetailsView(state);
+                    }
+
+                    return null;
 
                 case ConsoleKey.V:
                     VerifyClipboardHash(data, strings, state);
@@ -550,6 +630,9 @@ namespace SuperDownload.ConsoleApp.UI
                 "redownload_overwrite" => SummaryAction.RedownloadOverwrite,
                 "cancel_redownload" => CancelRedownloadConfirmation(state),
                 "show_log" => FileExistsSafe(data.LogFilePath) ? SummaryAction.ShowLog : null,
+                "error_details" => EnterErrorDetailsViewAction(data, state),
+                "error_details_copy" => CopyErrorDetailsAction(data, strings, state),
+                "error_details_back" => ExitErrorDetailsViewAction(state),
                 "verify_paste" => TriggerVerifyClipboardHash(data, strings, state),
                 "toggle_workers" => ToggleClassicWorkers(isClassic, workerMode, state),
                 "quit" => SummaryAction.Quit,
@@ -652,6 +735,74 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             return null;
+        }
+
+        private static bool HasErrorDetails(SummaryData data) =>
+            !data.IsSuccess || data.FailureException != null || data.FailureAdvice != null;
+
+        private static void EnterErrorDetailsView(RenderState state)
+        {
+            state.ErrorDetailsScrollOffset = 0;
+            state.StatusNotice = null;
+            state.StatusNoticeIsError = false;
+            state.IsViewingErrorDetails = true;
+        }
+
+        private static void ExitErrorDetailsView(RenderState state)
+        {
+            state.IsViewingErrorDetails = false;
+            state.StatusNotice = null;
+            state.StatusNoticeIsError = false;
+        }
+
+        private static SummaryAction? EnterErrorDetailsViewAction(SummaryData data, RenderState state)
+        {
+            if (HasErrorDetails(data))
+            {
+                EnterErrorDetailsView(state);
+            }
+
+            return null;
+        }
+
+        private static SummaryAction? ExitErrorDetailsViewAction(RenderState state)
+        {
+            ExitErrorDetailsView(state);
+            return null;
+        }
+
+        private static SummaryAction? CopyErrorDetailsAction(SummaryData data, ConsoleStrings strings, RenderState state)
+        {
+            CopyErrorDetailsToClipboard(data, strings, state);
+            return null;
+        }
+
+        private static void CopyErrorDetailsToClipboard(SummaryData data, ConsoleStrings strings, RenderState state)
+        {
+            string payload = BuildErrorDetailsText(data);
+            if (string.IsNullOrWhiteSpace(payload))
+            {
+                state.StatusNotice = strings.SummaryErrorDetailsEmptyNotice;
+                state.StatusNoticeIsError = true;
+                return;
+            }
+
+            if (ClipboardHelper.TrySetText(payload))
+            {
+                state.StatusNotice = strings.SummaryErrorDetailsCopiedNotice;
+                state.StatusNoticeIsError = false;
+            }
+            else
+            {
+                state.StatusNotice = strings.SummaryErrorDetailsCopyFailedNotice;
+                state.StatusNoticeIsError = true;
+            }
+        }
+
+        private static void ScrollErrorDetails(RenderState state, int delta)
+        {
+            int maxErr = Math.Max(0, state.ErrorDetailsTotalLines - state.ViewportRows);
+            state.ErrorDetailsScrollOffset = Math.Clamp(state.ErrorDetailsScrollOffset + delta, 0, maxErr);
         }
 
         private static void ScrollActivePane(RenderState state, int delta)

@@ -114,8 +114,11 @@ namespace SuperDownload.ConsoleApp
                     bodyFallback = ConsoleColor.DarkGreen;
                 }
 
-                string body = exception != null && !message.Contains(exception.Message, StringComparison.Ordinal)
-                    ? $"{message} ({exception.Message})"
+                string? formattedEx = exception != null
+                    ? SuperDownload.ConsoleApp.Localization.ConsoleStrings.FormatRawExceptionWithInnermost(exception)
+                    : null;
+                string body = !string.IsNullOrWhiteSpace(formattedEx) && !message.Contains(formattedEx, StringComparison.Ordinal)
+                    ? $"{message} ({formattedEx})"
                     : message;
 
                 fileLogger?.Write(logLevel, categoryName, message, exception);

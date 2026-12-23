@@ -94,16 +94,17 @@ namespace SuperDownload.ConsoleApp.Logging
                     // Only dump full exception stack traces for Debug/Trace and Error/Fatal levels.
                     // Warning-level transient retries keep a concise single-line summary to reduce log noise.
                     // 仅在 Debug/Trace 与 Error/Fatal 级别输出完整异常堆栈；Warning 级瞬时重试保持单行简洁摘要。
+                    string formattedEx = SuperDownload.ConsoleApp.Localization.ConsoleStrings.FormatRawExceptionWithInnermost(exception);
                     if (level == LogLevel.Warning)
                     {
-                        if (!message.Contains(exception.Message, StringComparison.Ordinal))
+                        if (!message.Contains(formattedEx, StringComparison.Ordinal))
                         {
-                            _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Reason: {exception.GetType().Name}: {exception.Message}");
+                            _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Reason: {exception.GetType().Name}: {formattedEx}");
                         }
                     }
                     else
                     {
-                        _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Exception: {exception.GetType().FullName}: {exception.Message}");
+                        _writer.WriteLine($"{timestamp} [{levelTag,-5}] [{category}] Exception: {exception.GetType().FullName}: {formattedEx}");
                         if (!string.IsNullOrWhiteSpace(exception.StackTrace))
                         {
                             _writer.WriteLine(exception.StackTrace);

@@ -126,7 +126,27 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SummaryBarRedownload => T("Redownload", "重新下载", "重新下載");
         public string SummaryBarShowLog => T("Show Log", "显示日志", "顯示日誌");
         public string SummaryBarToggleWorkers => T("Workers", "工人总结", "工人總結");
+        public string SummaryBarErrorDetails => T("Error Details", "错误详细信息", "錯誤詳細資訊");
         public string SummaryBarQuit => T("Quit", "退出", "離開");
+
+        public string SummaryErrorDetailsTitle(string fileName) => T(
+            $"Error Details ─ {fileName}",
+            $"错误详细信息 ─ {fileName}",
+            $"錯誤詳細資訊 ─ {fileName}");
+        public string SummaryErrorDetailsBarCopy => T("Copy", "复制", "複製");
+        public string SummaryErrorDetailsBarBack => T("Back", "返回", "返回");
+        public string SummaryErrorDetailsCopiedNotice => T(
+            "✓ Copied exception details to clipboard.",
+            "✓ 已复制错误详细信息到剪贴板。",
+            "✓ 已複製錯誤詳細資訊到剪貼簿。");
+        public string SummaryErrorDetailsCopyFailedNotice => T(
+            "Failed to copy to clipboard.",
+            "复制到剪贴板失败。",
+            "複製到剪貼簿失敗。");
+        public string SummaryErrorDetailsEmptyNotice => T(
+            "No exception details available.",
+            "暂无可用的异常详细信息。",
+            "暫無可用的異常詳細資訊。");
 
         // Delete confirmation bar
         public string SummaryBarConfirmDelete => T("Confirm Recycle", "确认移入回收站", "確認移至資源回收筒");

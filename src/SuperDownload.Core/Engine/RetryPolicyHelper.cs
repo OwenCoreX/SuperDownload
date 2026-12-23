@@ -264,6 +264,7 @@ namespace SuperDownload.Core.Engine
                 504 => true, // Gateway Timeout
                 >= 520 and <= 524 => true, // Cloudflare / CDN origin transient errors
                 530 => true, // Cloudflare Origin DNS Error (bounded retries)
+                >= 600 and <= 699 => true, // Non-standard CDN/edge synthetic transient errors (e.g., Fastly/Varnish 618)
                 _ => false
             };
         }
@@ -430,6 +431,14 @@ namespace SuperDownload.Core.Engine
                     $"{prefix}HTTP 511 Network Authentication Required: complete captive portal / Wi-Fi login first.",
                     statusCode,
                     isRetryable: false),
+
+                // 6xx non-standard CDN/edge synthetic transient status codes (e.g., Fastly/Varnish 618)
+                >= 600 and <= 699 => new DownloadException(
+                    DownloadErrorCategory.ServerTransient,
+                    $"{prefix}HTTP {code}: transient non-standard CDN/edge status.",
+                    statusCode,
+                    isRetryable: true,
+                    retryAfter: retryAfter),
 
                 _ => new DownloadException(
                     DownloadErrorCategory.FatalClientError,

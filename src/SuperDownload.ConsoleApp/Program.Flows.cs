@@ -448,7 +448,8 @@ public partial class Program
                 Url = url,
                 IsSuccess = false,
                 IsDownloadable = false,
-                ErrorMessage = ex.Message
+                ErrorMessage = ConsoleStrings.FormatRawExceptionWithInnermost(ex),
+                Exception = ex
             };
         }
     }

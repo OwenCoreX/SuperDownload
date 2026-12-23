@@ -361,7 +361,7 @@ namespace SuperDownload.ConsoleApp.UI
                         sb.Append(" -> ");
                     }
 
-                    sb.Append($"[{ex.GetType().Name}] {strings.FormatExceptionMessage(ex)}");
+                    sb.Append($"[{ex.GetType().Name}] {strings.FormatExceptionMessage(ex, includeInnermost: false)}");
                     foreach (Exception inner in agg.InnerExceptions)
                     {
                         AppendExceptionChain(sb, inner, seen, strings);
@@ -375,7 +375,7 @@ namespace SuperDownload.ConsoleApp.UI
                     sb.Append(" -> ");
                 }
 
-                sb.Append($"[{ex.GetType().Name}] {strings.FormatExceptionMessage(ex)}");
+                sb.Append($"[{ex.GetType().Name}] {strings.FormatExceptionMessage(ex, includeInnermost: false)}");
                 ex = ex.InnerException;
             }
         }
@@ -482,7 +482,8 @@ namespace SuperDownload.ConsoleApp.UI
             if (message.Contains("ReadIdleTimeout", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("stall", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("idle timeout", StringComparison.OrdinalIgnoreCase) ||
-                message.Contains("0 B/s", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains(" 0 B/s", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains(" 0 Byte/s", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("假死", StringComparison.Ordinal))
             {
                 return true;
