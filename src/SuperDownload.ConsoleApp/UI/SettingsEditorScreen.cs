@@ -68,6 +68,7 @@ namespace SuperDownload.ConsoleApp.UI
             public required string ZhComment { get; init; }
             public string[]? EnumOptions { get; init; }
             public bool RequiresRestart { get; init; }
+            public bool SupportsFolderPicker { get; init; }
             public required Func<ConsoleAppSettings, string> GetEditText { get; init; }
             public required Func<ConsoleAppSettings, string> GetDisplayToken { get; init; }
             public required Func<ConsoleAppSettings, bool> IsNullValue { get; init; }
@@ -365,7 +366,7 @@ namespace SuperDownload.ConsoleApp.UI
         {
             if (state.IsEditing)
             {
-                HandleInlineEditKey(key, entries, state, strings);
+                HandleInlineEditKey(key, entries, state, strings, events);
                 return null;
             }
 
@@ -458,6 +459,14 @@ namespace SuperDownload.ConsoleApp.UI
                     ActivateSelectedEntry(entries, state);
                     return null;
 
+                case ConsoleKey.F2:
+                    if (IsFolderPickerSelected(entries, state))
+                    {
+                        BrowseFolderForSelectedEntry(entries, state, strings, events);
+                    }
+
+                    return null;
+
                 case ConsoleKey.R:
                     if (!key.Ctrl && !key.Alt)
                     {
@@ -482,6 +491,14 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 case "edit":
                     ActivateSelectedEntry(entries, state);
+                    return null;
+
+                case "browse_folder":
+                    if (IsFolderPickerSelected(entries, state))
+                    {
+                        BrowseFolderForSelectedEntry(entries, state, strings, events);
+                    }
+
                     return null;
 
                 case "save":
@@ -540,7 +557,8 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleKeyEvent key,
             List<SettingEntry> entries,
             EditorState state,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            BlockingCollection<ScreenEvent> events)
         {
             // Ctrl+V -> Paste
             if (key.Ctrl && !key.Alt && (key.ConsoleKey == ConsoleKey.V || key.UnicodeChar == '\u0016'))
@@ -551,6 +569,14 @@ namespace SuperDownload.ConsoleApp.UI
 
             switch (key.ConsoleKey)
             {
+                case ConsoleKey.F2:
+                    if (IsFolderPickerSelected(entries, state))
+                    {
+                        BrowseFolderForSelectedEntry(entries, state, strings, events);
+                    }
+
+                    return;
+
                 case ConsoleKey.Enter:
                     TryCommitEdit(entries, state, strings);
                     return;
@@ -602,6 +628,76 @@ namespace SuperDownload.ConsoleApp.UI
                     }
 
                     return;
+            }
+        }
+
+        private static bool IsFolderPickerSelected(List<SettingEntry> entries, EditorState state)
+        {
+            return state.SelectedEntryIndex >= 0 &&
+                   state.SelectedEntryIndex < entries.Count &&
+                   entries[state.SelectedEntryIndex].SupportsFolderPicker;
+        }
+
+        private static void BrowseFolderForSelectedEntry(
+            List<SettingEntry> entries,
+            EditorState state,
+            ConsoleStrings strings,
+            BlockingCollection<ScreenEvent> events)
+        {
+            if (!IsFolderPickerSelected(entries, state))
+            {
+                return;
+            }
+
+            string currentRaw = state.IsEditing && !string.IsNullOrWhiteSpace(state.EditBuffer)
+                ? state.EditBuffer
+                : state.Edited.SaveDirectory;
+
+            string? initialDir = null;
+            try
+            {
+                initialDir = SaveDirectoryResolver.Resolve(currentRaw);
+            }
+            catch
+            {
+                // Ignore invalid raw path; let OS dialog use default directory.
+            }
+
+            FolderPickerResult pickerResult = FolderPicker.PickFolder(
+                initialDirectory: initialDir,
+                title: strings.SettingsEditorFolderDialogTitle);
+
+            // Drain any stale console input events queued while the OS dialog was open.
+            while (events.TryTake(out _))
+            {
+            }
+
+            switch (pickerResult.Status)
+            {
+                case FolderPickerStatus.Selected when !string.IsNullOrWhiteSpace(pickerResult.SelectedPath):
+                    state.Edited.SaveDirectory = pickerResult.SelectedPath;
+                    state.IsEditing = false;
+                    state.EditBuffer = pickerResult.SelectedPath;
+                    state.EditCursor = state.EditBuffer.Length;
+                    state.IsDirty = true;
+                    state.StatusMessage = strings.SettingsEditorFolderSelected(pickerResult.SelectedPath);
+                    state.StatusColor = UIColors.BrightGreen;
+                    break;
+
+                case FolderPickerStatus.Cancelled:
+                    break;
+
+                case FolderPickerStatus.Unavailable:
+                    state.StatusMessage = strings.SettingsEditorFolderPickerUnavailable(
+                        pickerResult.ErrorMessage ?? "Unavailable");
+                    state.StatusColor = UIColors.Yellow;
+                    break;
+
+                default:
+                    state.StatusMessage = strings.SettingsEditorFolderPickerFailed(
+                        pickerResult.ErrorMessage ?? "Unknown error");
+                    state.StatusColor = UIColors.Red;
+                    break;
             }
         }
 

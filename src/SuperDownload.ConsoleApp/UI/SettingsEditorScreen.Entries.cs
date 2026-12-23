@@ -24,9 +24,9 @@ namespace SuperDownload.ConsoleApp.UI
 
                 MakeStringEntry(
                     "saveDirectory", 1,
-                    "Save directory: \"download\", \"user/download\", or an absolute path.",
-                    "保存目录：\"download\"（默认）、\"user/download\"（系统下载目录）或绝对路径。",
-                    s => s.SaveDirectory, (s, v) => s.SaveDirectory = v, allowEmpty: false),
+                    "Save directory: \"download\", \"user/download\", absolute path, or F2 to pick via OS dialog.",
+                    "保存目录：\"download\"（默认）、\"user/download\"（系统下载目录）、手动输入绝对路径或按 F2 调用系统文件夹选择窗口。",
+                    s => s.SaveDirectory, (s, v) => s.SaveDirectory = v, allowEmpty: false, supportsFolderPicker: true),
 
                 MakeEnumEntry(
                     "workerSummaryMode", 1, ["ask", "always", "never"],
@@ -390,11 +390,13 @@ namespace SuperDownload.ConsoleApp.UI
             string zh,
             Func<ConsoleAppSettings, string> getter,
             Action<ConsoleAppSettings, string> setter,
-            bool allowEmpty) => new()
+            bool allowEmpty,
+            bool supportsFolderPicker = false) => new()
             {
                 Key = key,
                 IndentLevel = indent,
                 Kind = SettingKind.String,
+                SupportsFolderPicker = supportsFolderPicker,
                 EnComment = en,
                 ZhComment = zh,
                 GetEditText = getter,

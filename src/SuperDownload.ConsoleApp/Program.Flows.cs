@@ -128,6 +128,11 @@ public partial class Program
                         return SessionFlowOutcome.ReturnHome;
                     }
 
+                    if (!string.IsNullOrWhiteSpace(confirmResult.SaveDirectoryOverride))
+                    {
+                        saveDirectory = confirmResult.SaveDirectoryOverride;
+                    }
+
                     effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirmResult);
 
                     if (confirmResult.MirrorUrlsOverride != null)
@@ -283,7 +288,8 @@ public partial class Program
                     estimatedChunkCount: estimatedChunks,
                     initialMirrors: activeMirrors,
                     compatibleMirrorCount: compatibleMirrors.Count,
-                    initialExpectedHash: activeExpectedHash);
+                    initialExpectedHash: activeExpectedHash,
+                    readOnlySaveDirectory: true);
 
                 if (confirm.Action == ConfirmAction.Cancel)
                 {

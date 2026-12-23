@@ -12,11 +12,37 @@ namespace SuperDownload.ConsoleApp.Localization
 
         public string SettingsEditorModifiedTag => T("[Modified]", "[已修改]", "[已修改]");
         public string SettingsEditorBarEditToggle => T("Edit/Toggle", "编辑/切换", "編輯/切換");
+        public string SettingsEditorBarBrowseFolder => T("Browse Folder", "选择文件夹", "選擇資料夾");
         public string SettingsEditorBarSave => T("Save & Apply", "保存并热生效", "儲存並即時套用");
         public string SettingsEditorBarReset => T("Reset Defaults", "恢复默认", "還原預設值");
         public string SettingsEditorBarBack => T("Back", "返回", "返回");
         public string SettingsEditorBarCommit => T("Confirm", "确认修改", "確認修改");
         public string SettingsEditorBarCancelEdit => T("Cancel", "取消编辑", "取消編輯");
+
+        public string SettingsEditorFolderDialogTitle => T(
+            "Select Destination Folder",
+            "选择目的文件夹",
+            "選擇目的資料夾");
+
+        public string SettingsEditorBrowseHint => T(
+            "(Enter to type path, F2 Browse)",
+            "(Enter 手动输入, F2 选择文件夹)",
+            "(Enter 手動輸入, F2 選擇資料夾)");
+
+        public string SettingsEditorFolderSelected(string path) => T(
+            $"✓ Destination folder set: {path}",
+            $"✓ 已选择目的文件夹: {path}",
+            $"✓ 已選擇目的資料夾: {path}");
+
+        public string SettingsEditorFolderPickerUnavailable(string reason) => T(
+            $"System folder picker unavailable ({reason}). Enter the path manually.",
+            $"系统文件夹选择窗口不可用（{reason}），请手动输入绝对路径。",
+            $"系統資料夾選擇視窗不可用（{reason}），請手動輸入絕對路徑。");
+
+        public string SettingsEditorFolderPickerFailed(string reason) => T(
+            $"Folder picker failed: {reason}",
+            $"打开文件夹选择窗口失败: {reason}",
+            $"開啟資料夾選擇視窗失敗: {reason}");
 
         public string SettingsEditorSavedHotReloadNotice => T(
             "✓ Settings saved and hot-reloaded immediately.",

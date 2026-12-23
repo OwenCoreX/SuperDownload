@@ -35,7 +35,8 @@ namespace SuperDownload.ConsoleApp.UI
         bool? AllowInsecureTlsOverride = null,
         IReadOnlyList<string>? MirrorUrlsOverride = null,
         Dictionary<string, string>? CustomHeadersOverride = null,
-        ExpectedHashInfo? ExpectedHashOverride = null);
+        ExpectedHashInfo? ExpectedHashOverride = null,
+        string? SaveDirectoryOverride = null);
 
     /// <summary>
     /// Interactive htop-style pre-download confirmation screen with inline filename editing,
@@ -57,12 +58,15 @@ namespace SuperDownload.ConsoleApp.UI
         {
             public string CurrentFileName { get; set; } = string.Empty;
             public string OriginalExtension { get; init; } = string.Empty;
+            public string CurrentSaveDirectory { get; set; } = string.Empty;
+            public bool SaveDirectoryChanged { get; set; }
             public string CurrentProxyMode { get; set; } = "system";
             public string CurrentProxyUrl { get; set; } = string.Empty;
             public string PreviousProxyModeBeforeEdit { get; set; } = "system";
             public bool ProxyChanged { get; set; }
             public bool Expanded { get; set; }
             public bool IsEditingFileName { get; set; }
+            public bool IsEditingSaveDirectory { get; set; }
             public bool IsEditingProxyUrl { get; set; }
             public bool IsEditingHeader { get; set; }
             public bool IsEditingMirror { get; set; }
@@ -77,11 +81,12 @@ namespace SuperDownload.ConsoleApp.UI
             public ExpectedHashInfo? CurrentExpectedHash { get; set; }
             public bool ExpectedHashChanged { get; set; }
             public bool IsAnyInlineEdit =>
-                IsEditingFileName || IsEditingProxyUrl || IsEditingHeader || IsEditingMirror || IsEditingExpectedHash;
+                IsEditingFileName || IsEditingSaveDirectory || IsEditingProxyUrl || IsEditingHeader || IsEditingMirror || IsEditingExpectedHash;
             public string EditBuffer { get; set; } = string.Empty;
             public int EditCursor { get; set; }
             public int ScrollOffset { get; set; }
             public int FileNameContentLineIndex { get; set; } = -1;
+            public int SaveDirectoryContentLineIndex { get; set; } = -1;
             public int ProxyContentLineIndex { get; set; } = -1;
             public int ContentStartRow { get; set; } = 1;
             public int ContentViewportRows { get; set; }
@@ -103,7 +108,8 @@ namespace SuperDownload.ConsoleApp.UI
             int estimatedChunkCount = 0,
             IReadOnlyList<string>? initialMirrors = null,
             int compatibleMirrorCount = 0,
-            ExpectedHashInfo? initialExpectedHash = null)
+            ExpectedHashInfo? initialExpectedHash = null,
+            bool readOnlySaveDirectory = false)
         {
             ArgumentNullException.ThrowIfNull(probe);
             ArgumentNullException.ThrowIfNull(settings);
@@ -154,6 +160,7 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 CurrentFileName = safeInitialName,
                 OriginalExtension = Path.GetExtension(safeInitialName),
+                CurrentSaveDirectory = saveDirectory ?? string.Empty,
                 CurrentProxyMode = initialProxyMode,
                 CurrentProxyUrl = initialProxyUrl,
                 PreviousProxyModeBeforeEdit = initialProxyMode,
@@ -192,7 +199,7 @@ namespace SuperDownload.ConsoleApp.UI
             try
             {
                 ClearConsoleSafe();
-                Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                Render(probe, settings, strings, readOnlyFileName, readOnlySaveDirectory, resumeProgressPercent, estimatedChunkCount, state);
 
                 ScreenEvent? pendingEvent = null;
                 while (true)
@@ -214,7 +221,7 @@ namespace SuperDownload.ConsoleApp.UI
                         }
 
                         ClearConsoleSafe();
-                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        Render(probe, settings, strings, readOnlyFileName, readOnlySaveDirectory, resumeProgressPercent, estimatedChunkCount, state);
                         continue;
                     }
 
@@ -222,7 +229,7 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         int delta = wheelEv.Wheel.Delta > 0 ? -3 : 3;
                         state.ScrollOffset = Math.Clamp(state.ScrollOffset + delta, 0, GetMaxScroll(state));
-                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        Render(probe, settings, strings, readOnlyFileName, readOnlySaveDirectory, resumeProgressPercent, estimatedChunkCount, state);
                         continue;
                     }
 
@@ -231,17 +238,18 @@ namespace SuperDownload.ConsoleApp.UI
                         ConfirmResult? mouseResult = HandleMouseClick(
                             mouseEv.Click,
                             probe,
-                            saveDirectory,
                             strings,
                             readOnlyFileName,
-                            state);
+                            readOnlySaveDirectory,
+                            state,
+                            events);
 
                         if (mouseResult != null)
                         {
                             return mouseResult;
                         }
 
-                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        Render(probe, settings, strings, readOnlyFileName, readOnlySaveDirectory, resumeProgressPercent, estimatedChunkCount, state);
                         continue;
                     }
 
@@ -250,17 +258,18 @@ namespace SuperDownload.ConsoleApp.UI
                         ConfirmResult? keyResult = HandleKeyPress(
                             keyEv.Key,
                             probe,
-                            saveDirectory,
                             strings,
                             readOnlyFileName,
-                            state);
+                            readOnlySaveDirectory,
+                            state,
+                            events);
 
                         if (keyResult != null)
                         {
                             return keyResult;
                         }
 
-                        Render(probe, saveDirectory, settings, strings, readOnlyFileName, resumeProgressPercent, estimatedChunkCount, state);
+                        Render(probe, settings, strings, readOnlyFileName, readOnlySaveDirectory, resumeProgressPercent, estimatedChunkCount, state);
                     }
                 }
             }
@@ -281,10 +290,11 @@ namespace SuperDownload.ConsoleApp.UI
         private static ConfirmResult? HandleMouseClick(
             ConsoleMouseClick click,
             HttpHeadRequestItem probe,
-            string saveDirectory,
             ConsoleStrings strings,
             bool readOnlyFileName,
-            RenderState state)
+            bool readOnlySaveDirectory,
+            RenderState state,
+            BlockingCollection<ScreenEvent> events)
         {
             if (!click.IsLeftButton)
             {
@@ -299,7 +309,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
                     {
-                        return ExecuteAction(hb.ActionId, probe, saveDirectory, strings, readOnlyFileName, state);
+                        return ExecuteAction(hb.ActionId, probe, strings, readOnlyFileName, readOnlySaveDirectory, state, events);
                     }
                 }
             }
@@ -325,6 +335,21 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
+            // Clicking on the save directory row enters inline edit mode
+            if (!readOnlySaveDirectory &&
+                state.SaveDirectoryContentLineIndex >= 0)
+            {
+                int saveDirScreenRow = state.ContentStartRow + (state.SaveDirectoryContentLineIndex - state.ScrollOffset);
+                if (click.Y == saveDirScreenRow &&
+                    click.Y >= state.ContentStartRow &&
+                    click.Y < state.ContentStartRow + state.ContentViewportRows)
+                {
+                    state.StatusMessage = null;
+                    EnterSaveDirectoryEditMode(state);
+                    return null;
+                }
+            }
+
             // Clicking on the proxy mode row cycles system -> direct -> custom (and edits URL in custom)
             if (state.ProxyContentLineIndex >= 0)
             {
@@ -344,10 +369,11 @@ namespace SuperDownload.ConsoleApp.UI
         private static ConfirmResult? HandleKeyPress(
             ConsoleKeyEvent key,
             HttpHeadRequestItem probe,
-            string saveDirectory,
             ConsoleStrings strings,
             bool readOnlyFileName,
-            RenderState state)
+            bool readOnlySaveDirectory,
+            RenderState state,
+            BlockingCollection<ScreenEvent> events)
         {
             if (state.ConfirmingInsecureTls)
             {
@@ -370,7 +396,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (state.IsAnyInlineEdit)
             {
-                return HandleEditKey(key, strings, state);
+                return HandleEditKey(key, strings, state, events);
             }
 
             if (key.Ctrl && key.ConsoleKey == ConsoleKey.C)
@@ -447,8 +473,26 @@ namespace SuperDownload.ConsoleApp.UI
                     CycleOrEditProxyMode(state, editIfAlreadyCustom: false);
                     return null;
 
+                case ConsoleKey.F4:
+                    if (!readOnlySaveDirectory)
+                    {
+                        state.StatusMessage = null;
+                        EnterSaveDirectoryEditMode(state);
+                    }
+
+                    return null;
+
+                case ConsoleKey.F5:
+                    if (!readOnlySaveDirectory)
+                    {
+                        state.StatusMessage = null;
+                        PickSaveDirectoryWithDialog(strings, state, events);
+                    }
+
+                    return null;
+
                 case ConsoleKey.D:
-                    OpenFolderInShell(saveDirectory, strings, state);
+                    OpenFolderInShell(state.CurrentSaveDirectory, strings, state);
                     return null;
 
                 case ConsoleKey.E:
@@ -480,10 +524,11 @@ namespace SuperDownload.ConsoleApp.UI
         private static ConfirmResult? ExecuteAction(
             string actionId,
             HttpHeadRequestItem probe,
-            string saveDirectory,
             ConsoleStrings strings,
             bool readOnlyFileName,
-            RenderState state)
+            bool readOnlySaveDirectory,
+            RenderState state,
+            BlockingCollection<ScreenEvent> events)
         {
             switch (actionId)
             {
@@ -510,8 +555,26 @@ namespace SuperDownload.ConsoleApp.UI
                     CycleOrEditProxyMode(state, editIfAlreadyCustom: false);
                     return null;
 
+                case "edit_save_dir":
+                    if (!readOnlySaveDirectory)
+                    {
+                        state.StatusMessage = null;
+                        EnterSaveDirectoryEditMode(state);
+                    }
+
+                    return null;
+
+                case "pick_save_dir":
+                    if (!readOnlySaveDirectory)
+                    {
+                        state.StatusMessage = null;
+                        PickSaveDirectoryWithDialog(strings, state, events);
+                    }
+
+                    return null;
+
                 case "open_folder":
-                    OpenFolderInShell(saveDirectory, strings, state);
+                    OpenFolderInShell(state.CurrentSaveDirectory, strings, state);
                     return null;
 
                 case "expand":
@@ -588,6 +651,9 @@ namespace SuperDownload.ConsoleApp.UI
             ExpectedHashInfo? expectedHashOverride = state.ExpectedHashChanged
                 ? state.CurrentExpectedHash
                 : null;
+            string? saveDirectoryOverride = state.SaveDirectoryChanged && !string.IsNullOrWhiteSpace(state.CurrentSaveDirectory)
+                ? state.CurrentSaveDirectory
+                : null;
 
             return new ConfirmResult(
                 Action: action,
@@ -597,7 +663,8 @@ namespace SuperDownload.ConsoleApp.UI
                 AllowInsecureTlsOverride: state.AllowInsecureTlsOverride,
                 MirrorUrlsOverride: mirrorsOverride,
                 CustomHeadersOverride: headersOverride,
-                ExpectedHashOverride: expectedHashOverride);
+                ExpectedHashOverride: expectedHashOverride,
+                SaveDirectoryOverride: saveDirectoryOverride);
         }
 
     }

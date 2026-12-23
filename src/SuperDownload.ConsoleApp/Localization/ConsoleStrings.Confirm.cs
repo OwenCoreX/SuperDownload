@@ -98,6 +98,8 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfirmBarStart => T("Start", "开始", "開始");
         public string ConfirmBarRename => T("Rename", "重命名", "重新命名");
         public string ConfirmBarProxy => T("Proxy", "代理", "代理");
+        public string ConfirmBarSaveDir => T("Save Path", "更改路径", "變更路徑");
+        public string ConfirmBarBrowseFolder => T("Browse Folder", "选择文件夹", "選擇資料夾");
         public string ConfirmBarOpenFolder => T("Open Folder", "打开目录", "開啟目錄");
         public string ConfirmBarExpand => T("Expand", "展开", "展開");
         public string ConfirmBarCollapse => T("Collapse", "收起", "收合");
@@ -106,7 +108,18 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfirmBarBack => T("Back", "返回", "返回");
         public string ConfirmBarConfirmEdit => T("Apply Name", "确认文件名", "確認檔名");
         public string ConfirmBarConfirmProxy => T("Apply Proxy", "确认代理", "確認代理");
+        public string ConfirmBarConfirmSaveDir => T("Apply Path", "确认路径", "確認路徑");
         public string ConfirmBarCancelEdit => T("Cancel Edit", "取消编辑", "取消編輯");
+
+        public string ConfirmSaveDirUpdated(string path) => T(
+            $"✓ Save directory updated: {path}",
+            $"✓ 已更改保存路径: {path}",
+            $"✓ 已變更儲存路徑: {path}");
+
+        public string ConfirmSaveDirInvalid(string reason) => T(
+            $"Invalid save directory: {reason}",
+            $"无效的保存路径: {reason}",
+            $"無效的儲存路徑: {reason}");
 
         // Extended metadata & TLS override strings
         public string ConfirmLabelMirrors => T("Mirrors", "镜像源", "鏡像來源");

@@ -16,10 +16,10 @@ namespace SuperDownload.ConsoleApp.UI
     {
         private static void Render(
             HttpHeadRequestItem probe,
-            string saveDirectory,
             ConsoleAppSettings settings,
             ConsoleStrings strings,
             bool readOnlyFileName,
+            bool readOnlySaveDirectory,
             double? resumeProgressPercent,
             int estimatedChunkCount,
             RenderState state)
@@ -33,7 +33,7 @@ namespace SuperDownload.ConsoleApp.UI
             AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop bar items
-            List<HtopItem> barItems = BuildBarItems(probe, saveDirectory, readOnlyFileName, state, strings);
+            List<HtopItem> barItems = BuildBarItems(probe, readOnlyFileName, readOnlySaveDirectory, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
 
             bool showTlsBanner = state.ConfirmingInsecureTls ||
@@ -56,10 +56,10 @@ namespace SuperDownload.ConsoleApp.UI
             int contentWidth = Math.Max(20, width - 2); // reserve 1 col left padding + 1 col right scrollbar
             List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(
                 probe,
-                saveDirectory,
                 settings,
                 strings,
                 readOnlyFileName,
+                readOnlySaveDirectory,
                 resumeProgressPercent,
                 estimatedChunkCount,
                 contentWidth,
@@ -170,8 +170,8 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static List<HtopItem> BuildBarItems(
             HttpHeadRequestItem probe,
-            string saveDirectory,
             bool readOnlyFileName,
+            bool readOnlySaveDirectory,
             RenderState state,
             ConsoleStrings strings)
         {
@@ -189,6 +189,16 @@ namespace SuperDownload.ConsoleApp.UI
                 return
                 [
                     new HtopItem("Enter", strings.ConfirmBarConfirmEdit, "edit_confirm", Enabled: true),
+                    new HtopItem("Esc", strings.ConfirmBarCancelEdit, "edit_cancel", Enabled: true)
+                ];
+            }
+
+            if (state.IsEditingSaveDirectory)
+            {
+                return
+                [
+                    new HtopItem("Enter", strings.ConfirmBarConfirmSaveDir, "edit_confirm", Enabled: true),
+                    new HtopItem("F2", strings.ConfirmBarBrowseFolder, "pick_save_dir", Enabled: true),
                     new HtopItem("Esc", strings.ConfirmBarCancelEdit, "edit_cancel", Enabled: true)
                 ];
             }
@@ -212,7 +222,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             string expandLabel = state.Expanded ? strings.ConfirmBarCollapse : strings.ConfirmBarExpand;
-            bool hasSaveDir = !string.IsNullOrWhiteSpace(saveDirectory);
+            bool hasSaveDir = !string.IsNullOrWhiteSpace(state.CurrentSaveDirectory);
 
             if (!probe.IsSuccess)
             {
@@ -227,6 +237,12 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 failItems.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+                if (!readOnlySaveDirectory)
+                {
+                    failItems.Add(new HtopItem("F4", strings.ConfirmBarSaveDir, "edit_save_dir", Enabled: true));
+                    failItems.Add(new HtopItem("F5", strings.ConfirmBarBrowseFolder, "pick_save_dir", Enabled: true));
+                }
+
                 failItems.Add(new HtopItem("H", strings.ConfirmLabelHeaders, "edit_header", Enabled: true));
                 failItems.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
                 failItems.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
@@ -245,6 +261,12 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             items.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+            if (!readOnlySaveDirectory)
+            {
+                items.Add(new HtopItem("F4", strings.ConfirmBarSaveDir, "edit_save_dir", Enabled: true));
+                items.Add(new HtopItem("F5", strings.ConfirmBarBrowseFolder, "pick_save_dir", Enabled: true));
+            }
+
             items.Add(new HtopItem("H", strings.ConfirmLabelHeaders, "edit_header", Enabled: true));
             items.Add(new HtopItem("M", strings.ConfirmLabelMirrors, "add_mirror", Enabled: true));
             items.Add(new HtopItem("V", strings.ConfirmLabelExpectedHash, "edit_hash", Enabled: true));
@@ -256,10 +278,10 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
             HttpHeadRequestItem probe,
-            string saveDirectory,
             ConsoleAppSettings settings,
             ConsoleStrings strings,
             bool readOnlyFileName,
+            bool readOnlySaveDirectory,
             double? resumeProgressPercent,
             int estimatedChunkCount,
             int width,
@@ -400,12 +422,12 @@ namespace SuperDownload.ConsoleApp.UI
             // Existing duplicate file notice
             if (!readOnlyFileName &&
                 !resumeProgressPercent.HasValue &&
-                !string.IsNullOrWhiteSpace(saveDirectory) &&
+                !string.IsNullOrWhiteSpace(state.CurrentSaveDirectory) &&
                 !string.IsNullOrWhiteSpace(activeFileNameForChecks))
             {
                 try
                 {
-                    string candidatePath = Path.Combine(saveDirectory, activeFileNameForChecks);
+                    string candidatePath = Path.Combine(state.CurrentSaveDirectory, activeFileNameForChecks);
                     if (File.Exists(candidatePath))
                     {
                         foreach (string nLine in TextWidth.Wrap(strings.ConfirmDuplicateAutoRenameNotice, valueWidth))
@@ -492,8 +514,31 @@ namespace SuperDownload.ConsoleApp.UI
                     bold: true);
             }
 
-            // Save Directory
-            AddSimpleField(lines, strings.ConfirmLabelSaveDir, saveDirectory ?? string.Empty, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
+            // Save Directory (interactive inline path edit & native OS folder picker)
+            state.SaveDirectoryContentLineIndex = lines.Count;
+            if (state.IsEditingSaveDirectory)
+            {
+                lines.Add(BuildInlineEditorRow(strings.ConfirmLabelSaveDir, labelColWidth, valueWidth, state, strings));
+            }
+            else
+            {
+                var dirSegs = new List<ColoredSegment>
+                {
+                    MakeLabel(strings.ConfirmLabelSaveDir, labelColWidth),
+                    new(
+                        TextWidth.Ellipsize(state.CurrentSaveDirectory, Math.Max(8, valueWidth - 3)),
+                        Fg: state.SaveDirectoryChanged ? UIColors.Cyan : UIColors.White,
+                        Bold: state.SaveDirectoryChanged,
+                        FallbackFg: state.SaveDirectoryChanged ? ConsoleColor.Cyan : ConsoleColor.White)
+                };
+
+                if (!readOnlySaveDirectory)
+                {
+                    dirSegs.Add(new ColoredSegment(" ✎", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow));
+                }
+
+                lines.Add(dirSegs);
+            }
 
             // Proxy Mode (interactive cycle & inline URL editor with pencil icon)
             state.ProxyContentLineIndex = lines.Count;

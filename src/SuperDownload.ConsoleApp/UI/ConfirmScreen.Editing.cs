@@ -17,10 +17,75 @@ namespace SuperDownload.ConsoleApp.UI
         private static void ClearAllInlineEdits(RenderState state)
         {
             state.IsEditingFileName = false;
+            state.IsEditingSaveDirectory = false;
             state.IsEditingProxyUrl = false;
             state.IsEditingHeader = false;
             state.IsEditingMirror = false;
             state.IsEditingExpectedHash = false;
+        }
+
+        private static void EnterSaveDirectoryEditMode(RenderState state)
+        {
+            ClearAllInlineEdits(state);
+            state.IsEditingSaveDirectory = true;
+            state.EditBuffer = state.CurrentSaveDirectory;
+            state.EditCursor = state.EditBuffer.Length;
+        }
+
+        private static void PickSaveDirectoryWithDialog(
+            ConsoleStrings strings,
+            RenderState state,
+            BlockingCollection<ScreenEvent> events)
+        {
+            string? initialDir = state.CurrentSaveDirectory;
+            if (state.IsEditingSaveDirectory && !string.IsNullOrWhiteSpace(state.EditBuffer))
+            {
+                try
+                {
+                    initialDir = SaveDirectoryResolver.Resolve(state.EditBuffer.Trim().Trim('"'));
+                }
+                catch
+                {
+                    // Fall back to CurrentSaveDirectory.
+                }
+            }
+
+            FolderPickerResult pickerResult = FolderPicker.PickFolder(
+                initialDirectory: initialDir,
+                title: strings.SettingsEditorFolderDialogTitle);
+
+            // Drain any stale console input events queued while the OS dialog was open.
+            while (events.TryTake(out _))
+            {
+            }
+
+            switch (pickerResult.Status)
+            {
+                case FolderPickerStatus.Selected when !string.IsNullOrWhiteSpace(pickerResult.SelectedPath):
+                    state.CurrentSaveDirectory = pickerResult.SelectedPath;
+                    state.SaveDirectoryChanged = true;
+                    state.IsEditingSaveDirectory = false;
+                    state.EditBuffer = pickerResult.SelectedPath;
+                    state.EditCursor = state.EditBuffer.Length;
+                    state.StatusMessage = strings.ConfirmSaveDirUpdated(pickerResult.SelectedPath);
+                    state.StatusIsError = false;
+                    break;
+
+                case FolderPickerStatus.Cancelled:
+                    break;
+
+                case FolderPickerStatus.Unavailable:
+                    state.StatusMessage = strings.SettingsEditorFolderPickerUnavailable(
+                        pickerResult.ErrorMessage ?? "Unavailable");
+                    state.StatusIsError = false;
+                    break;
+
+                default:
+                    state.StatusMessage = strings.SettingsEditorFolderPickerFailed(
+                        pickerResult.ErrorMessage ?? "Unknown error");
+                    state.StatusIsError = true;
+                    break;
+            }
         }
 
         private static void EnterFileNameEditMode(RenderState state)
@@ -128,6 +193,34 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 state.IsEditingFileName = false;
+                return null;
+            }
+
+            if (state.IsEditingSaveDirectory)
+            {
+                string raw = state.EditBuffer.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    state.IsEditingSaveDirectory = false;
+                    state.EditBuffer = state.CurrentSaveDirectory;
+                    return null;
+                }
+
+                try
+                {
+                    string resolved = SaveDirectoryResolver.Resolve(raw);
+                    state.CurrentSaveDirectory = resolved;
+                    state.SaveDirectoryChanged = true;
+                    state.IsEditingSaveDirectory = false;
+                    state.StatusMessage = strings.ConfirmSaveDirUpdated(resolved);
+                    state.StatusIsError = false;
+                }
+                catch (Exception ex)
+                {
+                    state.StatusMessage = strings.ConfirmSaveDirInvalid(ex.Message);
+                    state.StatusIsError = true;
+                }
+
                 return null;
             }
 
@@ -267,6 +360,13 @@ namespace SuperDownload.ConsoleApp.UI
                 return;
             }
 
+            if (state.IsEditingSaveDirectory)
+            {
+                state.IsEditingSaveDirectory = false;
+                state.EditBuffer = state.CurrentSaveDirectory;
+                return;
+            }
+
             if (state.IsEditingProxyUrl)
             {
                 state.IsEditingProxyUrl = false;
@@ -284,8 +384,18 @@ namespace SuperDownload.ConsoleApp.UI
             state.EditCursor = 0;
         }
 
-        private static ConfirmResult? HandleEditKey(ConsoleKeyEvent key, ConsoleStrings strings, RenderState state)
+        private static ConfirmResult? HandleEditKey(
+            ConsoleKeyEvent key,
+            ConsoleStrings strings,
+            RenderState state,
+            BlockingCollection<ScreenEvent> events)
         {
+            if (state.IsEditingSaveDirectory && key.ConsoleKey == ConsoleKey.F2)
+            {
+                PickSaveDirectoryWithDialog(strings, state, events);
+                return null;
+            }
+
             if (key.Ctrl && key.ConsoleKey == ConsoleKey.V)
             {
                 string? clip = ClipboardHelper.TryGetText();

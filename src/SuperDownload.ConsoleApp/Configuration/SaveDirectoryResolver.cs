@@ -40,6 +40,16 @@ namespace SuperDownload.ConsoleApp.Configuration
                 return GetUserDownloadsDirectory();
             }
 
+            if (trimmed == "~" || trimmed.StartsWith("~/", StringComparison.Ordinal) || trimmed.StartsWith("~\\", StringComparison.Ordinal))
+            {
+                string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!string.IsNullOrWhiteSpace(userProfile))
+                {
+                    string relative = trimmed.Length > 2 ? trimmed[2..] : string.Empty;
+                    return Path.GetFullPath(string.IsNullOrEmpty(relative) ? userProfile : Path.Combine(userProfile, relative));
+                }
+            }
+
             if (Path.IsPathFullyQualified(trimmed) || Path.IsPathRooted(trimmed))
             {
                 return Path.GetFullPath(trimmed);
@@ -120,7 +130,69 @@ namespace SuperDownload.ConsoleApp.Configuration
             }
 
             string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            if (OperatingSystem.IsLinux())
+            {
+                string? xdgDownloads = TryGetLinuxXdgDownloadsDirectory(userProfile);
+                if (!string.IsNullOrWhiteSpace(xdgDownloads))
+                {
+                    return xdgDownloads;
+                }
+            }
+
             return Path.GetFullPath(Path.Combine(userProfile, "Downloads"));
+        }
+
+        private static string? TryGetLinuxXdgDownloadsDirectory(string userProfile)
+        {
+            try
+            {
+                string configHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(configHome) && !string.IsNullOrWhiteSpace(userProfile))
+                {
+                    configHome = Path.Combine(userProfile, ".config");
+                }
+
+                if (string.IsNullOrWhiteSpace(configHome))
+                {
+                    return null;
+                }
+
+                string userDirsFile = Path.Combine(configHome, "user-dirs.dirs");
+                if (!File.Exists(userDirsFile))
+                {
+                    return null;
+                }
+
+                foreach (string rawLine in File.ReadLines(userDirsFile))
+                {
+                    string line = rawLine.Trim();
+                    if (!line.StartsWith("XDG_DOWNLOAD_DIR=", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string value = line["XDG_DOWNLOAD_DIR=".Length..].Trim().Trim('"');
+                    if (string.IsNullOrWhiteSpace(value))
+                    {
+                        return null;
+                    }
+
+                    if (value.StartsWith("$HOME/", StringComparison.Ordinal) || value == "$HOME")
+                    {
+                        string suffix = value.Length > "$HOME/".Length ? value["$HOME/".Length..] : string.Empty;
+                        value = string.IsNullOrEmpty(suffix) ? userProfile : Path.Combine(userProfile, suffix);
+                    }
+
+                    return Path.GetFullPath(value);
+                }
+            }
+            catch
+            {
+                // Ignore XDG parse errors and fall back to ~/Downloads.
+            }
+
+            return null;
         }
 
         [SupportedOSPlatform("windows")]

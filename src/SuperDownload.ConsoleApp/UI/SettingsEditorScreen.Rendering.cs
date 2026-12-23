@@ -23,7 +23,7 @@ namespace SuperDownload.ConsoleApp.UI
             AnsiWriter.WriteAt(0, 0, HtopBar.Title(title, width), width, padRight: true);
 
             // 2. Bottom htop bar
-            List<HtopItem> barItems = BuildBarItems(state, strings);
+            List<HtopItem> barItems = BuildBarItems(entries, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(3, height - barHeight);
@@ -155,24 +155,38 @@ namespace SuperDownload.ConsoleApp.UI
             AnsiWriter.WriteAt(0, state.StatusRow, segs, width, padRight: true, padBg: VsStatusBg);
         }
 
-        private static List<HtopItem> BuildBarItems(EditorState state, ConsoleStrings strings)
+        private static List<HtopItem> BuildBarItems(List<SettingEntry> entries, EditorState state, ConsoleStrings strings)
         {
+            bool canBrowseFolder = IsFolderPickerSelected(entries, state);
+
             if (state.IsEditing)
             {
-                return
-                [
-                    new HtopItem("Enter", strings.SettingsEditorBarCommit, "commit", Enabled: true),
-                    new HtopItem("Esc", strings.SettingsEditorBarCancelEdit, "cancel_edit", Enabled: true)
-                ];
+                var editItems = new List<HtopItem>
+                {
+                    new("Enter", strings.SettingsEditorBarCommit, "commit", Enabled: true)
+                };
+                if (canBrowseFolder)
+                {
+                    editItems.Add(new HtopItem("F2", strings.SettingsEditorBarBrowseFolder, "browse_folder", Enabled: true));
+                }
+
+                editItems.Add(new HtopItem("Esc", strings.SettingsEditorBarCancelEdit, "cancel_edit", Enabled: true));
+                return editItems;
             }
 
-            return
-            [
-                new HtopItem("Enter", strings.SettingsEditorBarEditToggle, "edit", Enabled: true),
-                new HtopItem("Ctrl+S", strings.SettingsEditorBarSave, "save", Enabled: true),
-                new HtopItem("R", strings.SettingsEditorBarReset, "reset", Enabled: true),
-                new HtopItem("Esc", strings.SettingsEditorBarBack, "back", Enabled: true)
-            ];
+            var items = new List<HtopItem>
+            {
+                new("Enter", strings.SettingsEditorBarEditToggle, "edit", Enabled: true)
+            };
+            if (canBrowseFolder)
+            {
+                items.Add(new HtopItem("F2", strings.SettingsEditorBarBrowseFolder, "browse_folder", Enabled: true));
+            }
+
+            items.Add(new HtopItem("Ctrl+S", strings.SettingsEditorBarSave, "save", Enabled: true));
+            items.Add(new HtopItem("R", strings.SettingsEditorBarReset, "reset", Enabled: true));
+            items.Add(new HtopItem("Esc", strings.SettingsEditorBarBack, "back", Enabled: true));
+            return items;
         }
 
         private static List<VisualLine> BuildJsoncVisualLines(
@@ -280,7 +294,9 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         string hint = entry.Kind is SettingKind.Bool or SettingKind.Enum
                             ? "  " + strings.SettingsEditorToggleHint
-                            : "  " + strings.SettingsEditorEditHint;
+                            : entry.SupportsFolderPicker
+                                ? "  " + strings.SettingsEditorBrowseHint
+                                : "  " + strings.SettingsEditorEditHint;
                         kvSegs.Add(new ColoredSegment(hint, Fg: UIColors.Yellow, Bg: rowBg, FallbackFg: ConsoleColor.Yellow));
                     }
                 }
