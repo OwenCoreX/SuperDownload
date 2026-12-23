@@ -640,23 +640,23 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (value < 1024.0)
             {
-                return string.Format(CultureInfo.InvariantCulture, "{0:F0}B/s", value);
+                return string.Format(CultureInfo.InvariantCulture, "{0:F0}Byte/s", value);
             }
 
             value /= 1024.0;
             if (value < 1024.0)
             {
-                return FormatCompactNumber(value, "K/s");
+                return FormatCompactNumber(value, "KB/s");
             }
 
             value /= 1024.0;
             if (value < 1024.0)
             {
-                return FormatCompactNumber(value, "M/s");
+                return FormatCompactNumber(value, "MB/s");
             }
 
             value /= 1024.0;
-            return FormatCompactNumber(value, "G/s");
+            return FormatCompactNumber(value, "GB/s");
         }
 
         private static string FormatCompactNumber(double value, string suffix)

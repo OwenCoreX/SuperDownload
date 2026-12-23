@@ -326,7 +326,7 @@ public sealed class DownloadEngine : IDisposable
                 DownloadException stallEx = Volatile.Read(ref _stallTimeoutException)
                     ?? new DownloadException(
                         DownloadErrorCategory.NetworkTransient,
-                        $"Download stalled at 0 B/s for over {_option.ReadIdleTimeout.TotalSeconds:F0}s (ReadIdleTimeout exceeded).",
+                        $"Download stalled at 0 Byte/s for over {_option.ReadIdleTimeout.TotalSeconds:F0}s (ReadIdleTimeout exceeded).",
                         isRetryable: false);
 
                 task.ErrorMessage = stallEx.Message;
@@ -642,14 +642,14 @@ public sealed class DownloadEngine : IDisposable
                     {
                         var stallEx = new DownloadException(
                             DownloadErrorCategory.NetworkTransient,
-                            $"Download stalled at 0 B/s for {idleElapsed.TotalSeconds:F0}s (exceeded ReadIdleTimeout of {stallLimit.TotalSeconds:F0}s).",
+                            $"Download stalled at 0 Byte/s for {idleElapsed.TotalSeconds:F0}s (exceeded ReadIdleTimeout of {stallLimit.TotalSeconds:F0}s).",
                             isRetryable: false);
 
                         Volatile.Write(ref _stallTimeoutException, stallEx);
                         if (Interlocked.CompareExchange(ref _stopIntent, (int)StopIntent.StallTimeout, (int)StopIntent.None) == (int)StopIntent.None)
                         {
                             _logger.LogError(
-                                "Task {TaskId} stalled at 0 B/s for {IdleSeconds:F1}s (ReadIdleTimeout={TimeoutSeconds:F1}s); aborting download.",
+                                "Task {TaskId} stalled at 0 Byte/s for {IdleSeconds:F1}s (ReadIdleTimeout={TimeoutSeconds:F1}s); aborting download.",
                                 task.Id,
                                 idleElapsed.TotalSeconds,
                                 stallLimit.TotalSeconds);

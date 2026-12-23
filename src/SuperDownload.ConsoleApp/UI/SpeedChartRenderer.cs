@@ -137,7 +137,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             int barRows = chartRows - 1;
-            const int yAxisLabelWidth = 8; // e.g. " 120M/s "
+            const int yAxisLabelWidth = 10; // e.g. " 512Byte/s" or " 120MB/s "
             const int yAxisTotalWidth = yAxisLabelWidth + 1; // + '│'
             int plotWidth = Math.Max(1, width - yAxisTotalWidth);
 
