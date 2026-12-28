@@ -23,10 +23,15 @@ namespace SuperDownload.Core.Requests
         // delivering extremely high search efficiency.
         // SearchValues 在底层进行了 SIMD 硬件加速优化，查找效率极高。
 
-        // Used to sanitize filenames to prevent characters unsupported by Windows.
-        // 用于清洗文件名，以防止出现 Windows 不支持的字符。
+        // Used to sanitize filenames to prevent characters unsupported by Windows or POSIX filesystems.
+        // 用于清洗文件名，以防止出现 Windows 或 POSIX 文件系统不支持的字符（跨平台统一清洗）。
         private static readonly SearchValues<char> InvalidChars =
-            SearchValues.Create(Path.GetInvalidFileNameChars());
+            SearchValues.Create(
+                Path.GetInvalidFileNameChars()
+                    .Concat(['<', '>', ':', '"', '/', '\\', '|', '?', '*'])
+                    .Concat(Enumerable.Range(0, 32).Select(static c => (char)c))
+                    .Distinct()
+                    .ToArray());
 
         public HttpHeadRequest(HttpClient httpClient, TimeSpan? headerTimeout = null, int maxRedirects = 10)
         {
