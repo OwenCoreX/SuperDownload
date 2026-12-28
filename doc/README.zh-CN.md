@@ -121,7 +121,7 @@
    - **Windows (x64)：** `SuperDownload-ConsoleApp-win-x64.zip`
    - **macOS (Apple Silicon / Intel)：** `SuperDownload-ConsoleApp-osx-arm64.tar.gz` / `SuperDownload-ConsoleApp-osx-x64.tar.gz`
    - **Linux (x64 / arm64)：** `SuperDownload-ConsoleApp-linux-x64.tar.gz` / `SuperDownload-ConsoleApp-linux-arm64.tar.gz`
-3. 解压到你喜欢的目录：
+3. 解压到任意一个目录：
    - **Windows (PowerShell)：** 解压 zip 后运行 `.\SuperDownload.ConsoleApp.exe`。
    - **macOS / Linux：**
      ```bash
@@ -132,11 +132,11 @@
 ### 方式二：从源码构建
 
 ```bash
-git clone [https://github.com/OwenCoreX/SuperDownload.git](https://github.com/OwenCoreX/SuperDownload.git)
+git clone 
 cd SuperDownload
 
 # 直接运行零依赖控制台应用
-dotnet run --project SuperDownload.ConsoleApp -c Release
+dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ```
 
 ## 📚 文档

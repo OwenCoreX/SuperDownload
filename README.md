@@ -129,11 +129,11 @@
 ### Option 2: Build from Source
 
 ```bash
-git clone [https://github.com/OwenCoreX/SuperDownload.git](https://github.com/OwenCoreX/SuperDownload.git)
+git clone https://github.com/OwenCoreX/SuperDownload.git
 cd SuperDownload
 
 # Run the zero-dependency console app directly
-dotnet run --project SuperDownload.ConsoleApp -c Release
+dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ```
 
 ## 📚 Documentation
