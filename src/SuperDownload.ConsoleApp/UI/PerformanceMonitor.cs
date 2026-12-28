@@ -155,7 +155,6 @@ namespace SuperDownload.ConsoleApp.UI
         /// </summary>
         public static IReadOnlyList<IReadOnlyList<ColoredSegment>> Render(
             PerformanceSnapshot snap,
-            string style,
             int width,
             ConsoleStrings strings)
         {
@@ -164,22 +163,16 @@ namespace SuperDownload.ConsoleApp.UI
                 return Array.Empty<IReadOnlyList<ColoredSegment>>();
             }
 
-            if (string.Equals(style, "text", StringComparison.OrdinalIgnoreCase))
-            {
-                return RenderTextStyle(snap, width, strings);
-            }
-
             return RenderHtopStyle(snap, width, strings);
         }
 
         /// <summary>
-        /// Renders the 2-row Geek telemetry performance bar (Process/GC/Alloc on Row 1; Disk/IO-Lat/Free + Net sparkline on Row 2),
+        /// Renders the 2-row Detail telemetry performance bar (Process/GC/Alloc on Row 1; Disk/IO-Lat/Free + Net sparkline on Row 2),
         /// gracefully dropping lower-priority items on narrow terminals.
-        /// 渲染 2 行极客遥测性能栏（第 1 行 CPU/内存/线程/句柄/GC/分配；第 2 行磁盘写入/IO延迟/剩余空间/网络迷你图）。
+        /// 渲染 2 行详细遥测性能栏（第 1 行 CPU/内存/线程/句柄/GC/分配；第 2 行磁盘写入/IO延迟/剩余空间/网络迷你图）。
         /// </summary>
-        public static IReadOnlyList<IReadOnlyList<ColoredSegment>> RenderGeek(
+        public static IReadOnlyList<IReadOnlyList<ColoredSegment>> RenderDetail(
             PerformanceSnapshot snap,
-            string style,
             int width,
             ConsoleStrings strings,
             double? diskIoLatencyMs = null,
@@ -192,69 +185,41 @@ namespace SuperDownload.ConsoleApp.UI
                 return Array.Empty<IReadOnlyList<ColoredSegment>>();
             }
 
-            bool isText = string.Equals(style, "text", StringComparison.OrdinalIgnoreCase);
-            Rgb? padBg = isText ? UIColors.PerfPurpleBg : null;
-            ConsoleColor? fallbackBg = isText ? ConsoleColor.DarkMagenta : null;
-
             // Row 1: CPU[...] Mem[...] Thr Hnd GC: g0/g1/g2 (p%) Alloc: X/s
             var row1Groups = new List<IReadOnlyList<ColoredSegment>>(6);
-            if (isText)
-            {
-                string memValue = snap.TotalMemoryBytes > 0
-                    ? string.Format(
-                        CultureInfo.InvariantCulture,
-                        "{0}/{1}/{2}",
-                        FormatCompactBytes(snap.WorkingSetBytes),
-                        FormatCompactBytes(snap.SystemUsedMemoryBytes),
-                        FormatCompactBytes(snap.TotalMemoryBytes))
-                    : FormatCompactBytes(snap.WorkingSetBytes);
+            Rgb cpuFill = snap.CpuPercent >= 80.0
+                ? UIColors.Red
+                : snap.CpuPercent >= 50.0
+                    ? UIColors.Yellow
+                    : UIColors.Green;
 
-                row1Groups.Add(BuildPurpleMetric(strings.PerfCpuLabel, string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.CpuPercent), UIColors.PerfPurpleBg));
-                row1Groups.Add(BuildPurpleMetric(strings.PerfMemLabel, memValue, UIColors.PerfPurpleBg));
-                row1Groups.Add(BuildPurpleMetric(strings.PerfThreadsLabel, snap.ThreadCount.ToString(CultureInfo.InvariantCulture), UIColors.PerfPurpleBg));
-                row1Groups.Add(BuildPurpleMetric(strings.PerfHandlesLabel, snap.HandleCount.ToString(CultureInfo.InvariantCulture), UIColors.PerfPurpleBg));
-                row1Groups.Add(BuildPurpleMetric(
-                    strings.PerfGcLabel,
-                    string.Format(CultureInfo.InvariantCulture, "{0}/{1}/{2} ({3:F1}%)", snap.GcGen0, snap.GcGen1, snap.GcGen2, snap.GcPausePercent),
-                    UIColors.PerfPurpleBg));
-                row1Groups.Add(BuildPurpleMetric("Alloc", FormatCompactRate(snap.AllocBytesPerSecond), UIColors.PerfPurpleBg));
-            }
-            else
-            {
-                Rgb cpuFill = snap.CpuPercent >= 80.0
-                    ? UIColors.Red
-                    : snap.CpuPercent >= 50.0
-                        ? UIColors.Yellow
-                        : UIColors.Green;
+            Rgb memFill = snap.MemoryPercent >= 85.0
+                ? UIColors.Red
+                : snap.MemoryPercent >= 60.0
+                    ? UIColors.Cyan
+                    : UIColors.Green;
 
-                Rgb memFill = snap.MemoryPercent >= 85.0
-                    ? UIColors.Red
-                    : snap.MemoryPercent >= 60.0
-                        ? UIColors.Cyan
-                        : UIColors.Green;
+            string cpuRight = string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.CpuPercent);
+            string memRight = snap.TotalMemoryBytes > 0
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0}/{1}/{2}",
+                    FormatCompactBytes(snap.WorkingSetBytes),
+                    FormatCompactBytes(snap.SystemUsedMemoryBytes),
+                    FormatCompactBytes(snap.TotalMemoryBytes))
+                : FormatCompactBytes(snap.WorkingSetBytes);
 
-                string cpuRight = string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.CpuPercent);
-                string memRight = snap.TotalMemoryBytes > 0
-                    ? string.Format(
-                        CultureInfo.InvariantCulture,
-                        "{0}/{1}/{2}",
-                        FormatCompactBytes(snap.WorkingSetBytes),
-                        FormatCompactBytes(snap.SystemUsedMemoryBytes),
-                        FormatCompactBytes(snap.TotalMemoryBytes))
-                    : FormatCompactBytes(snap.WorkingSetBytes);
+            int cpuBarWidth = Math.Clamp(width >= 120 ? 12 : 8, Math.Max(6, cpuRight.Length + 1), 16);
+            int memBarWidth = Math.Clamp(width >= 120 ? 24 : 20, Math.Max(10, memRight.Length + 1), 30);
 
-                int cpuBarWidth = Math.Clamp(width >= 120 ? 12 : 8, Math.Max(6, cpuRight.Length + 1), 16);
-                int memBarWidth = Math.Clamp(width >= 120 ? 24 : 20, Math.Max(10, memRight.Length + 1), 30);
-
-                row1Groups.Add(HtopBar.Meter(strings.PerfCpuLabel, snap.CpuPercent, cpuRight, cpuBarWidth, cpuFill));
-                row1Groups.Add(HtopBar.Meter(strings.PerfMemLabel, snap.MemoryPercent, memRight, memBarWidth, memFill));
-                row1Groups.Add(BuildHtopMetric(strings.PerfThreadsLabel, snap.ThreadCount.ToString(CultureInfo.InvariantCulture)));
-                row1Groups.Add(BuildHtopMetric(strings.PerfHandlesLabel, snap.HandleCount.ToString(CultureInfo.InvariantCulture)));
-                row1Groups.Add(BuildHtopMetric(
-                    strings.PerfGcLabel,
-                    string.Format(CultureInfo.InvariantCulture, "{0}/{1}/{2} ({3:F1}%)", snap.GcGen0, snap.GcGen1, snap.GcGen2, snap.GcPausePercent)));
-                row1Groups.Add(BuildHtopMetric("Alloc", FormatCompactRate(snap.AllocBytesPerSecond)));
-            }
+            row1Groups.Add(HtopBar.Meter(strings.PerfCpuLabel, snap.CpuPercent, cpuRight, cpuBarWidth, cpuFill));
+            row1Groups.Add(HtopBar.Meter(strings.PerfMemLabel, snap.MemoryPercent, memRight, memBarWidth, memFill));
+            row1Groups.Add(BuildHtopMetric(strings.PerfThreadsLabel, snap.ThreadCount.ToString(CultureInfo.InvariantCulture)));
+            row1Groups.Add(BuildHtopMetric(strings.PerfHandlesLabel, snap.HandleCount.ToString(CultureInfo.InvariantCulture)));
+            row1Groups.Add(BuildHtopMetric(
+                strings.PerfGcLabel,
+                string.Format(CultureInfo.InvariantCulture, "{0}/{1}/{2} ({3:F1}%)", snap.GcGen0, snap.GcGen1, snap.GcGen2, snap.GcPausePercent)));
+            row1Groups.Add(BuildHtopMetric("Alloc", FormatCompactRate(snap.AllocBytesPerSecond)));
 
             // Row 2: DiskW: X @ Y/s (IO-Lat) Free: Z │ Net: <sparkline> (Avg: A Peak: P)
             string diskValue = $"{FormatCompactBytes(snap.DiskWriteBytes)} @ {FormatCompactRate(snap.DiskWriteBytesPerSecond)}";
@@ -265,48 +230,37 @@ namespace SuperDownload.ConsoleApp.UI
 
             var row2Groups = new List<IReadOnlyList<ColoredSegment>>(4)
             {
-                isText
-                    ? BuildPurpleMetric(strings.PerfDiskWriteLabel, diskValue, UIColors.PerfPurpleBg)
-                    : BuildHtopMetric(strings.PerfDiskWriteLabel, diskValue)
+                BuildHtopMetric(strings.PerfDiskWriteLabel, diskValue)
             };
 
             if (snap.FreeDiskBytes.HasValue)
             {
                 string freeLabel = strings.IsZhCn ? "剩余" : "Free";
                 string freeVal = FormatCompactBytes(snap.FreeDiskBytes.Value);
-                row2Groups.Add(isText
-                    ? BuildPurpleMetric(freeLabel, freeVal, UIColors.PerfPurpleBg)
-                    : BuildHtopMetric(freeLabel, freeVal));
+                row2Groups.Add(BuildHtopMetric(freeLabel, freeVal));
             }
 
             var netGroup = new List<ColoredSegment>(6)
             {
-                new("Net: ", Fg: isText ? UIColors.Cyan : UIColors.HtopCyan, Bg: padBg, Bold: true, FallbackFg: ConsoleColor.Cyan, FallbackBg: fallbackBg)
+                new("Net: ", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)
             };
             if (!string.IsNullOrEmpty(netSparkline))
             {
-                netGroup.Add(new ColoredSegment(netSparkline, Fg: UIColors.BrightGreen, Bg: padBg, Bold: false, FallbackFg: ConsoleColor.Green, FallbackBg: fallbackBg));
-                netGroup.Add(new ColoredSegment(" ", Fg: UIColors.Gray, Bg: padBg, Bold: false, FallbackFg: ConsoleColor.Gray, FallbackBg: fallbackBg));
+                netGroup.Add(new ColoredSegment(netSparkline, Fg: UIColors.BrightGreen, Bold: false, FallbackFg: ConsoleColor.Green));
+                netGroup.Add(new ColoredSegment(" ", Fg: UIColors.Gray, Bold: false, FallbackFg: ConsoleColor.Gray));
             }
 
             string avgPeakText = $"(Avg: {FormatCompactRate(netAvgBps)} Peak: {FormatCompactRate(netPeakBps)})";
-            netGroup.Add(new ColoredSegment(avgPeakText, Fg: UIColors.White, Bg: padBg, Bold: false, FallbackFg: ConsoleColor.White, FallbackBg: fallbackBg));
+            netGroup.Add(new ColoredSegment(avgPeakText, Fg: UIColors.White, Bold: false, FallbackFg: ConsoleColor.White));
             row2Groups.Add(netGroup);
 
-            ColoredSegment row1Sep = isText
-                ? new ColoredSegment(" | ", Fg: UIColors.Gray, Bg: padBg, Bold: false, FallbackFg: ConsoleColor.Gray, FallbackBg: fallbackBg)
-                : new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
-            ColoredSegment row2Sep = isText
-                ? new ColoredSegment(" │ ", Fg: UIColors.Gray, Bg: padBg, Bold: false, FallbackFg: ConsoleColor.Gray, FallbackBg: fallbackBg)
-                : new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
-            ColoredSegment? leading = isText
-                ? new ColoredSegment(" ", Fg: UIColors.White, Bg: padBg, Bold: false, FallbackFg: ConsoleColor.White, FallbackBg: fallbackBg)
-                : null;
+            var row1Sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+            var row2Sep = new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
 
             var result = new List<IReadOnlyList<ColoredSegment>>(2)
             {
-                BuildSingleFittedRow(row1Groups, width, row1Sep, padBg, leading),
-                BuildSingleFittedRow(row2Groups, width, row2Sep, padBg, leading)
+                BuildSingleFittedRow(row1Groups, width, row1Sep, padBg: null, leadingSegment: null),
+                BuildSingleFittedRow(row2Groups, width, row2Sep, padBg: null, leadingSegment: null)
             };
             return result;
         }
@@ -426,83 +380,12 @@ namespace SuperDownload.ConsoleApp.UI
                 padBg: null);
         }
 
-        private static IReadOnlyList<IReadOnlyList<ColoredSegment>> RenderTextStyle(
-            PerformanceSnapshot snap,
-            int width,
-            ConsoleStrings strings)
-        {
-            Rgb bg = UIColors.PerfPurpleBg;
-
-            string memValue = snap.TotalMemoryBytes > 0
-                ? string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0} ({1:F1}%)",
-                    FormatCompactBytes(snap.WorkingSetBytes),
-                    snap.MemoryPercent)
-                : FormatCompactBytes(snap.WorkingSetBytes);
-
-            var groups = new List<IReadOnlyList<ColoredSegment>>(6)
-            {
-                BuildPurpleMetric(strings.PerfMemLabel, memValue, bg),
-                BuildPurpleMetric(strings.PerfCpuLabel, string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.CpuPercent), bg),
-                BuildPurpleMetric(strings.PerfThreadsLabel, snap.ThreadCount.ToString(CultureInfo.InvariantCulture), bg),
-                BuildPurpleMetric(strings.PerfHandlesLabel, snap.HandleCount.ToString(CultureInfo.InvariantCulture), bg),
-                BuildPurpleMetric(
-                    strings.PerfDiskWriteLabel,
-                    $"{FormatCompactBytes(snap.DiskWriteBytes)} ({FormatCompactRate(snap.DiskWriteBytesPerSecond)})",
-                    bg),
-                BuildPurpleMetric(
-                    strings.PerfGcLabel,
-                    string.Format(CultureInfo.InvariantCulture, "{0:F1}%", snap.GcPausePercent),
-                    bg)
-            };
-
-            var separator = new ColoredSegment(
-                " | ",
-                Fg: UIColors.Gray,
-                Bg: bg,
-                Bold: false,
-                FallbackFg: ConsoleColor.Gray,
-                FallbackBg: ConsoleColor.DarkMagenta);
-
-            var leadingPad = new ColoredSegment(
-                " ",
-                Fg: UIColors.White,
-                Bg: bg,
-                Bold: false,
-                FallbackFg: ConsoleColor.White,
-                FallbackBg: ConsoleColor.DarkMagenta);
-
-            return WrapSegmentGroups(groups, width, separator, padBg: bg, leadingSegment: leadingPad);
-        }
-
         private static IReadOnlyList<ColoredSegment> BuildHtopMetric(string label, string value)
         {
             return
             [
                 new ColoredSegment($"{label}: ", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan),
                 new ColoredSegment(value, Fg: UIColors.White, Bold: false, FallbackFg: ConsoleColor.White)
-            ];
-        }
-
-        private static IReadOnlyList<ColoredSegment> BuildPurpleMetric(string label, string value, Rgb bg)
-        {
-            return
-            [
-                new ColoredSegment(
-                    $"{label}: ",
-                    Fg: UIColors.Cyan,
-                    Bg: bg,
-                    Bold: true,
-                    FallbackFg: ConsoleColor.Cyan,
-                    FallbackBg: ConsoleColor.DarkMagenta),
-                new ColoredSegment(
-                    value,
-                    Fg: UIColors.White,
-                    Bg: bg,
-                    Bold: false,
-                    FallbackFg: ConsoleColor.White,
-                    FallbackBg: ConsoleColor.DarkMagenta)
             ];
         }
 

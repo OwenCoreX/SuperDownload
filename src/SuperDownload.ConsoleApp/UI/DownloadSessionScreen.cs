@@ -61,7 +61,6 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly string[] SpinnerFrames = ["-", "\\", "|", "/"];
 
         private readonly ConsoleStrings _strings;
-        private readonly string _performanceBarStyle;
         private readonly bool _isRedirected;
         private readonly SpeedChartRenderer _speedChart = new();
 
@@ -83,7 +82,7 @@ namespace SuperDownload.ConsoleApp.UI
         private PerformanceSnapshot _perfSnapshot;
         private SessionStatusInfo? _status;
         private HtopItem[] _actions;
-        private bool _geekTelemetryMode;
+        private bool _detailTelemetryMode;
 
         // Inline speed limit prompt state (rendered on the bottom action bar without clearing the screen).
         private bool _speedLimitPromptActive;
@@ -116,12 +115,11 @@ namespace SuperDownload.ConsoleApp.UI
 
         public DownloadSessionScreen(
             ConsoleStrings strings,
-            string performanceBarStyle = "htop",
-            string telemetryMode = "geek")
+            string telemetryMode = "detail")
         {
             _strings = strings ?? throw new ArgumentNullException(nameof(strings));
-            _performanceBarStyle = string.IsNullOrWhiteSpace(performanceBarStyle) ? "htop" : performanceBarStyle.Trim();
-            _geekTelemetryMode = !string.Equals(telemetryMode?.Trim(), "compact", StringComparison.OrdinalIgnoreCase);
+            string normalizedTelemetry = Configuration.ConsoleAppSettings.NormalizeTelemetryMode(telemetryMode);
+            _detailTelemetryMode = !string.Equals(normalizedTelemetry, "simple", StringComparison.OrdinalIgnoreCase);
             _isRedirected = Console.IsOutputRedirected;
 
             _actions =
@@ -132,13 +130,13 @@ namespace SuperDownload.ConsoleApp.UI
             ];
         }
 
-        public bool IsGeekTelemetryMode
+        public bool IsDetailTelemetryMode
         {
             get
             {
                 lock (_dataLock)
                 {
-                    return _geekTelemetryMode;
+                    return _detailTelemetryMode;
                 }
             }
         }
@@ -148,8 +146,8 @@ namespace SuperDownload.ConsoleApp.UI
             bool next;
             lock (_dataLock)
             {
-                _geekTelemetryMode = !_geekTelemetryMode;
-                next = _geekTelemetryMode;
+                _detailTelemetryMode = !_detailTelemetryMode;
+                next = _detailTelemetryMode;
             }
 
             if (!_isRedirected)
@@ -162,10 +160,11 @@ namespace SuperDownload.ConsoleApp.UI
 
         public void SetTelemetryMode(string? mode)
         {
-            bool next = !string.Equals(mode?.Trim(), "compact", StringComparison.OrdinalIgnoreCase);
+            string normalized = Configuration.ConsoleAppSettings.NormalizeTelemetryMode(mode);
+            bool next = !string.Equals(normalized, "simple", StringComparison.OrdinalIgnoreCase);
             lock (_dataLock)
             {
-                _geekTelemetryMode = next;
+                _detailTelemetryMode = next;
             }
 
             if (!_isRedirected)
@@ -578,7 +577,7 @@ namespace SuperDownload.ConsoleApp.UI
                 PerformanceSnapshot perfSnapshot;
                 SessionStatusInfo? status;
                 HtopItem[] actions;
-                bool geekMode;
+                bool detailMode;
                 bool promptActive;
                 string promptInput;
                 long promptCurrentLimit;
@@ -594,7 +593,7 @@ namespace SuperDownload.ConsoleApp.UI
                     perfSnapshot = _perfSnapshot;
                     status = _status;
                     actions = _actions;
-                    geekMode = _geekTelemetryMode;
+                    detailMode = _detailTelemetryMode;
                     promptActive = _speedLimitPromptActive;
                     promptInput = _speedLimitInput;
                     promptCurrentLimit = _speedLimitCurrentBps;
@@ -624,23 +623,22 @@ namespace SuperDownload.ConsoleApp.UI
 
                 int actionRowCount = Math.Min(Math.Max(1, actionRows.Count), 2);
 
-                IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = geekMode
-                    ? BuildGeekStatusRows(status, width)
+                IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = detailMode
+                    ? BuildDetailStatusRows(status, width)
                     : BuildStatusRows(status, width);
-                int maxStatusRows = geekMode ? 4 : 3;
+                int maxStatusRows = detailMode ? 4 : 3;
                 int statusRowCount = Math.Min(Math.Max(1, statusRows.Count), maxStatusRows);
 
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> perfRows;
-                if (geekMode)
+                if (detailMode)
                 {
                     (_, double avgBps, double peakBps, _) = _speedChart.GetStats();
                     string sparkline = _speedChart.RenderSparkline(width >= 110 ? 12 : 8);
                     double? diskIoLatMs = status?.DownloadTelemetry is { DiskWriteLatencyMs: > 0.0 } dt
                         ? dt.DiskWriteLatencyMs
                         : null;
-                    perfRows = PerformanceMonitor.RenderGeek(
+                    perfRows = PerformanceMonitor.RenderDetail(
                         perfSnapshot,
-                        _performanceBarStyle,
                         width,
                         _strings,
                         diskIoLatencyMs: diskIoLatMs,
@@ -652,7 +650,6 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     perfRows = PerformanceMonitor.Render(
                         perfSnapshot,
-                        _performanceBarStyle,
                         width,
                         _strings);
                 }
@@ -799,8 +796,6 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 // Render Region 4: Performance Bar
-                bool isTextPerf = string.Equals(_performanceBarStyle, "text", StringComparison.OrdinalIgnoreCase);
-                Rgb? perfPadBg = isTextPerf ? UIColors.PerfPurpleBg : null;
                 for (int i = 0; i < perfRowCount; i++)
                 {
                     int row = perfStartRow + i;
@@ -812,7 +807,7 @@ namespace SuperDownload.ConsoleApp.UI
                     IReadOnlyList<ColoredSegment> segs = i < perfRows.Count
                         ? perfRows[i]
                         : Array.Empty<ColoredSegment>();
-                    WriteDiffRow(row, segs, width, padRight: true, padBg: perfPadBg, ellipsize: true);
+                    WriteDiffRow(row, segs, width, padRight: true, padBg: null, ellipsize: true);
                 }
 
                 // Render Region 5: Status Bar

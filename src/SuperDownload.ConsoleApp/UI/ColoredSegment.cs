@@ -39,7 +39,6 @@ namespace SuperDownload.ConsoleApp.UI
         public static Rgb TaskbarFg { get; private set; } = HtopBlack;
         public static ConsoleColor TaskbarFallbackBg { get; private set; } = ConsoleColor.Cyan;
         public static ConsoleColor TaskbarFallbackFg { get; private set; } = ConsoleColor.Black;
-        public static readonly Rgb PerfPurpleBg = new(88, 28, 135);
         public static readonly Rgb Green = new(34, 197, 94);
         public static readonly Rgb DarkGreen = new(21, 128, 61);
         public static readonly Rgb BrightGreen = new(0, 230, 118);

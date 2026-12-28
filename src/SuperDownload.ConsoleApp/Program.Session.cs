@@ -36,7 +36,7 @@ public partial class Program
         bool saveLogEnabled = !string.Equals(settings.SaveDownloadLog?.Trim(), "never", StringComparison.OrdinalIgnoreCase);
 
         using var fileLogger = DownloadFileLogger.Create(initialLogName, saveLogEnabled);
-        using var screen = new DownloadSessionScreen(strings, settings.PerformanceBarStyle, settings.TelemetryMode);
+        using var screen = new DownloadSessionScreen(strings, settings.TelemetryMode);
         using var loggerFactory = new ConsoleUILoggerFactory(
             screen,
             coreMinLevel: LogLevel.Warning,
@@ -176,7 +176,7 @@ public partial class Program
             screen.SetActions(
                 new HtopItem("P", strings.ActionPauseLabel, "pause"),
                 new HtopItem("L", strings.ActionSpeedLimitLabel, "speed_limit"),
-                new HtopItem("T", strings.ActionTelemetryModeLabel(screen.IsGeekTelemetryMode), "telemetry_mode"),
+                new HtopItem("T", strings.ActionTelemetryModeLabel(screen.IsDetailTelemetryMode), "telemetry_mode"),
                 new HtopItem("C", strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", strings.ActionExpandLog, "expand"));
         }
@@ -186,7 +186,7 @@ public partial class Program
             screen.SetActions(
                 new HtopItem("P", strings.ActionResumeLabel, "pause"),
                 new HtopItem("L", strings.ActionSpeedLimitLabel, "speed_limit"),
-                new HtopItem("T", strings.ActionTelemetryModeLabel(screen.IsGeekTelemetryMode), "telemetry_mode"),
+                new HtopItem("T", strings.ActionTelemetryModeLabel(screen.IsDetailTelemetryMode), "telemetry_mode"),
                 new HtopItem("B", strings.ActionBackKeepLabel, "back"),
                 new HtopItem("C", strings.ActionCancelLabel, "cancel"),
                 new HtopItem("E", strings.ActionExpandLog, "expand"));
@@ -431,8 +431,8 @@ public partial class Program
 
             if (string.Equals(actionId, "telemetry_mode", StringComparison.OrdinalIgnoreCase))
             {
-                bool isGeek = screen.ToggleTelemetryMode();
-                appLogger.LogInformation("{Notice}", strings.SessionTelemetryModeChangedNotice(isGeek));
+                bool isDetail = screen.ToggleTelemetryMode();
+                appLogger.LogInformation("{Notice}", strings.SessionTelemetryModeChangedNotice(isDetail));
                 if (downloadService.State == DownloadState.Paused)
                 {
                     SetPausedActions();

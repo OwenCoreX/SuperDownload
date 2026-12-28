@@ -59,18 +59,18 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ActionExpandLog => T("Expand Logs", "展开日志", "展開日誌");
         public string ActionSpeedLimitLabel => T("Limit", "限速", "限速");
         public string ActionTelemetryLabel => T("Telemetry", "遥测", "遙測");
-        public string TelemetryModeGeek => T("Detailed", "详细", "詳細");
-        public string TelemetryModeCompact => T("Compact", "紧凑", "精簡");
+        public string TelemetryModeDetail => T("Detail", "详细", "詳細");
+        public string TelemetryModeSimple => T("Simple", "简洁", "簡潔");
 
-        public string ActionTelemetryModeLabel(bool isGeek) => T(
-            isGeek ? "Telemetry:Detailed" : "Telemetry:Compact",
-            isGeek ? "遥测:详细" : "遥测:紧凑",
-            isGeek ? "遙測:詳細" : "遙測:精簡");
+        public string ActionTelemetryModeLabel(bool isDetail) => T(
+            isDetail ? "Telemetry:Detail" : "Telemetry:Simple",
+            isDetail ? "遥测:详细" : "遥测:简洁",
+            isDetail ? "遙測:詳細" : "遙測:簡潔");
 
-        public string SessionTelemetryModeChangedNotice(bool isGeek) => T(
-            isGeek ? "Switched to Detailed telemetry view" : "Switched to Compact telemetry view",
-            isGeek ? "已切换至详细遥测视图" : "已切换至紧凑遥测视图",
-            isGeek ? "已切換至詳細遙測檢視" : "已切換至精簡遙測檢視");
+        public string SessionTelemetryModeChangedNotice(bool isDetail) => T(
+            isDetail ? "Switched to Detail telemetry view" : "Switched to Simple telemetry view",
+            isDetail ? "已切换至详细遥测视图" : "已切换至简洁遥测视图",
+            isDetail ? "已切換至詳細遙測檢視" : "已切換至簡潔遙測檢視");
 
         public string SpeedLimitPromptLabel => T(
             "Limit (10M, 500K, 100Mbps, 0=off): ",

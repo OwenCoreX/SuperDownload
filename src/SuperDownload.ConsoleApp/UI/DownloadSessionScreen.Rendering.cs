@@ -252,12 +252,7 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            int row2Gap = width - row2Width - rightWidth;
-            if (row2Gap >= 2)
-            {
-                row2.Add(new ColoredSegment(new string(' ', row2Gap)));
-            }
-            else if (row2Width > 0)
+            if (row2Width > 0)
             {
                 row2.Add(sep);
             }
@@ -518,7 +513,7 @@ namespace SuperDownload.ConsoleApp.UI
             return segments;
         }
 
-        private IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildGeekStatusRows(SessionStatusInfo? status, int width)
+        private IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildDetailStatusRows(SessionStatusInfo? status, int width)
         {
             if (status == null)
             {
@@ -720,7 +715,7 @@ namespace SuperDownload.ConsoleApp.UI
                 row3
             };
 
-            // Row 4: Dedicated Server Physical Location line directly under the health/HTTP/TLS row.
+            // Row 4: Dedicated Server Physical Location + Live Strategy line directly under the health/HTTP/TLS row.
             if (dt != null)
             {
                 string unknownLabel = _strings.IsZhCn ? "未知(Unknown)" : "Unknown";
@@ -733,12 +728,28 @@ namespace SuperDownload.ConsoleApp.UI
                 ConsoleColor locFallback = !string.IsNullOrWhiteSpace(dt.ServerLocation)
                     ? ConsoleColor.White
                     : ConsoleColor.Gray;
-                rows.Add(
-                [
-                    new ColoredSegment(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White),
-                    new ColoredSegment($"{_strings.StatusLocationLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
-                    new ColoredSegment(locText, Fg: locFg, FallbackFg: locFallback)
-                ]);
+
+                var row4 = new List<ColoredSegment>(8)
+                {
+                    new(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White),
+                    new($"{_strings.StatusLocationLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new(locText, Fg: locFg, FallbackFg: locFallback)
+                };
+
+                if (sched != null)
+                {
+                    string effKey = Configuration.ConsoleAppSettings.StrategyToKey(sched.EffectiveStrategy);
+                    string effName = _strings.ConfirmStrategyShortName(effKey);
+                    string stratLabel = _strings.ConfirmBarStrategy;
+                    string stratVal = sched.RequestedStrategy == Core.Models.DownloadStrategy.Auto
+                        ? $"Auto({effName})"
+                        : effName;
+                    row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                    row4.Add(new ColoredSegment($"{stratLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
+                    row4.Add(new ColoredSegment(stratVal, Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow));
+                }
+
+                rows.Add(row4);
             }
 
             return rows;

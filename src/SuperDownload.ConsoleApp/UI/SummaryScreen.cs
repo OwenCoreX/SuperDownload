@@ -97,7 +97,6 @@ namespace SuperDownload.ConsoleApp.UI
             public int RightScrollbarCol { get; set; } = -1;
             public int DraggingScrollbar { get; set; } = -1; // -1 none, 0 left, 1 right, 2 single
             public bool IsSideBySide { get; set; }
-            public bool ShowWorkersInClassic { get; set; }
             public int BottomBarStartRow { get; set; }
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
         }
@@ -114,12 +113,8 @@ namespace SuperDownload.ConsoleApp.UI
                 return SummaryAction.Done;
             }
 
-            bool isClassic = string.Equals(settings.SummaryLayout?.Trim(), "classic", StringComparison.OrdinalIgnoreCase);
-            string workerMode = settings.WorkerSummaryMode?.Trim().ToLowerInvariant() ?? "ask";
-
             var state = new RenderState
             {
-                ShowWorkersInClassic = workerMode == "always",
                 CurrentVerification = data.HashVerification
             };
 
@@ -153,7 +148,7 @@ namespace SuperDownload.ConsoleApp.UI
             try
             {
                 ClearConsoleSafe();
-                Render(data, settings, strings, isClassic, workerMode, state);
+                Render(data, settings, strings, state);
 
                 ScreenEvent? pendingEvent = null;
                 while (true)
@@ -176,14 +171,14 @@ namespace SuperDownload.ConsoleApp.UI
                         }
 
                         ClearConsoleSafe();
-                        Render(data, settings, strings, isClassic, workerMode, state);
+                        Render(data, settings, strings, state);
                         continue;
                     }
 
                     if (ev is WheelScreenEvent wheelEv)
                     {
                         HandleMouseWheel(wheelEv.Wheel, state);
-                        Render(data, settings, strings, isClassic, workerMode, state);
+                        Render(data, settings, strings, state);
                         continue;
                     }
 
@@ -191,7 +186,7 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         if (HandleMouseDrag(dragEv.Drag, state))
                         {
-                            Render(data, settings, strings, isClassic, workerMode, state);
+                            Render(data, settings, strings, state);
                         }
 
                         continue;
@@ -199,26 +194,26 @@ namespace SuperDownload.ConsoleApp.UI
 
                     if (ev is MouseScreenEvent mouseEv)
                     {
-                        SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, settings, isClassic, workerMode, strings, state);
+                        SummaryAction? mouseAction = HandleMouseClick(mouseEv.Click, data, settings, strings, state);
                         if (mouseAction.HasValue)
                         {
                             return mouseAction.Value;
                         }
 
-                        Render(data, settings, strings, isClassic, workerMode, state);
+                        Render(data, settings, strings, state);
                         continue;
                     }
 
                     if (ev is KeyScreenEvent keyEv)
                     {
                         state.DraggingScrollbar = -1;
-                        SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, settings, isClassic, workerMode, strings, state);
+                        SummaryAction? keyAction = HandleKeyPress(keyEv.Key, data, settings, strings, state);
                         if (keyAction.HasValue)
                         {
                             return keyAction.Value;
                         }
 
-                        Render(data, settings, strings, isClassic, workerMode, state);
+                        Render(data, settings, strings, state);
                     }
                 }
             }
@@ -240,8 +235,6 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleMouseClick click,
             SummaryData data,
             ConsoleAppSettings settings,
-            bool isClassic,
-            string workerMode,
             ConsoleStrings strings,
             RenderState state)
         {
@@ -259,7 +252,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (hb.RowOffset == barRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
                     {
-                        return ExecuteAction(hb.ActionId, data, settings, isClassic, workerMode, strings, state);
+                        return ExecuteAction(hb.ActionId, data, settings, strings, state);
                     }
                 }
             }
@@ -410,8 +403,6 @@ namespace SuperDownload.ConsoleApp.UI
             ConsoleKeyEvent key,
             SummaryData data,
             ConsoleAppSettings settings,
-            bool isClassic,
-            string workerMode,
             ConsoleStrings strings,
             RenderState state)
         {
@@ -555,14 +546,6 @@ namespace SuperDownload.ConsoleApp.UI
                     VerifyClipboardHash(data, strings, state);
                     return null;
 
-                case ConsoleKey.W:
-                    if (isClassic && workerMode == "ask")
-                    {
-                        state.ShowWorkersInClassic = !state.ShowWorkersInClassic;
-                    }
-
-                    return null;
-
                 case ConsoleKey.LeftArrow:
                     if (state.IsSideBySide)
                     {
@@ -612,8 +595,6 @@ namespace SuperDownload.ConsoleApp.UI
             string actionId,
             SummaryData data,
             ConsoleAppSettings settings,
-            bool isClassic,
-            string workerMode,
             ConsoleStrings strings,
             RenderState state)
         {
@@ -634,7 +615,6 @@ namespace SuperDownload.ConsoleApp.UI
                 "error_details_copy" => CopyErrorDetailsAction(data, strings, state),
                 "error_details_back" => ExitErrorDetailsViewAction(state),
                 "verify_paste" => TriggerVerifyClipboardHash(data, strings, state),
-                "toggle_workers" => ToggleClassicWorkers(isClassic, workerMode, state),
                 "quit" => SummaryAction.Quit,
                 _ => null
             };
@@ -724,16 +704,6 @@ namespace SuperDownload.ConsoleApp.UI
         private static SummaryAction? CancelRedownloadConfirmation(RenderState state)
         {
             state.ConfirmingRedownload = false;
-            return null;
-        }
-
-        private static SummaryAction? ToggleClassicWorkers(bool isClassic, string workerMode, RenderState state)
-        {
-            if (isClassic && workerMode == "ask")
-            {
-                state.ShowWorkersInClassic = !state.ShowWorkersInClassic;
-            }
-
             return null;
         }
 

@@ -17,8 +17,6 @@ namespace SuperDownload.ConsoleApp.UI
             SummaryData data,
             ConsoleAppSettings settings,
             ConsoleStrings strings,
-            bool isClassic,
-            string workerMode,
             RenderState state)
         {
             GetWindowSize(out int width, out int height);
@@ -36,7 +34,7 @@ namespace SuperDownload.ConsoleApp.UI
             AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop action bar
-            List<HtopItem> barItems = BuildBarItems(data, isClassic, workerMode, state, strings);
+            List<HtopItem> barItems = BuildBarItems(data, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
 
             int barHeight = Math.Max(1, barRows.Count);
@@ -44,7 +42,7 @@ namespace SuperDownload.ConsoleApp.UI
             state.BottomBarStartRow = bottomBarStartRow;
             state.Hitboxes = hitboxes;
 
-            bool useSideBySide = !isClassic && width >= DualColumnMinWidth;
+            bool useSideBySide = width >= DualColumnMinWidth;
             state.IsSideBySide = useSideBySide;
 
             bool hasStatusNotice = !string.IsNullOrWhiteSpace(state.StatusNotice) && bottomBarStartRow >= 5;
@@ -129,8 +127,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
             else
             {
-                bool showWorkers = !isClassic || workerMode == "always" || (workerMode == "ask" && state.ShowWorkersInClassic);
-                RenderSingleColumn(data, strings, width, bodyStartRow, contentBottomRow, showWorkers, state);
+                RenderSingleColumn(data, strings, width, bodyStartRow, contentBottomRow, showWorkers: true, state);
             }
 
             // 2.9 Optional transient status notice row (e.g. clipboard hash verification feedback)
@@ -715,8 +712,6 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static List<HtopItem> BuildBarItems(
             SummaryData data,
-            bool isClassic,
-            string workerMode,
             RenderState state,
             ConsoleStrings strings)
         {
@@ -765,11 +760,6 @@ namespace SuperDownload.ConsoleApp.UI
             if (data.IsSuccess && data.Hashes is { Count: > 0 })
             {
                 items.Add(new HtopItem("V", strings.SummaryBarVerifyPaste, "verify_paste", Enabled: true));
-            }
-
-            if (isClassic && workerMode == "ask")
-            {
-                items.Add(new HtopItem("W", strings.SummaryBarToggleWorkers, "toggle_workers", Enabled: true));
             }
 
             if (HasErrorDetails(data))

@@ -125,7 +125,6 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SummaryBarDelete => T("Delete", "删除", "刪除");
         public string SummaryBarRedownload => T("Redownload", "重新下载", "重新下載");
         public string SummaryBarShowLog => T("Show Log", "显示日志", "顯示日誌");
-        public string SummaryBarToggleWorkers => T("Workers", "工人总结", "工人總結");
         public string SummaryBarErrorDetails => T("Error Details", "错误详细信息", "錯誤詳細資訊");
         public string SummaryBarQuit => T("Quit", "退出", "離開");
 
