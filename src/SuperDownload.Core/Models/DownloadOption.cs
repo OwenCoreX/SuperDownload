@@ -41,11 +41,171 @@ namespace SuperDownload.Core.Models
         Http3 = 3
     }
 
+    /// <summary>
+    /// Preset concurrency, chunking, stealing, hedging, and timeout aggressiveness profile.
+    /// 下载策略预设档位，统一控制并发数、分块大小、工作窃取、对冲竞速、低速熔断与重试策略。
+    /// </summary>
+    public enum DownloadStrategy
+    {
+        /// <summary>
+        /// Auto: pre-flight static selection from probe metadata + runtime adaptive tier switching.
+        /// 自动（默认）：起跑前根据探测元数据静态预判档位，并在下载中根据网络反馈动态升降档。
+        /// </summary>
+        Auto = 0,
+
+        /// <summary>
+        /// Ultra-Conservative: 1-4 workers, >=10 MB chunks, no work-steal/hedging, 25s idle timeout, 6 retries. Ideal for direct GitHub / lossy links.
+        /// 特别保守：1~4 线程、大块（>=10 MB）、禁用窃取与对冲、25s 空闲超时、宽容重试 6 次（适合国内直连 GitHub / 弱网）。
+        /// </summary>
+        UltraConservative = 1,
+
+        /// <summary>
+        /// Conservative: 4-8 workers, 4-8 MB chunks, tail-only stealing/hedging, 14s chunk timeout, 4 retries. Ideal for general internet.
+        /// 保守：4~8 线程、4~8 MB 分块、仅尾段窃取与对冲、14s 超时、重试 4 次（适合普通外网与未知限速服务器）。
+        /// </summary>
+        Conservative = 2,
+
+        /// <summary>
+        /// Aggressive: 12-16 workers, 2-4 MB chunks, active stealing &amp; hedging, 8s chunk timeout, 3 retries. Ideal for good proxies &amp; CDNs.
+        /// 激进：12~16 线程、2~4 MB 分块、积极窃取与对冲、8s 超时、重试 3 次（适合优质代理与常规高速 CDN）。
+        /// </summary>
+        Aggressive = 3,
+
+        /// <summary>
+        /// Ultra-Aggressive: 24-32+ workers (adaptive cap 64), &lt;=16 MB chunks, tail-guarded stealing &amp; hedging, 6s chunk timeout, 3 retries. Ideal for loopback/LAN high-speed links.
+        /// 特别激进：24~32+ 线程（自适应上限 64）、细粒度分块、带尾段保护的窃取与对冲、6s 超时、3 次重试（适合回环/局域网高速链路）。
+        /// </summary>
+        UltraAggressive = 4,
+
+        /// <summary>
+        /// Custom: uses explicit fine-grained options from DownloadSettings / DownloadOption without preset overrides (Developer mode only).
+        /// 自定义（仅开发者模式）：直接使用细粒度配置参数，不由预设模板覆盖，也不自动升降档。
+        /// </summary>
+        Custom = 5
+    }
+
     public sealed record DownloadOption
     {
         /// <summary>
-        /// Maximum number of concurrent workers (recommended: 16-32, suggested cap: 64 to avoid server throttling).
-        /// 最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64 以防被服务端限流封锁）。
+        /// Global hard upper limit for concurrent download workers across all strategies (including Auto, UltraAggressive, and Custom).
+        /// Exceeding 64 concurrent streams typically causes TCP congestion backoff, disk random-write I/O contention, and excessive buffer/GC overhead.
+        /// 全局硬性最大并发 Worker 上限（适用于含 Auto、UltraAggressive、Custom 在内的全部模式）：
+        /// 超过 64 路并发极易引发 TCP 拥塞退避、磁盘随机写入 I/O 争用及额外的缓冲区内存与 GC 开销，故所有配置与自适应扩容均强制收敛至 64 以内。
+        /// </summary>
+        public const int MaxSupportedConcurrency = 64;
+
+        /// <summary>
+        /// Selected preset download strategy profile (default: Auto).
+        /// 选择的下载策略预设档位（默认 Auto 自动）。
+        /// </summary>
+        public DownloadStrategy Strategy { get; init; } = DownloadStrategy.Auto;
+
+        /// <summary>
+        /// Optional user-defined maximum concurrency ceiling (default: 0 = unlimited / managed automatically by strategy up to <see cref="MaxSupportedConcurrency"/>).
+        /// When &gt; 0, effective concurrency (base + adaptive scaling) never exceeds <c>Math.Min(Math.Min(strategyLimit, 64), AutoMaxConcurrencyCap)</c>.
+        /// 可选的用户级最大并发天花板（默认 0 表示不限制、由策略全自动调度，最高不超过 64）；
+        /// 大于 0 时，运行时基础并发与自适应扩容均不会超过该值（且硬上限始终为 64）。
+        /// </summary>
+        public int AutoMaxConcurrencyCap { get; init; } = 0;
+
+        /// <summary>
+        /// Resolves the effective hard concurrency ceiling combining <see cref="MaxSupportedConcurrency"/> and <see cref="AutoMaxConcurrencyCap"/>.
+        /// 计算结合全局硬上限（64）与用户可选并发天花板后的最终有效并发上限。
+        /// </summary>
+        public int GetEffectiveConcurrencyCeiling() => AutoMaxConcurrencyCap > 0
+            ? Math.Clamp(AutoMaxConcurrencyCap, 1, MaxSupportedConcurrency)
+            : MaxSupportedConcurrency;
+
+        /// <summary>
+        /// Builds a <see cref="DownloadOption"/> pre-populated with tuned defaults for the specified <paramref name="strategy"/>.
+        /// 根据指定的 <paramref name="strategy"/> 构建预调优的 <see cref="DownloadOption"/> 实例。
+        /// </summary>
+        public static DownloadOption ForStrategy(DownloadStrategy strategy) => strategy switch
+        {
+            DownloadStrategy.UltraConservative => new DownloadOption
+            {
+                Strategy = DownloadStrategy.UltraConservative,
+                MaxDegreeOfParallelism = 4,
+                EnableAdaptiveWorkers = false,
+                MaxAdaptiveWorkers = 4,
+                SlowStartWorkerThreshold = 16,
+                SlowStartInitialWorkers = 2,
+                MaxChunkSize = 128L * 1024 * 1024,
+                EnableWorkStealing = false,
+                MinStealChunkSize = 4L * 1024 * 1024,
+                EnableHedgedRequests = false,
+                HedgeTriggerDelay = TimeSpan.FromSeconds(10),
+                MaxHedgedCopiesPerChunk = 1,
+                ChunkReadTimeout = TimeSpan.FromSeconds(25),
+                ReadIdleTimeout = TimeSpan.FromSeconds(60),
+                MinChunkSpeedBytesPerSecond = 0, // Only abort on true 0 Byte/s stall
+                MaxConsecutiveRetries = 6,
+                MaxRetryDelay = TimeSpan.FromSeconds(45)
+            },
+            DownloadStrategy.Aggressive => new DownloadOption
+            {
+                Strategy = DownloadStrategy.Aggressive,
+                MaxDegreeOfParallelism = 16,
+                EnableAdaptiveWorkers = true,
+                MaxAdaptiveWorkers = 64,
+                SlowStartWorkerThreshold = 16,
+                SlowStartInitialWorkers = 12,
+                MaxChunkSize = 32L * 1024 * 1024,
+                EnableWorkStealing = true,
+                MinStealChunkSize = 1L * 1024 * 1024,
+                EnableHedgedRequests = true,
+                HedgeTriggerDelay = TimeSpan.FromSeconds(3),
+                MaxHedgedCopiesPerChunk = 2,
+                ChunkReadTimeout = TimeSpan.FromSeconds(8),
+                ReadIdleTimeout = TimeSpan.FromSeconds(45),
+                MinChunkSpeedBytesPerSecond = 32 * 1024,
+                MaxConsecutiveRetries = 3,
+                MaxRetryDelay = TimeSpan.FromSeconds(20)
+            },
+            DownloadStrategy.UltraAggressive => new DownloadOption
+            {
+                Strategy = DownloadStrategy.UltraAggressive,
+                MaxDegreeOfParallelism = 32,
+                EnableAdaptiveWorkers = true,
+                MaxAdaptiveWorkers = 64,
+                SlowStartWorkerThreshold = 16,
+                SlowStartInitialWorkers = 24,
+                MaxChunkSize = 16L * 1024 * 1024,
+                EnableWorkStealing = true,
+                MinStealChunkSize = 512 * 1024,
+                EnableHedgedRequests = true,
+                HedgeTriggerDelay = TimeSpan.FromSeconds(2),
+                MaxHedgedCopiesPerChunk = 3,
+                ChunkReadTimeout = TimeSpan.FromSeconds(6),
+                ReadIdleTimeout = TimeSpan.FromSeconds(30),
+                MinChunkSpeedBytesPerSecond = 64 * 1024,
+                MaxConsecutiveRetries = 3,
+                MaxRetryDelay = TimeSpan.FromSeconds(10)
+            },
+            _ => new DownloadOption
+            {
+                Strategy = DownloadStrategy.Conservative,
+                MaxDegreeOfParallelism = 8,
+                EnableAdaptiveWorkers = true,
+                MaxAdaptiveWorkers = 12,
+                SlowStartWorkerThreshold = 16,
+                SlowStartInitialWorkers = 4,
+                MaxChunkSize = 64L * 1024 * 1024,
+                EnableWorkStealing = true,
+                MinStealChunkSize = 2L * 1024 * 1024,
+                EnableHedgedRequests = true,
+                HedgeTriggerDelay = TimeSpan.FromSeconds(6),
+                MaxHedgedCopiesPerChunk = 1,
+                ChunkReadTimeout = TimeSpan.FromSeconds(14),
+                ReadIdleTimeout = TimeSpan.FromSeconds(60),
+                MinChunkSpeedBytesPerSecond = 16 * 1024,
+                MaxConsecutiveRetries = 4,
+                MaxRetryDelay = TimeSpan.FromSeconds(30)
+            }
+        };
+        /// <summary>
+        /// Maximum number of concurrent workers (recommended: 16-32, hard ceiling: <see cref="MaxSupportedConcurrency"/> = 64 to prevent TCP congestion backoff, disk random-write I/O contention, and GC overhead).
+        /// 最大并发 Worker 数量（推荐 16 ~ 32，全局硬上限 64 以避免 TCP 拥塞退避、磁盘随机写 I/O 争用与 GC 开销）。
         /// </summary>
         public int MaxDegreeOfParallelism { get; init; } = 32;
 
@@ -294,10 +454,10 @@ namespace SuperDownload.Core.Models
         public bool EnableAdaptiveWorkers { get; init; } = true;
 
         /// <summary>
-        /// Upper bound for adaptive worker scaling (default: 128, clamped to 1..256).
-        /// 自适应并发扩张的最大 Worker 上限（默认 128，自动钳制在 1..256 范围内）。
+        /// Upper bound for adaptive worker scaling (default: 64, hard-clamped to 1..<see cref="MaxSupportedConcurrency"/>).
+        /// 自适应并发扩张的最大 Worker 上限（默认 64，硬性钳制在 1..64 范围内以防高并发反优化）。
         /// </summary>
-        public int MaxAdaptiveWorkers { get; init; } = 128;
+        public int MaxAdaptiveWorkers { get; init; } = MaxSupportedConcurrency;
 
         /// <summary>
         /// Minimum configured <see cref="MaxDegreeOfParallelism"/> required to activate slow-start ramp-up (default: 16).

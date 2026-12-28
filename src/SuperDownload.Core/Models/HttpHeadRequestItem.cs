@@ -41,6 +41,18 @@ public class HttpHeadRequestItem
     public string? RemoteIp { get; set; }
 
     /// <summary>
+    /// Measured RTT in milliseconds observed during HTTP probing, if available.
+    /// 探测阶段观测到的网络往返延迟 RTT（毫秒，如有）。
+    /// </summary>
+    public double? ProbeRttMs { get; set; }
+
+    /// <summary>
+    /// Measured HTTP response header duration (TTFB) in milliseconds observed during probing, if available.
+    /// 探测阶段观测到的完整 HTTP 响应头耗时 TTFB（毫秒，如有；代理场景下可避免本地回环连接 RTT 误判）。
+    /// </summary>
+    public double? ProbeTtfbMs { get; set; }
+
+    /// <summary>
     /// Resolved physical server location in "{City}, {Region}, {Country}" format (or "Local Proxy"), if enabled and resolved within timeout.
     /// 探测到的服务器物理位置（"{City}, {Region}, {Country}" 格式或 "Local Proxy"）。
     /// </summary>

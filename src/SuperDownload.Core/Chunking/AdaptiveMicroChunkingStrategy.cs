@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using SuperDownload.Core.Models;
 
 namespace SuperDownload.Core.Chunking
 {
@@ -11,6 +12,7 @@ namespace SuperDownload.Core.Chunking
     {
         private readonly long _minChunkSize;
         private readonly long _maxChunkSize;
+        private readonly DownloadStrategy _strategy;
 
         private const long Megabyte = 1024L * 1024;
         private const long Gigabyte = 1024L * 1024 * 1024;
@@ -23,10 +25,13 @@ namespace SuperDownload.Core.Chunking
         /// 最小分块大小，默认 512 KB。
         /// </param>
         /// <param name="maxChunkSize">
-        /// Maximum chunk size in bytes (default: 64 MB).
-        /// 最大分块大小，默认 64 MB。
+        /// Maximum chunk size in bytes (default: 128 MB).
+        /// 最大分块大小，默认 128 MB。
         /// </param>
-        public AdaptiveMicroChunkingStrategy(long minChunkSize = 512 * 1024, long maxChunkSize = 64 * Megabyte)
+        public AdaptiveMicroChunkingStrategy(
+            long minChunkSize = 512 * 1024,
+            long maxChunkSize = 128 * Megabyte,
+            DownloadStrategy strategy = DownloadStrategy.Conservative)
         {
             if (minChunkSize <= 0)
                 throw new ArgumentOutOfRangeException(nameof(minChunkSize));
@@ -36,6 +41,7 @@ namespace SuperDownload.Core.Chunking
 
             _minChunkSize = minChunkSize;
             _maxChunkSize = maxChunkSize;
+            _strategy = strategy;
         }
 
         public List<Chunk> CreateChunksList(long? totalSize)
@@ -53,7 +59,7 @@ namespace SuperDownload.Core.Chunking
             // 解包可空值，后续计算无需重复使用 .Value。
             long validTotalSize = totalSize.Value;
 
-            long rawChunkSize = DetermineChunkSize(validTotalSize);
+            long rawChunkSize = DetermineChunkSize(validTotalSize, _strategy);
             long targetChunkSize = Math.Clamp(rawChunkSize, _minChunkSize, _maxChunkSize);
 
             ChunkSize = targetChunkSize;
@@ -81,18 +87,42 @@ namespace SuperDownload.Core.Chunking
             return chunks;
         }
 
-        private static long DetermineChunkSize(long totalSize)
+        private static long DetermineChunkSize(long totalSize, DownloadStrategy strategy) => strategy switch
         {
-            return totalSize switch
+            DownloadStrategy.UltraConservative => totalSize switch
+            {
+                <= 100 * Megabyte => 10 * Megabyte,
+                <= 500 * Megabyte => 16 * Megabyte,
+                <= 2 * Gigabyte => 32 * Megabyte,
+                <= 30 * Gigabyte => 64 * Megabyte,
+                _ => 128 * Megabyte
+            },
+            DownloadStrategy.Conservative => totalSize switch
             {
                 <= 8 * Megabyte => 1 * Megabyte,
                 <= 100 * Megabyte => 4 * Megabyte,
+                <= 500 * Megabyte => 8 * Megabyte,
+                <= 2 * Gigabyte => 16 * Megabyte,
+                <= 30 * Gigabyte => 32 * Megabyte,
+                _ => 64 * Megabyte
+            },
+            DownloadStrategy.UltraAggressive => totalSize switch
+            {
+                <= 16 * Megabyte => 1 * Megabyte,
+                <= 500 * Megabyte => 2 * Megabyte,
+                <= 2 * Gigabyte => 4 * Megabyte,
+                <= 10 * Gigabyte => 8 * Megabyte,
+                _ => 16 * Megabyte
+            },
+            _ => totalSize switch
+            {
+                <= 10 * Megabyte => 1 * Megabyte,
+                <= 100 * Megabyte => 2 * Megabyte,
                 <= 500 * Megabyte => 4 * Megabyte,
                 <= 2 * Gigabyte => 8 * Megabyte,
                 <= 10 * Gigabyte => 16 * Megabyte,
-                <= 30 * Gigabyte => 32 * Megabyte,
-                _ => 64 * Megabyte
-            };
-        }
+                _ => 32 * Megabyte
+            }
+        };
     }
 }
