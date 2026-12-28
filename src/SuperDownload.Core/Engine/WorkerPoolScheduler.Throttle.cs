@@ -16,22 +16,23 @@ namespace SuperDownload.Core.Engine
     {
         public bool HasHedgeableStraggler()
         {
-            if (!_downloadOption.EnableHedgedRequests ||
+            if (!_runtimeEnableHedgedRequests ||
+                _maxActiveHedgedRequests <= 0 ||
                 _activeJobs.IsEmpty ||
                 _channel.Reader.TryPeek(out _) ||
-                Volatile.Read(ref _activeHedgeWorkers) >= MaxActiveHedgedRequests ||
-                ActiveWorkers >= EffectiveMaxWorkers + MaxActiveHedgedRequests)
+                Volatile.Read(ref _activeHedgeWorkers) >= _maxActiveHedgedRequests ||
+                ActiveWorkers >= EffectiveMaxWorkers + _maxActiveHedgedRequests)
             {
                 return false;
             }
 
-            int maxCopies = Math.Clamp(_downloadOption.MaxHedgedCopiesPerChunk, 1, 4);
+            int maxCopies = Math.Clamp(_runtimeMaxHedgedCopiesPerChunk, 1, 4);
             TimeSpan triggerDelay = GetEffectiveHedgeTriggerDelay();
             double perChunkAvgBps = GetPoolPerChunkAverageBps();
 
             foreach (var job in _activeJobs.Values)
             {
-                if (job.HasHedgeableStraggler(triggerDelay, maxCopies, perChunkAvgBps))
+                if (job.HasHedgeableStraggler(triggerDelay, maxCopies, perChunkAvgBps, _tailOnlyMaxActiveChunks, _hedgeSlowSpeedRatio, _tailMinProgressRatio))
                 {
                     return true;
                 }
@@ -67,20 +68,22 @@ namespace SuperDownload.Core.Engine
         {
             hedgedWork = null;
 
-            if (_channel.Reader.TryPeek(out _) ||
-                Volatile.Read(ref _activeHedgeWorkers) >= MaxActiveHedgedRequests ||
-                ActiveWorkers >= EffectiveMaxWorkers + MaxActiveHedgedRequests)
+            if (!_runtimeEnableHedgedRequests ||
+                _maxActiveHedgedRequests <= 0 ||
+                _channel.Reader.TryPeek(out _) ||
+                Volatile.Read(ref _activeHedgeWorkers) >= _maxActiveHedgedRequests ||
+                ActiveWorkers >= EffectiveMaxWorkers + _maxActiveHedgedRequests)
             {
                 return false;
             }
 
-            int maxCopies = Math.Clamp(_downloadOption.MaxHedgedCopiesPerChunk, 1, 4);
+            int maxCopies = Math.Clamp(_runtimeMaxHedgedCopiesPerChunk, 1, 4);
             TimeSpan triggerDelay = GetEffectiveHedgeTriggerDelay();
             double perChunkAvgBps = GetPoolPerChunkAverageBps();
 
             foreach (var job in _activeJobs.Values)
             {
-                if (job.TryAcquireHedgedTask(racerWorkerId, triggerDelay, maxCopies, out hedgedWork, perChunkAvgBps) &&
+                if (job.TryAcquireHedgedTask(racerWorkerId, triggerDelay, maxCopies, out hedgedWork, perChunkAvgBps, _tailOnlyMaxActiveChunks, _hedgeSlowSpeedRatio, _tailMinProgressRatio) &&
                     hedgedWork != null)
                 {
                     return true;
@@ -104,8 +107,8 @@ namespace SuperDownload.Core.Engine
 
         private TimeSpan GetEffectiveHedgeTriggerDelay()
         {
-            TimeSpan configured = _downloadOption.HedgeTriggerDelay > TimeSpan.Zero
-                ? _downloadOption.HedgeTriggerDelay
+            TimeSpan configured = _runtimeHedgeTriggerDelay > TimeSpan.Zero
+                ? _runtimeHedgeTriggerDelay
                 : TimeSpan.FromSeconds(3);
             double rttMs = GetLiveEffectiveRttMs();
             if (rttMs <= HighRttThresholdMs)
@@ -120,12 +123,12 @@ namespace SuperDownload.Core.Engine
 
         private TimeSpan GetEffectiveChunkReadTimeout()
         {
-            TimeSpan configured = _downloadOption.ChunkReadTimeout > TimeSpan.Zero
-                ? _downloadOption.ChunkReadTimeout
+            TimeSpan configured = _runtimeChunkReadTimeout > TimeSpan.Zero
+                ? _runtimeChunkReadTimeout
                 : TimeSpan.FromSeconds(8);
             TimeSpan minTimeout = TimeSpan.FromSeconds(2);
-            TimeSpan maxTimeout = _downloadOption.ReadIdleTimeout > minTimeout
-                ? _downloadOption.ReadIdleTimeout
+            TimeSpan maxTimeout = _runtimeReadIdleTimeout > minTimeout
+                ? _runtimeReadIdleTimeout
                 : minTimeout;
 
             double rttMs = GetLiveEffectiveRttMs();
@@ -166,7 +169,7 @@ namespace SuperDownload.Core.Engine
                 graceSeconds = Math.Clamp(Math.Max(10.0, rttMs / 1000.0 * 10.0), 10.0, 25.0);
             }
 
-            double maxSeconds = Math.Max(baseSeconds, Math.Min(_downloadOption.ReadIdleTimeout.TotalSeconds, 30.0));
+            double maxSeconds = Math.Max(baseSeconds, Math.Min(_runtimeReadIdleTimeout.TotalSeconds, 30.0));
             return TimeSpan.FromSeconds(Math.Clamp(graceSeconds, baseSeconds, maxSeconds));
         }
 
@@ -190,7 +193,7 @@ namespace SuperDownload.Core.Engine
         /// </summary>
         private double GetEffectiveLowSpeedThresholdBps()
         {
-            double configuredCap = _downloadOption.MinChunkSpeedBytesPerSecond;
+            double configuredCap = _runtimeMinChunkSpeedBps;
             if (configuredCap <= 0)
             {
                 return 0;
@@ -543,7 +546,7 @@ namespace SuperDownload.Core.Engine
             CancellationToken cancellationToken,
             TimeSpan? idleTimeoutOverride = null)
         {
-            TimeSpan effectiveTimeout = idleTimeoutOverride ?? _downloadOption.ReadIdleTimeout;
+            TimeSpan effectiveTimeout = idleTimeoutOverride ?? _runtimeReadIdleTimeout;
             readTimeoutCts.CancelAfter(effectiveTimeout);
             try
             {

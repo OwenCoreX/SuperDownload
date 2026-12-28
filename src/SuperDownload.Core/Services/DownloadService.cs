@@ -25,6 +25,7 @@ namespace SuperDownload.Core.Services
         private readonly bool _ownsHttpClient;
         private readonly DownloadOption _option;
         private readonly IDynamicChunkingStrategy _chunkingStrategy;
+        private readonly bool _hasCustomChunkingStrategy;
         private readonly DownloadDiagnostics _diagnostics;
         private readonly WorkerPoolScheduler _scheduler;
         private readonly DownloadEngine _engine;
@@ -97,9 +98,11 @@ namespace SuperDownload.Core.Services
             // 专用于探测阶段的 HttpClient（禁用自动重定向，以便手动追踪每一跳重定向与完整请求/响应头）。
             _probeHttpClient = CreateHttpClient(effectiveOption, allowAutoRedirect: false, _logger, _diagnostics, out _);
 
+            _hasCustomChunkingStrategy = chunkingStrategy != null;
             _chunkingStrategy = chunkingStrategy ?? new AdaptiveMicroChunkingStrategy(
                 effectiveOption.MinChunkSize,
-                Math.Max(effectiveOption.MinChunkSize, effectiveOption.MaxChunkSize));
+                Math.Max(effectiveOption.MinChunkSize, effectiveOption.MaxChunkSize),
+                effectiveOption.Strategy);
             _scheduler = new WorkerPoolScheduler(
                 _httpClient,
                 effectiveOption,
@@ -123,7 +126,9 @@ namespace SuperDownload.Core.Services
             _logger.LogInformation("Probing remote metadata for {Url}.", url);
 
             var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout, _option.MaxAutomaticRedirections);
+            long probeStart = Stopwatch.GetTimestamp();
             HttpHeadRequestItem headItem = await headRequest.GetHeadAsync(url, cancellationToken).ConfigureAwait(false);
+            double probeElapsedMs = Stopwatch.GetElapsedTime(probeStart).TotalMilliseconds;
 
             if (headItem.HasHttpsToHttpDowngrade)
             {
@@ -215,6 +220,9 @@ namespace SuperDownload.Core.Services
                 // 为下载确认页异步探测服务器物理位置（严格受 ServerGeoLookupTimeoutMs 超时约束，绝不卡死）。
                 var probeTelemetry = _diagnostics.GetTelemetrySnapshot();
                 headItem.RemoteIp = probeTelemetry.RemoteIp;
+                headItem.ProbeRttMs = probeTelemetry.RttMs > 0 ? probeTelemetry.RttMs : null;
+                double perHopTtfbMs = probeElapsedMs / Math.Max(1, headItem.RedirectCount + 1);
+                headItem.ProbeTtfbMs = double.IsFinite(perHopTtfbMs) && perHopTtfbMs > 0 ? perHopTtfbMs : null;
                 if (_option.EnableServerGeoLookup)
                 {
                     bool viaProxy = string.Equals(probeTelemetry.RouteLabel, "Proxy", StringComparison.OrdinalIgnoreCase);
@@ -384,13 +392,25 @@ namespace SuperDownload.Core.Services
                 : (probe.FileName ?? "download.bin");
             string destinationPath = Path.Combine(destinationDirectory, fileName);
 
+            StrategySelectionResult selection = DownloadStrategySelector.SelectInitialStrategy(probe, _option);
+            _scheduler.ConfigureInitialStrategy(selection);
+            long effectiveMaxChunkSize = selection.EffectiveStrategy == DownloadStrategy.Custom
+                ? _option.MaxChunkSize
+                : DownloadOption.ForStrategy(selection.EffectiveStrategy).MaxChunkSize;
+            var activeChunkingStrategy = _hasCustomChunkingStrategy
+                ? _chunkingStrategy
+                : new AdaptiveMicroChunkingStrategy(
+                    _option.MinChunkSize,
+                    Math.Max(_option.MinChunkSize, effectiveMaxChunkSize),
+                    selection.EffectiveStrategy);
+
             List<Chunk> chunks = probe.ContentLength > 0 && probe.SupportsRange
-                ? _chunkingStrategy.CreateChunksList(probe.ContentLength)
+                ? activeChunkingStrategy.CreateChunksList(probe.ContentLength)
                 : [];
 
             long initialChunkSize = 0;
             long lastChunkSize = 0;
-            if (_chunkingStrategy is AdaptiveMicroChunkingStrategy adaptiveStrategy)
+            if (activeChunkingStrategy is AdaptiveMicroChunkingStrategy adaptiveStrategy)
             {
                 initialChunkSize = adaptiveStrategy.ChunkSize;
                 lastChunkSize = adaptiveStrategy.LastChunkSize;
@@ -451,12 +471,35 @@ namespace SuperDownload.Core.Services
             string checkpointFilePath,
             CancellationToken cancellationToken = default)
         {
+            return PrepareResumeTaskAsync(checkpointFilePath, probe: null, cancellationToken);
+        }
+
+        public Task<DownloadTask> PrepareResumeTaskAsync(
+            string checkpointFilePath,
+            HttpHeadRequestItem? probe,
+            CancellationToken cancellationToken = default)
+        {
             ObjectDisposedException.ThrowIf(_isDisposed, nameof(DownloadService));
             cancellationToken.ThrowIfCancellationRequested();
 
             // Verify HMAC-SHA256 integrity and structural validity before allowing resume.
             // 在允许断点续传前执行 HMAC-SHA256 防篡改校验与结构一致性检查。
             DownloadTask task = DownloadCheckpointManager.LoadAndVerifyTask(checkpointFilePath);
+
+            // Apply initial download strategy (only affects runtime concurrency/retry/timeout; existing chunks stay intact).
+            // 应用初始下载策略（仅影响运行时并发、重试与超时参数，保持断点文件中既有分块结构不变）。
+            HttpHeadRequestItem effectiveProbe = probe ?? new HttpHeadRequestItem
+            {
+                Url = task.Url,
+                FinalUrl = task.Url,
+                ContentLength = task.ContentLength,
+                SupportsRange = task.SupportsRange,
+                ServerLocation = task.ServerLocation,
+                IsSuccess = true
+            };
+            StrategySelectionResult selection = DownloadStrategySelector.SelectInitialStrategy(effectiveProbe, _option);
+            _scheduler.ConfigureInitialStrategy(selection);
+
             _diagnostics.ObserveIntegrityBadge(task.ExpectedHash != null
                 ? $"HMAC: OK | {task.ExpectedHash.Algorithm}: Pending"
                 : "HMAC: OK");

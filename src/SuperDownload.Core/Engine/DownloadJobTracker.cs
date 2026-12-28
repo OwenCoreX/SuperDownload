@@ -304,19 +304,25 @@ namespace SuperDownload.Core.Engine
         /// Checks whether any active chunk qualifies as a slow tail straggler eligible for a hedged backup request.
         /// 检查当前是否存在符合对冲备份竞速条件的慢速尾块（仅在收尾阶段活跃分块较少且明显落后于均速时触发）。
         /// </summary>
-        public bool HasHedgeableStraggler(TimeSpan triggerDelay, int maxHedgedCopies, double poolPerChunkAvgBps = 0)
+        public bool HasHedgeableStraggler(
+            TimeSpan triggerDelay,
+            int maxHedgedCopies,
+            double poolPerChunkAvgBps = 0,
+            int maxActiveChunksForTail = TailOnlyMaxActiveChunks,
+            double slowSpeedRatio = HedgeSlowSpeedRatio,
+            double? minProgressForTail = null)
         {
             if (TaskCts.IsCancellationRequested ||
                 _activeChunks.IsEmpty ||
                 maxHedgedCopies <= 0 ||
-                _activeChunks.Count > TailOnlyMaxActiveChunks)
+                !IsInHedgeEndgame(maxActiveChunksForTail, minProgressForTail))
             {
                 return false;
             }
 
             foreach (var entry in _activeChunks.Values)
             {
-                if (IsChunkHedgeEligible(entry, triggerDelay, maxHedgedCopies, poolPerChunkAvgBps))
+                if (IsChunkHedgeEligible(entry, triggerDelay, maxHedgedCopies, poolPerChunkAvgBps, slowSpeedRatio))
                 {
                     return true;
                 }
@@ -334,14 +340,17 @@ namespace SuperDownload.Core.Engine
             TimeSpan triggerDelay,
             int maxHedgedCopies,
             out HedgedChunkWork? work,
-            double poolPerChunkAvgBps = 0)
+            double poolPerChunkAvgBps = 0,
+            int maxActiveChunksForTail = TailOnlyMaxActiveChunks,
+            double slowSpeedRatio = HedgeSlowSpeedRatio,
+            double? minProgressForTail = null)
         {
             work = null;
 
             if (TaskCts.IsCancellationRequested ||
                 _activeChunks.IsEmpty ||
                 maxHedgedCopies <= 0 ||
-                _activeChunks.Count > TailOnlyMaxActiveChunks)
+                !IsInHedgeEndgame(maxActiveChunksForTail, minProgressForTail))
             {
                 return false;
             }
@@ -349,7 +358,7 @@ namespace SuperDownload.Core.Engine
             var candidates = _activeChunks.Values
                 .Where(entry =>
                     entry.OwnerWorkerId != racerWorkerId &&
-                    IsChunkHedgeEligible(entry, triggerDelay, maxHedgedCopies, poolPerChunkAvgBps))
+                    IsChunkHedgeEligible(entry, triggerDelay, maxHedgedCopies, poolPerChunkAvgBps, slowSpeedRatio))
                 .OrderBy(entry => entry.StartedTimestamp);
 
             foreach (var entry in candidates)
@@ -396,11 +405,29 @@ namespace SuperDownload.Core.Engine
             return false;
         }
 
+        private bool IsInHedgeEndgame(int maxActiveChunksForTail, double? minProgressForTail)
+        {
+            if (_activeChunks.Count <= maxActiveChunksForTail)
+            {
+                return true;
+            }
+
+            if (minProgressForTail is double threshold and > 0 and <= 1.0 &&
+                Task.TotalBytes > 0)
+            {
+                double progress = (double)Task.DownloadBytes / Task.TotalBytes;
+                return progress >= threshold;
+            }
+
+            return false;
+        }
+
         private static bool IsChunkHedgeEligible(
             ActiveChunkEntry entry,
             TimeSpan triggerDelay,
             int maxHedgedCopies,
-            double poolPerChunkAvgBps)
+            double poolPerChunkAvgBps,
+            double slowSpeedRatio)
         {
             if (entry.IsUnregistered ||
                 Volatile.Read(ref entry.WinnerClaimed) != 0 ||
@@ -432,7 +459,7 @@ namespace SuperDownload.Core.Engine
             if (poolPerChunkAvgBps > 0 && elapsed.TotalSeconds > 0.1)
             {
                 double chunkAvgBps = downloaded / elapsed.TotalSeconds;
-                return chunkAvgBps < poolPerChunkAvgBps * HedgeSlowSpeedRatio;
+                return chunkAvgBps < poolPerChunkAvgBps * slowSpeedRatio;
             }
 
             return true;

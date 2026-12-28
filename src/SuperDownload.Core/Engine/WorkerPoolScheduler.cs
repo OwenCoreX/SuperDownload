@@ -32,7 +32,9 @@ namespace SuperDownload.Core.Engine
         int ConfiguredWorkers,
         int EffectiveMaxWorkers,
         int MaxAdaptiveWorkers,
-        AdaptiveScalingPhase AdaptivePhase);
+        AdaptiveScalingPhase AdaptivePhase,
+        DownloadStrategy RequestedStrategy = DownloadStrategy.Auto,
+        DownloadStrategy EffectiveStrategy = DownloadStrategy.Conservative);
 
     public partial class WorkerPoolScheduler : IAsyncDisposable
     {
@@ -68,7 +70,10 @@ namespace SuperDownload.Core.Engine
         private const long StragglerMinRemainingBytes = 1024L * 1024L;
         private const int StragglerConsecutiveTicksRequired = 2;
         private const int MaxStragglerEvictionsPerChunk = 2;
-        private const int MaxActiveHedgedRequests = 2;
+        private int _maxActiveHedgedRequests;
+        private int _tailOnlyMaxActiveChunks;
+        private double? _tailMinProgressRatio;
+        private double _hedgeSlowSpeedRatio;
         private const double LowSpeedDynamicShareRatio = 0.20;
         private const double LowSpeedMinFloorBps = 1024.0;
         private const double LowSpeedColdStartCapBps = 4096.0;
@@ -88,11 +93,12 @@ namespace SuperDownload.Core.Engine
         private const double HeaderLatencyCongestionMinDeltaMs = 80.0;
 
         private readonly HttpClient _httpClient;
-        private readonly int _configuredWorkers;
-        private readonly int _maxAdaptiveWorkers;
+        private int _configuredWorkers;
+        private int _maxAdaptiveWorkers;
+        private readonly int _userConcurrencyCap;
         private readonly int _maxPoolCapacity;
         private readonly int _slowStartThreshold;
-        private readonly int _slowStartInitialCap;
+        private int _slowStartInitialCap;
         private readonly int _bufferSize;
         private readonly object _workerPoolLock = new();
         private readonly List<Task> _workerTasks;
@@ -104,8 +110,32 @@ namespace SuperDownload.Core.Engine
         private readonly DownloadDiagnostics _diagnostics;
         private readonly TokenBucketRateLimiter _rateLimiter;
         private readonly Action<string?, string?, double>? _onSlowConnectionEvicted;
-        private readonly long _effectiveMinStealChunkSize;
+        private long _effectiveMinStealChunkSize;
         private readonly int _maxWorkStealConcurrency;
+        private readonly DownloadStrategy _requestedStrategy;
+        private int _currentStrategy;
+        private bool _runtimeEnableAdaptiveWorkers;
+        private bool _runtimeEnableWorkStealing;
+        private bool _runtimeEnableHedgedRequests;
+        private TimeSpan _runtimeHedgeTriggerDelay;
+        private int _runtimeMaxHedgedCopiesPerChunk;
+        private long _runtimeMinChunkSpeedBps;
+        private TimeSpan _runtimeChunkReadTimeout;
+        private TimeSpan _runtimeReadIdleTimeout;
+        private int _runtimeMaxConsecutiveRetries;
+        private TimeSpan _runtimeMaxRetryDelay;
+        private int _runtimeRateLimitOr6xxCount;
+        private int _runtimeIdleTimeoutOrResetCount;
+        private long _strategyLastEvalTimestamp;
+        private long _strategyLastSwitchTimestamp;
+        private int _strategyWindowStartRateLimitCount;
+        private int _strategyWindowStartTimeoutResetCount;
+        private int _strategyWindowStartTotalRetries;
+        private long _strategyWindowStartBytes;
+        private double _strategyPreviousWindowBps;
+        private int _strategyDowngradeCount;
+        private bool _hasDowngradedFromAggressive;
+        private double? _strategyInitialProbeLatencyMs;
 
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();
         private readonly ConcurrentDictionary<int, byte> _reportedFirstResponses = new();
@@ -225,21 +255,33 @@ namespace SuperDownload.Core.Engine
             _onSlowConnectionEvicted = onSlowConnectionEvicted;
             _rateLimiter = new TokenBucketRateLimiter(_downloadOption.MaxBytesPerSecond);
 
-            _configuredWorkers = Math.Max(1, _downloadOption.MaxDegreeOfParallelism);
+            _requestedStrategy = _downloadOption.Strategy;
+            DownloadStrategy initialEffective = _requestedStrategy == DownloadStrategy.Auto
+                ? DownloadStrategy.Conservative
+                : _requestedStrategy;
+
+            _userConcurrencyCap = _downloadOption.GetEffectiveConcurrencyCeiling();
+
+            _configuredWorkers = Math.Clamp(_downloadOption.MaxDegreeOfParallelism, 1, _userConcurrencyCap);
             _maxAdaptiveWorkers = _downloadOption.EnableAdaptiveWorkers
-                ? Math.Clamp(_downloadOption.MaxAdaptiveWorkers, 1, 256)
+                ? Math.Clamp(_downloadOption.MaxAdaptiveWorkers, _configuredWorkers, _userConcurrencyCap)
                 : _configuredWorkers;
-            _maxPoolCapacity = Math.Max(_configuredWorkers, _maxAdaptiveWorkers);
-            _slowStartThreshold = Math.Clamp(_downloadOption.SlowStartWorkerThreshold, 1, 256);
-            _slowStartInitialCap = Math.Clamp(_downloadOption.SlowStartInitialWorkers, 1, 64);
+            int minAutoPoolCapacity = _requestedStrategy == DownloadStrategy.Auto
+                ? _userConcurrencyCap
+                : 1;
+            _maxPoolCapacity = Math.Clamp(
+                Math.Max(minAutoPoolCapacity, Math.Max(_configuredWorkers, _maxAdaptiveWorkers)),
+                1,
+                _userConcurrencyCap);
+            _slowStartThreshold = Math.Clamp(_downloadOption.SlowStartWorkerThreshold, 1, DownloadOption.MaxSupportedConcurrency);
+            _slowStartInitialCap = Math.Clamp(_downloadOption.SlowStartInitialWorkers, 1, _userConcurrencyCap);
             _bufferSize = Math.Max(4096, _downloadOption.BufferSize);
 
-            // Ensure remaining bytes after stealing stay >= BufferSize so victim and thief write ranges never overlap.
-            // 确保窃取后原分块剩余字节数始终 >= BufferSize，从数学上杜绝读写区间重叠。
-            _effectiveMinStealChunkSize = Math.Max(_downloadOption.MinStealChunkSize, _bufferSize);
             _maxWorkStealConcurrency = _downloadOption.MaxWorkStealConcurrency > 0
                 ? _downloadOption.MaxWorkStealConcurrency
                 : _maxPoolCapacity;
+
+            ApplyStrategyProfileLocked(initialEffective, resetPoolLimits: false);
 
             _channel = Channel.CreateUnbounded<DownloadChunkTask>(new UnboundedChannelOptions
             {
@@ -286,7 +328,7 @@ namespace SuperDownload.Core.Engine
             _lastLockedProbeTimestamp = 0;
             Interlocked.Exchange(ref _lastStragglerEvictionTimestamp, 0);
             Volatile.Write(ref _lastObservedAggregateBps, 0);
-            _adaptiveUpperBound = _downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers;
+            _adaptiveUpperBound = _runtimeEnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers;
 
             if (_configuredWorkers >= _slowStartThreshold)
             {
@@ -299,7 +341,7 @@ namespace SuperDownload.Core.Engine
             {
                 _effectiveMaxWorkers = _configuredWorkers;
                 AdaptiveScalingPhase initialPhase =
-                    (_downloadOption.EnableAdaptiveWorkers && _maxAdaptiveWorkers > _configuredWorkers)
+                    (_runtimeEnableAdaptiveWorkers && _maxAdaptiveWorkers > _configuredWorkers)
                         ? AdaptiveScalingPhase.Probing
                         : AdaptiveScalingPhase.Disabled;
                 Volatile.Write(ref _adaptivePhase, (int)initialPhase);

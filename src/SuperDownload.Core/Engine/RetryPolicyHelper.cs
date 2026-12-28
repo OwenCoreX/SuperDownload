@@ -130,14 +130,23 @@ namespace SuperDownload.Core.Engine
         /// 计算重试延迟：优先遵循服务端 Retry-After 指示，否则使用带随机半抖动的指数退避；
         /// 当检测到同批次集中断连风暴时，会按爆发规模拉宽随机退避窗口以避免百个分块同时重连。
         /// </summary>
-        public static TimeSpan CalculateDelay(int retryCount, DownloadOption options, TimeSpan? retryAfter = null, int burstCount = 0)
+        public static TimeSpan CalculateDelay(
+            int retryCount,
+            DownloadOption options,
+            TimeSpan? retryAfter = null,
+            int burstCount = 0,
+            TimeSpan? maxRetryDelayOverride = null)
         {
+            TimeSpan effectiveMaxRetryDelay = maxRetryDelayOverride is TimeSpan ov && ov > TimeSpan.Zero
+                ? ov
+                : options.MaxRetryDelay;
+
             if (retryAfter is TimeSpan serverDelay && serverDelay > TimeSpan.Zero)
             {
                 // Add small positive jitter (0% - 15%) to spread out concurrent workers resuming after Retry-After.
                 // 在 Retry-After 基础上叠加少量正向抖动（0% ~ 15%），避免并发 Worker 在同一毫秒同时重连。
                 double jitterFactor = 1.0 + Random.Shared.NextDouble() * 0.15;
-                TimeSpan maxAllowed = TimeSpan.FromTicks(Math.Max(options.MaxRetryDelay.Ticks, TimeSpan.FromMinutes(2).Ticks));
+                TimeSpan maxAllowed = TimeSpan.FromTicks(Math.Max(effectiveMaxRetryDelay.Ticks, TimeSpan.FromMinutes(2).Ticks));
                 double seconds = Math.Min(serverDelay.TotalSeconds * jitterFactor, maxAllowed.TotalSeconds);
                 return TimeSpan.FromSeconds(seconds);
             }
@@ -145,7 +154,7 @@ namespace SuperDownload.Core.Engine
             // Exponential backoff: 1s, 2s, 4s, 8s ... capped at MaxRetryDelay.
             // 指数退避：1s, 2s, 4s, 8s ... 并以 MaxRetryDelay 封顶。
             double exponentialSeconds = Math.Pow(2, retryCount - 1);
-            double cappedSeconds = Math.Min(exponentialSeconds, options.MaxRetryDelay.TotalSeconds);
+            double cappedSeconds = Math.Min(exponentialSeconds, effectiveMaxRetryDelay.TotalSeconds);
 
             // Half-jitter: sample uniformly in [0.5 * delay, delay] to spread out reconnect spikes.
             // 半抖动：在 [0.5 * delay, delay] 区间内取随机值以分散重连峰值。
@@ -158,7 +167,7 @@ namespace SuperDownload.Core.Engine
             {
                 double maxExtraSpread = Math.Min(3.5, 0.5 + burstCount * 0.04);
                 double extraSeconds = Random.Shared.NextDouble() * maxExtraSpread;
-                jitteredSeconds = Math.Min(jitteredSeconds + extraSeconds, options.MaxRetryDelay.TotalSeconds);
+                jitteredSeconds = Math.Min(jitteredSeconds + extraSeconds, effectiveMaxRetryDelay.TotalSeconds);
             }
 
             return TimeSpan.FromSeconds(jitteredSeconds);

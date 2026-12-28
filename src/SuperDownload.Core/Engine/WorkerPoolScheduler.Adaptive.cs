@@ -230,6 +230,7 @@ namespace SuperDownload.Core.Engine
             }
 
             EvaluateRelativeStragglers(now);
+            EvaluateAutoStrategy(now, currentSmoothedBytesPerSecond, totalDownloadedBytes, telemetry);
         }
 
         /// <summary>
@@ -517,12 +518,12 @@ namespace SuperDownload.Core.Engine
         private void FinishSlowStartToNextPhaseLocked(long now, int currentRetries, long currentDownloadedBytes)
         {
             _probeInFlight = false;
-            if (_downloadOption.EnableAdaptiveWorkers && _adaptiveUpperBound > _effectiveMaxWorkers)
+            if (_runtimeEnableAdaptiveWorkers && _adaptiveUpperBound > _effectiveMaxWorkers)
             {
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Probing);
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
             }
-            else if (_downloadOption.EnableAdaptiveWorkers)
+            else if (_runtimeEnableAdaptiveWorkers)
             {
                 Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
@@ -550,11 +551,11 @@ namespace SuperDownload.Core.Engine
             slotToRelease = null;
 
             int upperCap = Math.Min(_maxAdaptiveWorkers, _adaptiveUpperBound);
-            if (!_downloadOption.EnableAdaptiveWorkers || upperCap <= _configuredWorkers)
+            if (!_runtimeEnableAdaptiveWorkers || upperCap <= _configuredWorkers)
             {
                 _probeInFlight = false;
                 Volatile.Write(ref _adaptivePhase,
-                    (int)(_downloadOption.EnableAdaptiveWorkers
+                    (int)(_runtimeEnableAdaptiveWorkers
                         ? AdaptiveScalingPhase.Locked
                         : AdaptiveScalingPhase.Disabled));
                 ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
@@ -793,7 +794,7 @@ namespace SuperDownload.Core.Engine
             // BBR-style periodic ProbeBW: after 25s of clean Retry==0 steady state below MaxAdaptiveWorkers,
             // launch a proportional upward probe to harvest any newly available bandwidth.
             int probeBwCap = Math.Min(_maxAdaptiveWorkers, _adaptiveUpperBound);
-            if (_downloadOption.EnableAdaptiveWorkers &&
+            if (_runtimeEnableAdaptiveWorkers &&
                 !hasNewRetries &&
                 !latencyCongested &&
                 hasEnoughWork &&
@@ -838,7 +839,7 @@ namespace SuperDownload.Core.Engine
             newWorkerTarget = 0;
             slotToRelease = null;
 
-            int upperCap = Math.Min(_downloadOption.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers,
+            int upperCap = Math.Min(_runtimeEnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers,
                 _adaptiveUpperBound);
             if (anyCongestion || !hasEnoughWork || _effectiveMaxWorkers >= upperCap)
             {
@@ -865,7 +866,7 @@ namespace SuperDownload.Core.Engine
                 _probeBaselineBps = measuredBps;
                 _probeInFlight = false;
                 Volatile.Write(ref _adaptivePhase,
-                    (int)(_downloadOption.EnableAdaptiveWorkers
+                    (int)(_runtimeEnableAdaptiveWorkers
                         ? AdaptiveScalingPhase.Probing
                         : AdaptiveScalingPhase.Locked));
                 ApplyWorkerLimitChangeLocked(next, now, currentRetries, currentDownloadedBytes, out newWorkerTarget,
@@ -1206,7 +1207,9 @@ namespace SuperDownload.Core.Engine
                 ConfiguredWorkers: _configuredWorkers,
                 EffectiveMaxWorkers: EffectiveMaxWorkers,
                 MaxAdaptiveWorkers: _maxAdaptiveWorkers,
-                AdaptivePhase: AdaptivePhase);
+                AdaptivePhase: AdaptivePhase,
+                RequestedStrategy: _requestedStrategy,
+                EffectiveStrategy: EffectiveStrategy);
         }
 
         /// <summary>

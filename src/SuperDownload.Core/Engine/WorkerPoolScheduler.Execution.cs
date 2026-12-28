@@ -117,7 +117,7 @@ namespace SuperDownload.Core.Engine
                         return;
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested &&
-                                               retryCount <= _downloadOption.MaxConsecutiveRetries &&
+                                               retryCount <= _runtimeMaxConsecutiveRetries &&
                                                RetryPolicyHelper.ShouldRetryOnTransient(ex))
                     {
                         TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
@@ -143,14 +143,14 @@ namespace SuperDownload.Core.Engine
                                 task.Id);
                         }
 
-                        TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter);
+                        TimeSpan delay = RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter, maxRetryDelayOverride: _runtimeMaxRetryDelay);
                         var retryKind = isRateLimited
                             ? DiagnosticKind.RateLimited
                             : (downgradedToHttp11 ? DiagnosticKind.Http11Fallback : DiagnosticKind.ChunkRetry);
                         _diagnostics.Report(
                             DiagnosticSeverity.Warning,
                             retryKind,
-                            $"Single-stream retry {retryCount}/{_downloadOption.MaxConsecutiveRetries} in {delay.TotalSeconds:F1}s: {ex.Message}",
+                            $"Single-stream retry {retryCount}/{_runtimeMaxConsecutiveRetries} in {delay.TotalSeconds:F1}s: {ex.Message}",
                             ex,
                             TryExtractStatusCode(ex));
                         _logger.LogDebug(
@@ -158,7 +158,7 @@ namespace SuperDownload.Core.Engine
                             "Single-stream retry detail for task {TaskId} (attempt {Attempt}/{MaxRetries}).",
                             task.Id,
                             retryCount,
-                            _downloadOption.MaxConsecutiveRetries);
+                            _runtimeMaxConsecutiveRetries);
                         await Task.Delay(delay, ct).ConfigureAwait(false);
                     }
                 }
@@ -184,7 +184,7 @@ namespace SuperDownload.Core.Engine
                 return true;
             }
 
-            if (_downloadOption.EnableWorkStealing &&
+            if (_runtimeEnableWorkStealing &&
                 ActiveWorkers < Math.Min(EffectiveMaxWorkers, _maxWorkStealConcurrency))
             {
                 foreach (var job in _activeJobs.Values)
@@ -197,7 +197,7 @@ namespace SuperDownload.Core.Engine
                 }
             }
 
-            if (_downloadOption.EnableHedgedRequests && HasHedgeableStraggler())
+            if (_runtimeEnableHedgedRequests && HasHedgeableStraggler())
             {
                 return true;
             }
@@ -287,7 +287,7 @@ namespace SuperDownload.Core.Engine
 
                         // 2. Never stay idle when the queue is empty: steal half of an active slow chunk.
                         // 2. 队列为空时绝不空转：主动从其他正在下载的慢速分块窃取一半剩余区间。
-                        if (_downloadOption.EnableWorkStealing &&
+                        if (_runtimeEnableWorkStealing &&
                             TryStealChunk(workerId, out var stolenTask, out var stealEvent) &&
                             stolenTask != null)
                         {
@@ -313,7 +313,7 @@ namespace SuperDownload.Core.Engine
 
                         // 3. Endgame hedged backup requests: race slow tail straggler chunks on a fresh connection.
                         // 3. 收尾阶段对冲备份请求：在全新连接上竞速慢速尾块以消除长尾卡顿。
-                        if (_downloadOption.EnableHedgedRequests &&
+                        if (_runtimeEnableHedgedRequests &&
                             TryAcquireHedgedWork(workerId, out var hedgedWork) &&
                             hedgedWork != null)
                         {
@@ -373,7 +373,6 @@ namespace SuperDownload.Core.Engine
             }
 
             Interlocked.Increment(ref _activeWorkers);
-            Interlocked.Increment(ref _activeHedgeWorkers);
             Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 1);
             long workStartTimestamp = Stopwatch.GetTimestamp();
             CancellationToken raceToken = task.JobTracker != null
@@ -383,7 +382,7 @@ namespace SuperDownload.Core.Engine
                 ? CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken, raceToken)
                 : CancellationTokenSource.CreateLinkedTokenSource(schedulerToken, task.CancellationToken);
 
-            if (_downloadOption.EnableWorkStealing &&
+            if (_runtimeEnableWorkStealing &&
                 ActiveWorkers < Math.Min(EffectiveMaxWorkers, _maxWorkStealConcurrency) &&
                 task.Chunk.GetRemainingBytesSnapshot() >= _effectiveMinStealChunkSize * 2)
             {
@@ -487,6 +486,7 @@ namespace SuperDownload.Core.Engine
                 }
                 catch (ChunkLowSpeedException lowSpeedEx) when (!cancellationToken.IsCancellationRequested)
                 {
+                    RecordStrategyFault(null, lowSpeedEx, isLowSpeedReconnect: true);
                     excludeUrl = lastAttemptUrl;
                     lowSpeedReconnects++;
                     // Soft low-speed reconnect: do not deplete the hard retry budget. Once the soft cap is reached,
@@ -527,7 +527,7 @@ namespace SuperDownload.Core.Engine
                     }
 
                     // Exceeded soft eviction cap for this chunk; stop evicting and treat as normal transient retry if allowed.
-                    if (retryCount <= _downloadOption.MaxConsecutiveRetries)
+                    if (retryCount <= _runtimeMaxConsecutiveRetries)
                     {
                         retryCount++;
                         ReleaseTransferSlot();
@@ -539,7 +539,7 @@ namespace SuperDownload.Core.Engine
                     throw;
                 }
                 catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
-                                           retryCount <= _downloadOption.MaxConsecutiveRetries &&
+                                           retryCount <= _runtimeMaxConsecutiveRetries &&
                                            RetryPolicyHelper.ShouldRetryOnTransient(ex))
                 {
                     excludeUrl = lastAttemptUrl;
@@ -548,6 +548,7 @@ namespace SuperDownload.Core.Engine
 
                     TimeSpan? retryAfter = RetryPolicyHelper.GetRetryAfterHint(ex);
                     int? statusCode = TryExtractStatusCode(ex);
+                    RecordStrategyFault(statusCode, ex, isLowSpeedReconnect: false);
                     bool isRateLimited = ex is RateLimitedException || RetryPolicyHelper.IsHttp2EnhanceYourCalm(ex);
                     if (isRateLimited)
                     {
@@ -580,14 +581,14 @@ namespace SuperDownload.Core.Engine
                     }
 
                     TimeSpan delay =
-                        RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter, burstCount);
+                        RetryPolicyHelper.CalculateDelay(retryCount, _downloadOption, retryAfter, burstCount, _runtimeMaxRetryDelay);
                     var retryKind = isRateLimited
                         ? DiagnosticKind.RateLimited
                         : (downgradedToHttp11 ? DiagnosticKind.Http11Fallback : DiagnosticKind.ChunkRetry);
                     _diagnostics.Report(
                         DiagnosticSeverity.Warning,
                         retryKind,
-                        $"Chunk #{task.Chunk.Index} retry {retryCount}/{_downloadOption.MaxConsecutiveRetries} in {delay.TotalSeconds:F1}s: {ex.Message}",
+                        $"Chunk #{task.Chunk.Index} retry {retryCount}/{_runtimeMaxConsecutiveRetries} in {delay.TotalSeconds:F1}s: {ex.Message}",
                         ex,
                         TryExtractStatusCode(ex),
                         task.Chunk.Index);
@@ -596,7 +597,7 @@ namespace SuperDownload.Core.Engine
                         "Chunk #{ChunkIndex} retry detail (attempt {Attempt}/{MaxRetries}).",
                         task.Chunk.Index,
                         retryCount,
-                        _downloadOption.MaxConsecutiveRetries);
+                        _runtimeMaxConsecutiveRetries);
 
                     retryCount++;
 
@@ -809,7 +810,7 @@ namespace SuperDownload.Core.Engine
                         // RTT 与全局速率自适应单分块持续低速熔断器：按当前平均单块速率的 20% 动态调整阈值，
                         // 避免弱网高并发下误杀正常分块（用户主动限速或已达软重连上限降级续传时跳过）。
                         if (allowLowSpeedAbort &&
-                            _downloadOption.MinChunkSpeedBytesPerSecond > 0 &&
+                            _runtimeMinChunkSpeedBps > 0 &&
                             _rateLimiter.RateLimitBytesPerSecond <= 0 &&
                             remainingBeforeWrite - bytesToWrite > 0)
                         {
@@ -906,7 +907,6 @@ namespace SuperDownload.Core.Engine
             var ct = linkedCts.Token;
 
             Interlocked.Increment(ref _activeWorkers);
-            Interlocked.Increment(ref _activeHedgeWorkers);
             Volatile.Write(ref _workerMetrics[workerId - 1].IsWorking, 1);
             long workStartTimestamp = Stopwatch.GetTimestamp();
             bool slotHeld = false;

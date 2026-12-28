@@ -134,6 +134,15 @@ namespace SuperDownload.Core.Services
             CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Loads and verifies a resumable DownloadTask from an existing checkpoint file and applies initial strategy selection using the optional live probe metadata.
+        /// 从断点文件加载并校验可恢复的 DownloadTask，并结合可选的实时探测元数据应用初始下载策略（仅影响运行时并发/重试参数，不修改已有分块结构）。
+        /// </summary>
+        Task<DownloadTask> PrepareResumeTaskAsync(
+            string checkpointFilePath,
+            HttpHeadRequestItem? probe,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Starts or resumes execution of the specified download task.
         /// 启动或恢复指定下载任务的执行。
         /// </summary>
