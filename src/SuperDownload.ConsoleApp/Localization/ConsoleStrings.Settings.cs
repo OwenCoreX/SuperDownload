@@ -10,9 +10,16 @@ namespace SuperDownload.ConsoleApp.Localization
             "SuperDownload 设置编辑器 (settings.superdownload.jsonc)",
             "SuperDownload 設定編輯器 (settings.superdownload.jsonc)");
 
+        public string SettingsEditorDeveloperTitle => T(
+            "SuperDownload Developer Options (settings.superdownload.jsonc)",
+            "SuperDownload 开发者选项 (settings.superdownload.jsonc)",
+            "SuperDownload 開發者選項 (settings.superdownload.jsonc)");
+
         public string SettingsEditorModifiedTag => T("[Modified]", "[已修改]", "[已修改]");
         public string SettingsEditorBarEditToggle => T("Edit/Toggle", "编辑/切换", "編輯/切換");
         public string SettingsEditorBarBrowseFolder => T("Browse Folder", "选择文件夹", "選擇資料夾");
+        public string SettingsEditorBarDeveloperOptions => T("Developer Options", "开发者选项", "開發者選項");
+        public string SettingsEditorBarStandardSettings => T("Standard Settings", "常规设置", "一般設定");
         public string SettingsEditorBarSave => T("Save & Apply", "保存并热生效", "儲存並即時套用");
         public string SettingsEditorBarReset => T("Reset Defaults", "恢复默认", "還原預設值");
         public string SettingsEditorBarBack => T("Back", "返回", "返回");
@@ -150,9 +157,9 @@ namespace SuperDownload.ConsoleApp.Localization
             "預設 HTTP Authorization 驗證請求標頭");
 
         public string SettingsDescTelemetryMode => T(
-            "Session telemetry footer display mode (geek / compact)",
-            "下载会话底部遥测面板模式 (geek / compact)",
-            "下載工作階段底部遙測面板模式 (geek / compact)");
+            "Session telemetry footer display mode (detail / simple)",
+            "下载会话底部遥测面板模式 (detail / simple)",
+            "下載工作階段底部遙測面板模式 (detail / simple)");
 
         public string SettingsDescEnableAdaptiveWorkers => T(
             "Enable adaptive worker probing to scale concurrency when throughput improves",
@@ -160,9 +167,9 @@ namespace SuperDownload.ConsoleApp.Localization
             "啟用自適應並行偵測，吞吐量提升時自動遞增 Worker 數量");
 
         public string SettingsDescMaxAdaptiveWorkers => T(
-            "Hard upper cap for adaptive worker scaling (default: 128)",
-            "自适应 Worker 扩容硬上限（默认 128）",
-            "自適應 Worker 擴容硬上限（預設 128）");
+            "Hard upper cap for adaptive worker scaling (default: 64, max: 64)",
+            "自适应 Worker 扩容硬上限（默认 64，最高 64）",
+            "自適應 Worker 擴容硬上限（預設 64，最高 64）");
 
         public string SettingsDescSlowStartWorkerThreshold => T(
             "Configured worker count threshold for slow-start ramp-up (default: 16)",

@@ -29,22 +29,10 @@ namespace SuperDownload.ConsoleApp.Configuration
         public string SaveDownloadLog { get; set; } = "always";
 
         /// <summary>
-        /// Controls the performance bar style during download ("htop" default: native htop meter style; "text": purple-bg compact text style).
-        /// 控制下载期间系统性能栏的显示风格（默认 "htop"：原生 htop 仪表条风格；"text"：紫色底紧凑文本风格）。
+        /// Controls the session telemetry footer display mode ("detail" default: 4-category detailed telemetry | "simple": simple 2-row footer).
+        /// 控制下载会话底部遥测面板模式（默认 "detail"：四类详细遥测 | "simple"：简洁双行底部栏）。
         /// </summary>
-        public string PerformanceBarStyle { get; set; } = "htop";
-
-        /// <summary>
-        /// Controls the session telemetry footer verbosity ("geek" default: 4-category detailed telemetry | "compact": classic 2-row footer).
-        /// 控制下载会话底部遥测面板模式（默认 "geek"：四类详细极客遥测 | "compact"：经典双行紧凑底部栏）。
-        /// </summary>
-        public string TelemetryMode { get; set; } = "geek";
-
-        /// <summary>
-        /// Controls the post-download summary layout ("dual" default | "classic").
-        /// 控制下载完成后的总结界面布局（默认 "dual" 双栏布局 | "classic" 经典布局）。
-        /// </summary>
-        public string SummaryLayout { get; set; } = "dual";
+        public string TelemetryMode { get; set; } = "detail";
 
         /// <summary>
         /// Hash algorithms to compute after download completion (supports MD5, SHA1, SHA256, SHA384, SHA512, SHA3-256, SHA3-384, SHA3-512, CRC32, XxHash64; empty [] disables hashing).
@@ -73,6 +61,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
+        /// Developer options (hidden from standard UI unless enabled in JSONC).
+        /// 开发者选项（默认在界面隐藏，仅通过 JSONC 配置文件开关控制）。
+        /// </summary>
+        public DeveloperSettings Developer { get; set; } = new();
+
+        /// <summary>
         /// Creates a deep copy of this <see cref="ConsoleAppSettings"/> instance.
         /// 创建当前 <see cref="ConsoleAppSettings"/> 实例的深拷贝。
         /// </summary>
@@ -82,14 +76,13 @@ namespace SuperDownload.ConsoleApp.Configuration
             SaveDirectory = SaveDirectory,
             WorkerSummaryMode = WorkerSummaryMode,
             SaveDownloadLog = SaveDownloadLog,
-            PerformanceBarStyle = PerformanceBarStyle,
-            TelemetryMode = TelemetryMode,
-            SummaryLayout = SummaryLayout,
+            TelemetryMode = NormalizeTelemetryMode(TelemetryMode),
             HashAlgorithms = HashAlgorithms != null ? [.. HashAlgorithms] : ["SHA256"],
             ServerHashVerifyMode = ServerHashVerifyMode,
             RedownloadConflict = RedownloadConflict,
             TaskbarColor = TaskbarColor,
-            Download = (Download ?? new DownloadSettings()).Clone()
+            Download = (Download ?? new DownloadSettings()).Clone(),
+            Developer = (Developer ?? new DeveloperSettings()).Clone()
         };
 
         /// <summary>
@@ -99,79 +92,55 @@ namespace SuperDownload.ConsoleApp.Configuration
         public DownloadOption ToDownloadOption()
         {
             var d = Download ?? new DownloadSettings();
-            var defaults = new DownloadOption();
+            bool manualStrategy = Developer?.ManualStrategyControl ?? false;
+            DownloadStrategy strategy = manualStrategy ? ParseStrategy(d.Strategy) : DownloadStrategy.Auto;
+            DownloadStrategy baseline = strategy is DownloadStrategy.Auto or DownloadStrategy.Custom
+                ? DownloadStrategy.Conservative
+                : strategy;
+            var preset = DownloadOption.ForStrategy(baseline);
             var (proxyMode, proxy, _) = ResolveProxy(d);
 
-            return new DownloadOption
+            DownloadOption option = preset with
             {
-                MaxDegreeOfParallelism = d.MaxDegreeOfParallelism > 0
-                    ? d.MaxDegreeOfParallelism
-                    : defaults.MaxDegreeOfParallelism,
-                EnableAdaptiveWorkers = d.EnableAdaptiveWorkers,
-                MaxAdaptiveWorkers = d.MaxAdaptiveWorkers > 0
-                    ? Math.Clamp(d.MaxAdaptiveWorkers, 1, 256)
-                    : defaults.MaxAdaptiveWorkers,
+                Strategy = strategy,
+                AutoMaxConcurrencyCap = d.AutoMaxConcurrencyCap > 0
+                    ? Math.Clamp(d.AutoMaxConcurrencyCap, 1, DownloadOption.MaxSupportedConcurrency)
+                    : 0,
                 SlowStartWorkerThreshold = d.SlowStartWorkerThreshold > 0
-                    ? Math.Clamp(d.SlowStartWorkerThreshold, 1, 256)
-                    : defaults.SlowStartWorkerThreshold,
+                    ? Math.Clamp(d.SlowStartWorkerThreshold, 1, DownloadOption.MaxSupportedConcurrency)
+                    : preset.SlowStartWorkerThreshold,
                 HeaderTimeout = d.HeaderTimeoutSeconds > 0
                     ? TimeSpan.FromSeconds(d.HeaderTimeoutSeconds)
-                    : defaults.HeaderTimeout,
+                    : preset.HeaderTimeout,
                 ReadIdleTimeout = d.ReadIdleTimeoutSeconds > 0
                     ? TimeSpan.FromSeconds(d.ReadIdleTimeoutSeconds)
-                    : defaults.ReadIdleTimeout,
-                MaxConsecutiveRetries = d.MaxConsecutiveRetries >= 0
-                    ? d.MaxConsecutiveRetries
-                    : defaults.MaxConsecutiveRetries,
-                MaxRetryDelay = d.MaxRetryDelaySeconds > 0
-                    ? TimeSpan.FromSeconds(d.MaxRetryDelaySeconds)
-                    : defaults.MaxRetryDelay,
+                    : preset.ReadIdleTimeout,
                 BufferSize = d.BufferSize >= 4096
                     ? d.BufferSize
-                    : defaults.BufferSize,
+                    : preset.BufferSize,
                 EnablePreAllocation = d.EnablePreAllocation,
                 FlushToDiskWhenCompleted = d.FlushToDiskWhenCompleted,
                 UserAgent = !string.IsNullOrWhiteSpace(d.UserAgent)
                     ? d.UserAgent
-                    : defaults.UserAgent,
+                    : preset.UserAgent,
                 ProxyMode = proxyMode,
                 Proxy = proxy,
-                EnableWorkStealing = d.EnableWorkStealing,
-                MinStealChunkSize = d.MinStealChunkSize > 0
-                    ? d.MinStealChunkSize
-                    : defaults.MinStealChunkSize,
                 EnableSpeedSmoothing = d.EnableSpeedSmoothing,
                 SpeedSmoothingAlpha = d.SpeedSmoothingAlpha > 0
                     ? d.SpeedSmoothingAlpha
-                    : defaults.SpeedSmoothingAlpha,
+                    : preset.SpeedSmoothingAlpha,
                 ProgressReportIntervalMs = d.ProgressReportIntervalMs >= 100
                     ? d.ProgressReportIntervalMs
-                    : defaults.ProgressReportIntervalMs,
+                    : preset.ProgressReportIntervalMs,
                 CheckpointSaveIntervalSeconds = d.CheckpointSaveIntervalSeconds >= 1
                     ? d.CheckpointSaveIntervalSeconds
-                    : defaults.CheckpointSaveIntervalSeconds,
+                    : preset.CheckpointSaveIntervalSeconds,
                 MaxAutomaticRedirections = d.MaxAutomaticRedirections >= 1
                     ? d.MaxAutomaticRedirections
-                    : defaults.MaxAutomaticRedirections,
+                    : preset.MaxAutomaticRedirections,
                 MinChunkSize = d.MinChunkSize >= 4096
                     ? d.MinChunkSize
-                    : defaults.MinChunkSize,
-                MaxChunkSize = d.MaxChunkSize >= d.MinChunkSize
-                    ? d.MaxChunkSize
-                    : defaults.MaxChunkSize,
-                ChunkReadTimeout = d.ChunkReadTimeoutSeconds > 0
-                    ? TimeSpan.FromSeconds(d.ChunkReadTimeoutSeconds)
-                    : defaults.ChunkReadTimeout,
-                MinChunkSpeedBytesPerSecond = d.MinChunkSpeedBytesPerSecond >= 0
-                    ? d.MinChunkSpeedBytesPerSecond
-                    : defaults.MinChunkSpeedBytesPerSecond,
-                EnableHedgedRequests = d.EnableHedgedRequests,
-                HedgeTriggerDelay = d.HedgeTriggerDelaySeconds > 0
-                    ? TimeSpan.FromSeconds(d.HedgeTriggerDelaySeconds)
-                    : defaults.HedgeTriggerDelay,
-                MaxHedgedCopiesPerChunk = d.MaxHedgedCopiesPerChunk >= 1
-                    ? d.MaxHedgedCopiesPerChunk
-                    : defaults.MaxHedgedCopiesPerChunk,
+                    : preset.MinChunkSize,
                 MaxBytesPerSecond = d.MaxBytesPerSecond > 0
                     ? d.MaxBytesPerSecond
                     : 0,
@@ -180,7 +149,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                 EnableServerGeoLookup = d.EnableServerGeoLookup,
                 ServerGeoLookupTimeoutMs = d.ServerGeoLookupTimeoutMs > 0
                     ? Math.Clamp(d.ServerGeoLookupTimeoutMs, 100, 10000)
-                    : defaults.ServerGeoLookupTimeoutMs,
+                    : preset.ServerGeoLookupTimeoutMs,
                 Referer = string.IsNullOrWhiteSpace(d.Referer) ? null : d.Referer.Trim(),
                 Cookie = string.IsNullOrWhiteSpace(d.Cookie) ? null : d.Cookie.Trim(),
                 Authorization = string.IsNullOrWhiteSpace(d.Authorization) ? null : d.Authorization.Trim(),
@@ -189,7 +158,88 @@ namespace SuperDownload.ConsoleApp.Configuration
                     : null,
                 AllowInsecureTls = d.AllowInsecureTls
             };
+
+            if (strategy != DownloadStrategy.Custom)
+            {
+                return option;
+            }
+
+            return option with
+            {
+                MaxDegreeOfParallelism = d.MaxDegreeOfParallelism > 0
+                    ? Math.Clamp(d.MaxDegreeOfParallelism, 1, DownloadOption.MaxSupportedConcurrency)
+                    : preset.MaxDegreeOfParallelism,
+                EnableAdaptiveWorkers = d.EnableAdaptiveWorkers,
+                MaxAdaptiveWorkers = d.MaxAdaptiveWorkers > 0
+                    ? Math.Clamp(d.MaxAdaptiveWorkers, 1, DownloadOption.MaxSupportedConcurrency)
+                    : preset.MaxAdaptiveWorkers,
+                MaxConsecutiveRetries = d.MaxConsecutiveRetries >= 0
+                    ? d.MaxConsecutiveRetries
+                    : preset.MaxConsecutiveRetries,
+                MaxRetryDelay = d.MaxRetryDelaySeconds > 0
+                    ? TimeSpan.FromSeconds(d.MaxRetryDelaySeconds)
+                    : preset.MaxRetryDelay,
+                MaxChunkSize = d.MaxChunkSize >= d.MinChunkSize
+                    ? d.MaxChunkSize
+                    : preset.MaxChunkSize,
+                EnableWorkStealing = d.EnableWorkStealing,
+                MinStealChunkSize = d.MinStealChunkSize > 0
+                    ? d.MinStealChunkSize
+                    : preset.MinStealChunkSize,
+                ChunkReadTimeout = d.ChunkReadTimeoutSeconds > 0
+                    ? TimeSpan.FromSeconds(d.ChunkReadTimeoutSeconds)
+                    : preset.ChunkReadTimeout,
+                MinChunkSpeedBytesPerSecond = d.MinChunkSpeedBytesPerSecond >= 0
+                    ? d.MinChunkSpeedBytesPerSecond
+                    : preset.MinChunkSpeedBytesPerSecond,
+                EnableHedgedRequests = d.EnableHedgedRequests,
+                HedgeTriggerDelay = d.HedgeTriggerDelaySeconds > 0
+                    ? TimeSpan.FromSeconds(d.HedgeTriggerDelaySeconds)
+                    : preset.HedgeTriggerDelay,
+                MaxHedgedCopiesPerChunk = d.MaxHedgedCopiesPerChunk >= 1
+                    ? d.MaxHedgedCopiesPerChunk
+                    : preset.MaxHedgedCopiesPerChunk
+            };
         }
+
+        public static string NormalizeTelemetryMode(string? rawMode) => rawMode?.Trim().ToLowerInvariant() switch
+        {
+            "simple" or "compact" => "simple",
+            _ => "detail"
+        };
+
+        public static DownloadStrategy ParseStrategy(string? rawStrategy) => rawStrategy?.Trim().ToLowerInvariant() switch
+        {
+            "auto" => DownloadStrategy.Auto,
+            "ultra-conservative" or "ultraconservative" or "ultra_conservative" => DownloadStrategy.UltraConservative,
+            "conservative" => DownloadStrategy.Conservative,
+            "aggressive" => DownloadStrategy.Aggressive,
+            "ultra-aggressive" or "ultraaggressive" or "ultra_aggressive" => DownloadStrategy.UltraAggressive,
+            "custom" => DownloadStrategy.Custom,
+            _ => DownloadStrategy.Auto
+        };
+
+        public static string NormalizeStrategyKey(string? rawStrategy) => ParseStrategy(rawStrategy) switch
+        {
+            DownloadStrategy.Auto => "auto",
+            DownloadStrategy.UltraConservative => "ultra-conservative",
+            DownloadStrategy.Conservative => "conservative",
+            DownloadStrategy.Aggressive => "aggressive",
+            DownloadStrategy.UltraAggressive => "ultra-aggressive",
+            DownloadStrategy.Custom => "custom",
+            _ => "auto"
+        };
+
+        public static string StrategyToKey(DownloadStrategy strategy) => strategy switch
+        {
+            DownloadStrategy.Auto => "auto",
+            DownloadStrategy.UltraConservative => "ultra-conservative",
+            DownloadStrategy.Conservative => "conservative",
+            DownloadStrategy.Aggressive => "aggressive",
+            DownloadStrategy.UltraAggressive => "ultra-aggressive",
+            DownloadStrategy.Custom => "custom",
+            _ => "auto"
+        };
 
         private static HttpVersionMode ParseHttpVersionMode(string? rawMode)
         {
@@ -288,6 +338,18 @@ namespace SuperDownload.ConsoleApp.Configuration
     /// </summary>
     public sealed class DownloadSettings
     {
+        /// <summary>
+        /// Preset download strategy: "auto" (default), "ultra-conservative", "conservative", "aggressive", or "ultra-aggressive".
+        /// 预设下载策略："auto"（自动，默认）、"ultra-conservative"（特别保守）、"conservative"（保守）、"aggressive"（激进）、"ultra-aggressive"（特别激进）。
+        /// </summary>
+        public string Strategy { get; set; } = "auto";
+
+        /// <summary>
+        /// Optional user-defined maximum concurrency ceiling (0 = auto / unlimited up to 64; 1..64 = hard cap).
+        /// 可选的用户级最大并发上限（0 = 自动，最高 64；1..64 = 强制并发天花板）。
+        /// </summary>
+        public int AutoMaxConcurrencyCap { get; set; } = 0;
+
         public int MaxDegreeOfParallelism { get; set; } = 32;
 
         /// <summary>
@@ -297,10 +359,10 @@ namespace SuperDownload.ConsoleApp.Configuration
         public bool EnableAdaptiveWorkers { get; set; } = true;
 
         /// <summary>
-        /// Hard upper bound for adaptive worker scaling (default: 128).
-        /// 自适应 Worker 扩容的硬上限（默认 128）。
+        /// Hard upper bound for adaptive worker scaling (default: 64, hard ceiling: 64).
+        /// 自适应 Worker 扩容的硬上限（默认 64，全局硬上限 64）。
         /// </summary>
-        public int MaxAdaptiveWorkers { get; set; } = 128;
+        public int MaxAdaptiveWorkers { get; set; } = DownloadOption.MaxSupportedConcurrency;
 
         /// <summary>
         /// Configured worker count threshold at or above which low-cap slow-start is applied before adaptive probing (default: 16).
@@ -391,6 +453,8 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// </summary>
         public DownloadSettings Clone() => new()
         {
+            Strategy = Strategy,
+            AutoMaxConcurrencyCap = AutoMaxConcurrencyCap,
             MaxDegreeOfParallelism = MaxDegreeOfParallelism,
             EnableAdaptiveWorkers = EnableAdaptiveWorkers,
             MaxAdaptiveWorkers = MaxAdaptiveWorkers,
@@ -431,6 +495,24 @@ namespace SuperDownload.ConsoleApp.Configuration
                 ? new Dictionary<string, string>(CustomHeaders, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             AllowInsecureTls = AllowInsecureTls
+        };
+    }
+
+    /// <summary>
+    /// Developer-only configuration toggles in JSONC.
+    /// 开发者选项配置子模块（在 JSONC 中配置）。
+    /// </summary>
+    public sealed class DeveloperSettings
+    {
+        /// <summary>
+        /// Enables manual selection of download aggressiveness strategy in UI and configuration (default: false).
+        /// 是否打开手动控制下载激进程度策略（默认 false：完全自动调度，不在界面暴露策略选择项）。
+        /// </summary>
+        public bool ManualStrategyControl { get; set; } = false;
+
+        public DeveloperSettings Clone() => new()
+        {
+            ManualStrategyControl = ManualStrategyControl
         };
     }
 }

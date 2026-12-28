@@ -252,6 +252,7 @@ public partial class Program
         List<string> compatibleMirrors = [];
         ExpectedHashInfo? manualExpectedHash = null;
         ExpectedHashInfo? activeExpectedHash = info.ExpectedHash;
+        HttpHeadRequestItem? lastResumeProbe = null;
 
         if (isInteractive)
         {
@@ -262,6 +263,7 @@ public partial class Program
 
                 HttpHeadRequestItem liveProbe = await ProbeUrlAsync(info.Url, effectiveSettings);
                 HttpHeadRequestItem resumeProbe = BuildResumeConfirmProbe(info, liveProbe);
+                lastResumeProbe = resumeProbe;
 
                 if (resumeProbe.IsSuccess && activeMirrors.Count > 0)
                 {
@@ -330,7 +332,7 @@ public partial class Program
         SessionFlowOutcome outcome = await RunDownloadSessionAsync(
             prepareTaskAsync: async (service, ct) =>
             {
-                DownloadTask restored = await service.PrepareResumeTaskAsync(info.CheckpointFilePath, ct);
+                DownloadTask restored = await service.PrepareResumeTaskAsync(info.CheckpointFilePath, lastResumeProbe, ct);
 
                 if (compatibleMirrors.Count > 0)
                 {
@@ -419,6 +421,8 @@ public partial class Program
             DetectedExpectedHash = info.ExpectedHash ?? liveProbe.DetectedExpectedHash,
             DetectedMirrorUrls = liveProbe.DetectedMirrorUrls,
             RemoteIp = liveProbe.RemoteIp,
+            ProbeRttMs = liveProbe.ProbeRttMs,
+            ProbeTtfbMs = liveProbe.ProbeTtfbMs,
             ServerLocation = liveProbe.ServerLocation,
             IsSuccess = true,
             HttpStatusCode = liveProbe.HttpStatusCode,
@@ -541,7 +545,8 @@ public partial class Program
             confirmResult.ProxyModeOverride != null ||
             confirmResult.ProxyUrlOverride != null ||
             confirmResult.AllowInsecureTlsOverride.HasValue ||
-            confirmResult.CustomHeadersOverride != null;
+            confirmResult.CustomHeadersOverride != null ||
+            confirmResult.StrategyOverride != null;
 
         if (!hasAnyOverride)
         {
@@ -559,6 +564,11 @@ public partial class Program
         else if (confirmResult.ProxyUrlOverride != null)
         {
             effective.Download.ProxyUrl = confirmResult.ProxyUrlOverride;
+        }
+
+        if (confirmResult.StrategyOverride != null)
+        {
+            effective.Download.Strategy = confirmResult.StrategyOverride;
         }
 
         if (confirmResult.AllowInsecureTlsOverride.HasValue)
@@ -609,7 +619,14 @@ public partial class Program
         }
 
         DownloadOption option = settings.ToDownloadOption();
-        var strategy = new AdaptiveMicroChunkingStrategy(option.MinChunkSize, option.MaxChunkSize);
+        DownloadStrategy effectiveStrat = DownloadStrategySelector.SelectInitialStrategy(probe, option).EffectiveStrategy;
+        long effectiveMaxChunkSize = effectiveStrat == DownloadStrategy.Custom
+            ? option.MaxChunkSize
+            : DownloadOption.ForStrategy(effectiveStrat).MaxChunkSize;
+        var strategy = new AdaptiveMicroChunkingStrategy(
+            option.MinChunkSize,
+            Math.Max(option.MinChunkSize, effectiveMaxChunkSize),
+            effectiveStrat);
         return strategy.CreateChunksList(probe.ContentLength.Value).Count;
     }
 

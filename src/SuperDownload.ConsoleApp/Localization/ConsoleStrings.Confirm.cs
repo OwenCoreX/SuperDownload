@@ -22,7 +22,96 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfirmLabelResumeProgress => T("Resume Progress", "续传进度", "續傳進度");
         public string ConfirmLabelSaveDir => T("Save Directory", "保存目录", "儲存目錄");
         public string ConfirmLabelProxyMode => T("Proxy Mode", "代理模式", "代理模式");
+        public string ConfirmLabelStrategy => T("Strategy", "下载策略", "下載策略");
+        public string ConfirmBarStrategy => T("Strategy", "策略", "策略");
+        public string ConfirmStrategyResumeNote => T(
+            "Resume: strategy only changes runtime concurrency/retry; existing chunks stay unchanged",
+            "断点续传：策略仅影响运行时并发/重试参数，已有分块结构保持不变",
+            "斷點續傳：策略僅影響執行時並發/重試參數，既有分塊結構保持不變");
         public string ConfirmLabelHttpStatus => T("HTTP Status", "HTTP 状态", "HTTP 狀態");
+
+        public string ConfirmStrategyShortName(string strategyKey) => strategyKey switch
+        {
+            "auto" => T("Auto", "自动", "自動"),
+            "ultra-conservative" => T("Ultra-Conservative", "特别保守", "特別保守"),
+            "aggressive" => T("Aggressive", "激进", "激進"),
+            "ultra-aggressive" => T("Ultra-Aggressive", "特别激进", "特別激進"),
+            "custom" => T("Custom", "自定义", "自訂"),
+            _ => T("Conservative", "保守", "保守")
+        };
+
+        public string ConfirmStrategyDescription(string strategyKey) => strategyKey switch
+        {
+            "auto" => T(
+                "Auto (RTT/TTFB pre-flight + runtime adaptive)",
+                "自动（基于 RTT/TTFB 静态预判 + 运行时自适应）",
+                "自動（基於 RTT/TTFB 靜態預判 + 執行時自適應）"),
+            "ultra-conservative" => T(
+                "Ultra-Conservative (1-4 threads, >=10MB chunks, no steal/hedge, 25s timeout)",
+                "特别保守（1~4线程, 大块≥10MB, 禁用窃取/对冲, 25s超时, 高容错重试）",
+                "特別保守（1~4執行緒, 大塊≥10MB, 停用竊取/對沖, 25s逾時, 高容錯重試）"),
+            "aggressive" => T(
+                "Aggressive (12-16 threads, 2-4MB chunks, active steal/hedge, 8s timeout)",
+                "激进（12~16线程, 2~4MB分块, 积极窃取/对冲, 8s超时, 适合低延迟高带宽链路）",
+                "激進（12~16執行緒, 2~4MB分塊, 積極竊取/對沖, 8s逾時, 適合低延遲高頻寬鏈路）"),
+            "ultra-aggressive" => T(
+                "Ultra-Aggressive (24-32+ threads, cap 64, <=16MB chunks, tail-guarded hedge, 6s timeout)",
+                "特别激进（24~32+线程, 上限64, 细粒度分块, 尾段保护对冲, 6s超时, 适合回环/局域网高速链路）",
+                "特別激進（24~32+執行緒, 上限64, 細粒度分塊, 尾段保護對沖, 6s逾時, 適合迴環/區域網路高速鏈路）"),
+            "custom" => T(
+                "Custom (Use fine-grained download.* parameters from JSONC without preset overrides)",
+                "自定义（直接使用 JSONC 中的 download.* 细粒度参数，不应用预设模板）",
+                "自訂（直接使用 JSONC 中的 download.* 細粒度參數，不套用預設範本）"),
+            _ => T(
+                "Conservative (4-8 threads, 4-8MB chunks, tail-only steal/hedge, 14s timeout)",
+                "保守（4~8线程, 4~8MB分块, 仅尾段窃取/对冲, 14s超时, 稳定优先）",
+                "保守（4~8執行緒, 4~8MB分塊, 僅尾段竊取/對沖, 14s逾時, 穩定優先）")
+        };
+
+        public string ConfirmStrategySelectionReason(Core.Engine.StrategySelectionResult selection)
+        {
+            string metric = string.IsNullOrWhiteSpace(selection.MetricLabel) ? "RTT" : selection.MetricLabel;
+            string latency = selection.EffectiveLatencyMs is double ms && double.IsFinite(ms) && ms > 0
+                ? $"{ms:F0}ms"
+                : "n/a";
+
+            return selection.Rule switch
+            {
+                Core.Engine.StrategySelectionRule.Manual => T(
+                    $"Manual preset ({selection.EffectiveStrategy})",
+                    $"手动预设（{selection.EffectiveStrategy}）",
+                    $"手動預設（{selection.EffectiveStrategy}）"),
+                Core.Engine.StrategySelectionRule.RangeUnsupported => T(
+                    "Range unsupported",
+                    "不支持分块续传",
+                    "不支援分塊續傳"),
+                Core.Engine.StrategySelectionRule.SmallFile => T(
+                    "Small file (< 10 MB)",
+                    "小文件 (< 10 MB)",
+                    "小檔案 (< 10 MB)"),
+                Core.Engine.StrategySelectionRule.MissingLatencyFallback => T(
+                    "Latency unavailable; neutral fallback",
+                    "探测延迟缺失，中性保守起步",
+                    "探測延遲缺失，中性保守起步"),
+                Core.Engine.StrategySelectionRule.PrivateLanUltraLowLatency => T(
+                    $"LAN/Loopback, {metric} {latency} (<= 15ms), >= 50 MB",
+                    $"局域网/回环，{metric} {latency} (≤ 15ms) 且大文件 ≥ 50 MB",
+                    $"區域網路/迴環，{metric} {latency} (≤ 15ms) 且大檔案 ≥ 50 MB"),
+                Core.Engine.StrategySelectionRule.LowLatencyLargeFile => T(
+                    $"{metric} {latency} (<= 80ms), >= 50 MB",
+                    $"{metric} {latency} (≤ 80ms) 且大文件 ≥ 50 MB",
+                    $"{metric} {latency} (≤ 80ms) 且大檔案 ≥ 50 MB"),
+                Core.Engine.StrategySelectionRule.MediumLatency => T(
+                    $"{metric} {latency}",
+                    $"{metric} {latency}，稳健起步",
+                    $"{metric} {latency}，穩健起步"),
+                Core.Engine.StrategySelectionRule.HighLatency => T(
+                    $"{metric} {latency} (> 200ms)",
+                    $"{metric} {latency} (> 200ms)",
+                    $"{metric} {latency} (> 200ms)"),
+                _ => selection.FormatDiagnosticReason()
+            };
+        }
 
         public string ConfirmExpandHint => T("[E Expand]", "[E 展开]", "[E 展開]");
         public string ConfirmCollapseHint => T("[E Collapse]", "[E 收起]", "[E 收合]");

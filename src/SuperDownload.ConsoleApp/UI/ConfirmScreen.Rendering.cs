@@ -249,6 +249,10 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 failItems.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+                if (state.AllowManualStrategy)
+                {
+                    failItems.Add(new HtopItem("F7", strings.ConfirmBarStrategy, "strategy", Enabled: true));
+                }
                 if (!readOnlySaveDirectory)
                 {
                     failItems.Add(new HtopItem("F4", strings.ConfirmBarSaveDir, "edit_save_dir", Enabled: true));
@@ -274,6 +278,10 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             items.Add(new HtopItem("F3", strings.ConfirmBarProxy, "proxy", Enabled: true));
+            if (state.AllowManualStrategy)
+            {
+                items.Add(new HtopItem("F7", strings.ConfirmBarStrategy, "strategy", Enabled: true));
+            }
             if (!readOnlySaveDirectory)
             {
                 items.Add(new HtopItem("F4", strings.ConfirmBarSaveDir, "edit_save_dir", Enabled: true));
@@ -503,10 +511,23 @@ namespace SuperDownload.ConsoleApp.UI
             }
             else
             {
+                int effectiveChunks = estimatedChunkCount;
+                if ((state.StrategyChanged || state.ProxyChanged) && probe.ContentLength is > 0)
+                {
+                    DownloadOption opt = BuildPreviewOptionForConfirm(state);
+                    DownloadStrategy effectiveStrat = Core.Engine.DownloadStrategySelector.SelectInitialStrategy(probe, opt).EffectiveStrategy;
+                    long minChunk = state.CustomMinChunkSize >= 4096 ? state.CustomMinChunkSize : opt.MinChunkSize;
+                    long maxChunk = effectiveStrat == DownloadStrategy.Custom
+                        ? Math.Max(minChunk, state.CustomMaxChunkSize)
+                        : Math.Max(minChunk, DownloadOption.ForStrategy(effectiveStrat).MaxChunkSize);
+                    effectiveChunks = new Core.Chunking.AdaptiveMicroChunkingStrategy(minChunk, maxChunk, effectiveStrat)
+                        .CreateChunksList(probe.ContentLength.Value).Count;
+                }
+
                 AddSimpleField(
                     lines,
                     strings.ConfirmLabelRangeSupport,
-                    probe.SupportsRange ? strings.ConfirmRangeSupported(estimatedChunkCount) : strings.ConfirmRangeNotSupported,
+                    probe.SupportsRange ? strings.ConfirmRangeSupported(effectiveChunks) : strings.ConfirmRangeNotSupported,
                     labelColWidth,
                     valueWidth,
                     probe.SupportsRange ? UIColors.Green : UIColors.Red,
@@ -570,6 +591,45 @@ namespace SuperDownload.ConsoleApp.UI
                     new(" ✎", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
                 };
                 lines.Add(proxySegs);
+            }
+
+            // Strategy Preset (interactive cycle with F7 or click, developer option only)
+            if (state.AllowManualStrategy)
+            {
+                state.StrategyContentLineIndex = lines.Count;
+                string strategyDesc;
+                if (string.Equals(state.CurrentStrategy, "auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    DownloadOption previewOpt = BuildPreviewOptionForConfirm(state);
+                    Core.Engine.StrategySelectionResult selection = Core.Engine.DownloadStrategySelector.SelectInitialStrategy(probe, previewOpt);
+                    string effectiveKey = ConsoleAppSettings.StrategyToKey(selection.EffectiveStrategy);
+                    string reason = strings.ConfirmStrategySelectionReason(selection);
+                    strategyDesc = $"Auto({strings.ConfirmStrategyShortName(effectiveKey)}) · {reason}";
+                }
+                else
+                {
+                    strategyDesc = strings.ConfirmStrategyDescription(state.CurrentStrategy);
+                }
+
+                lines.Add(
+                [
+                    MakeLabel(strings.ConfirmLabelStrategy, labelColWidth),
+                    new ColoredSegment(TextWidth.Ellipsize(strategyDesc, Math.Max(8, valueWidth - 3)), Fg: state.StrategyChanged ? UIColors.Cyan : UIColors.Yellow, Bold: state.StrategyChanged, FallbackFg: state.StrategyChanged ? ConsoleColor.Cyan : ConsoleColor.Yellow),
+                    new ColoredSegment(" ✎", Fg: UIColors.Yellow, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                ]);
+
+                if (resumeProgressPercent.HasValue)
+                {
+                    lines.Add(
+                    [
+                        new ColoredSegment(new string(' ', labelColWidth), Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment(TextWidth.Ellipsize(strings.ConfirmStrategyResumeNote, valueWidth), Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)
+                    ]);
+                }
+            }
+            else
+            {
+                state.StrategyContentLineIndex = -1;
             }
 
             // HTTP Status (with localized explanation)
@@ -723,6 +783,22 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             return lines;
+        }
+
+        private static DownloadOption BuildPreviewOptionForConfirm(RenderState state)
+        {
+            ProxyMode proxyMode = state.CurrentProxyMode?.Trim().ToLowerInvariant() switch
+            {
+                "direct" => ProxyMode.Direct,
+                "custom" => ProxyMode.Custom,
+                _ => ProxyMode.System
+            };
+
+            return new DownloadOption
+            {
+                Strategy = ConsoleAppSettings.ParseStrategy(state.CurrentStrategy),
+                ProxyMode = proxyMode
+            };
         }
 
         private static IReadOnlyList<ColoredSegment> BuildInlineEditorRow(

@@ -36,7 +36,8 @@ namespace SuperDownload.ConsoleApp.UI
         IReadOnlyList<string>? MirrorUrlsOverride = null,
         Dictionary<string, string>? CustomHeadersOverride = null,
         ExpectedHashInfo? ExpectedHashOverride = null,
-        string? SaveDirectoryOverride = null);
+        string? SaveDirectoryOverride = null,
+        string? StrategyOverride = null);
 
     /// <summary>
     /// Interactive htop-style pre-download confirmation screen with inline filename editing,
@@ -64,6 +65,12 @@ namespace SuperDownload.ConsoleApp.UI
             public string CurrentProxyUrl { get; set; } = string.Empty;
             public string PreviousProxyModeBeforeEdit { get; set; } = "system";
             public bool ProxyChanged { get; set; }
+            public bool AllowManualStrategy { get; set; }
+            public string CurrentStrategy { get; set; } = "auto";
+            public bool StrategyChanged { get; set; }
+            public int StrategyContentLineIndex { get; set; } = -1;
+            public long CustomMinChunkSize { get; init; }
+            public long CustomMaxChunkSize { get; init; }
             public bool Expanded { get; set; }
             public bool IsEditingFileName { get; set; }
             public bool IsEditingSaveDirectory { get; set; }
@@ -166,6 +173,16 @@ namespace SuperDownload.ConsoleApp.UI
                 CurrentProxyMode = initialProxyMode,
                 CurrentProxyUrl = initialProxyUrl,
                 PreviousProxyModeBeforeEdit = initialProxyMode,
+                AllowManualStrategy = settings.Developer?.ManualStrategyControl ?? false,
+                CurrentStrategy = (settings.Developer?.ManualStrategyControl ?? false)
+                    ? ConsoleAppSettings.NormalizeStrategyKey(settings.Download?.Strategy)
+                    : "auto",
+                CustomMinChunkSize = settings.Download?.MinChunkSize >= 4096
+                    ? settings.Download.MinChunkSize
+                    : new DownloadOption().MinChunkSize,
+                CustomMaxChunkSize = settings.Download?.MaxChunkSize >= 4096
+                    ? settings.Download.MaxChunkSize
+                    : new DownloadOption().MaxChunkSize,
                 CurrentMirrors = initialMirrors != null ? [.. initialMirrors] : [],
                 CompatibleMirrorCount = Math.Max(0, compatibleMirrorCount),
                 CurrentHeaders = initialHeaders,
@@ -367,6 +384,20 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     state.StatusMessage = null;
                     CycleOrEditProxyMode(state, editIfAlreadyCustom: true);
+                    return null;
+                }
+            }
+
+            // Clicking on the strategy row cycles strategies (only when developer manual control is enabled)
+            if (state.AllowManualStrategy && state.StrategyContentLineIndex >= 0)
+            {
+                int strategyScreenRow = state.ContentStartRow + (state.StrategyContentLineIndex - state.ScrollOffset);
+                if (click.Y == strategyScreenRow &&
+                    click.Y >= state.ContentStartRow &&
+                    click.Y < state.ContentStartRow + state.ContentViewportRows)
+                {
+                    state.StatusMessage = null;
+                    CycleStrategy(state);
                 }
             }
 
@@ -556,6 +587,14 @@ namespace SuperDownload.ConsoleApp.UI
                     EnterDetailsView(state);
                     return null;
 
+                case ConsoleKey.F7:
+                    if (state.AllowManualStrategy)
+                    {
+                        state.StatusMessage = null;
+                        CycleStrategy(state);
+                    }
+                    return null;
+
                 case ConsoleKey.D:
                     OpenFolderInShell(state.CurrentSaveDirectory, strings, state);
                     return null;
@@ -618,6 +657,14 @@ namespace SuperDownload.ConsoleApp.UI
                 case "proxy":
                     state.StatusMessage = null;
                     CycleOrEditProxyMode(state, editIfAlreadyCustom: false);
+                    return null;
+
+                case "strategy":
+                    if (state.AllowManualStrategy)
+                    {
+                        state.StatusMessage = null;
+                        CycleStrategy(state);
+                    }
                     return null;
 
                 case "edit_save_dir":
@@ -731,6 +778,7 @@ namespace SuperDownload.ConsoleApp.UI
             string? saveDirectoryOverride = state.SaveDirectoryChanged && !string.IsNullOrWhiteSpace(state.CurrentSaveDirectory)
                 ? state.CurrentSaveDirectory
                 : null;
+            string? strategyOverride = state.AllowManualStrategy && state.StrategyChanged ? state.CurrentStrategy : null;
 
             return new ConfirmResult(
                 Action: action,
@@ -741,7 +789,27 @@ namespace SuperDownload.ConsoleApp.UI
                 MirrorUrlsOverride: mirrorsOverride,
                 CustomHeadersOverride: headersOverride,
                 ExpectedHashOverride: expectedHashOverride,
-                SaveDirectoryOverride: saveDirectoryOverride);
+                SaveDirectoryOverride: saveDirectoryOverride,
+                StrategyOverride: strategyOverride);
+        }
+
+        private static void CycleStrategy(RenderState state)
+        {
+            if (!state.AllowManualStrategy)
+            {
+                return;
+            }
+
+            state.CurrentStrategy = state.CurrentStrategy switch
+            {
+                "auto" => "ultra-conservative",
+                "ultra-conservative" => "conservative",
+                "conservative" => "aggressive",
+                "aggressive" => "ultra-aggressive",
+                "ultra-aggressive" => "custom",
+                _ => "auto"
+            };
+            state.StrategyChanged = true;
         }
 
     }

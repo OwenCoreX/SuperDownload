@@ -11,9 +11,61 @@ namespace SuperDownload.ConsoleApp.UI
 {
     public static partial class SettingsEditorScreen
     {
-        private static List<SettingEntry> BuildEntries()
+        private static readonly HashSet<string> DeveloperStrategyEntryKeys = new(StringComparer.Ordinal)
         {
-            return
+            "strategy",
+            "maxDegreeOfParallelism",
+            "enableAdaptiveWorkers",
+            "maxAdaptiveWorkers",
+            "maxConsecutiveRetries",
+            "maxRetryDelaySeconds",
+            "enableWorkStealing",
+            "minStealChunkSize",
+            "chunkReadTimeoutSeconds",
+            "minChunkSpeedBytesPerSecond",
+            "enableHedgedRequests",
+            "hedgeTriggerDelaySeconds",
+            "maxHedgedCopiesPerChunk"
+        };
+
+        private static List<SettingEntry> BuildStandardEntries()
+        {
+            List<SettingEntry> entries = BuildAllDownloadAndRootEntries();
+            entries.RemoveAll(e => DeveloperStrategyEntryKeys.Contains(e.Key));
+            return entries;
+        }
+
+        private static List<SettingEntry> BuildDeveloperEntries(bool includeStrategyControls)
+        {
+            var entries = new List<SettingEntry>
+            {
+                MakeBoolEntry(
+                    "manualStrategyControl", 2,
+                    "Enable manual control over download aggressiveness strategy in UI and configuration (default: false).",
+                    "是否打开手动控制下载激进程度策略（默认 false：由引擎全自动调度，不在界面暴露策略选择项）。",
+                    s => s.Developer.ManualStrategyControl,
+                    (s, v) => s.Developer.ManualStrategyControl = v,
+                    sectionName: "developer")
+            };
+
+            if (includeStrategyControls)
+            {
+                List<SettingEntry> all = BuildAllDownloadAndRootEntries();
+                foreach (SettingEntry entry in all)
+                {
+                    if (DeveloperStrategyEntryKeys.Contains(entry.Key))
+                    {
+                        entries.Add(entry);
+                    }
+                }
+            }
+
+            return entries;
+        }
+
+        private static List<SettingEntry> BuildAllDownloadAndRootEntries()
+        {
+            List<SettingEntry> entries =
             [
                 // Root settings
                 MakeEnumEntry(
@@ -41,22 +93,11 @@ namespace SuperDownload.ConsoleApp.UI
                     s => s.SaveDownloadLog, (s, v) => s.SaveDownloadLog = v),
 
                 MakeEnumEntry(
-                    "performanceBarStyle", 1, ["htop", "text"],
-                    "System performance bar style during downloads (\"htop\", \"text\").",
-                    "下载期间顶部系统性能栏风格（\"htop\" 仪表条、\"text\" 紧凑文本）。",
-                    s => s.PerformanceBarStyle, (s, v) => s.PerformanceBarStyle = v),
-
-                MakeEnumEntry(
-                    "telemetryMode", 1, ["geek", "compact"],
-                    "Session telemetry footer display mode (\"geek\" 4-category detailed, \"compact\" classic 2-row).",
-                    "下载会话底部遥测面板模式（\"geek\" 四类极客详情、\"compact\" 经典双行紧凑）。",
-                    s => s.TelemetryMode, (s, v) => s.TelemetryMode = v),
-
-                MakeEnumEntry(
-                    "summaryLayout", 1, ["dual", "classic"],
-                    "Post-download summary layout style (\"dual\", \"classic\").",
-                    "下载完成后总结界面的排版布局（\"dual\" 双栏、\"classic\" 经典单栏）。",
-                    s => s.SummaryLayout, (s, v) => s.SummaryLayout = v),
+                    "telemetryMode", 1, ["detail", "simple"],
+                    "Session telemetry footer display mode (\"detail\" 4-category detailed, \"simple\" 2-row simple).",
+                    "下载会话底部遥测面板模式（\"detail\" 四类详细遥测、\"simple\" 简洁双行模式）。",
+                    s => ConsoleAppSettings.NormalizeTelemetryMode(s.TelemetryMode),
+                    (s, v) => s.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(v)),
 
                 new SettingEntry
                 {
@@ -145,6 +186,22 @@ namespace SuperDownload.ConsoleApp.UI
 
                 // Nested download.* settings
                 MakeIntEntry(
+                    "autoMaxConcurrencyCap", 2, 0,
+                    "Maximum concurrency ceiling (0 = auto, max 64).",
+                    "最大并发上限（0 = 自动，最高 64）。",
+                    s => s.Download.AutoMaxConcurrencyCap,
+                    (s, v) => s.Download.AutoMaxConcurrencyCap = v > 0
+                        ? Math.Clamp(v, 1, Core.Models.DownloadOption.MaxSupportedConcurrency)
+                        : 0),
+
+                MakeEnumEntry(
+                    "strategy", 2, ["auto", "ultra-conservative", "conservative", "aggressive", "ultra-aggressive", "custom"],
+                    "Preset download strategy (\"auto\", \"ultra-conservative\", \"conservative\", \"aggressive\", \"ultra-aggressive\", \"custom\").",
+                    "预设下载策略（\"auto\" 自动、\"ultra-conservative\" 特别保守、\"conservative\" 保守、\"aggressive\" 激进、\"ultra-aggressive\" 特别激进、\"custom\" 自定义）。",
+                    s => ConsoleAppSettings.NormalizeStrategyKey(s.Download.Strategy),
+                    (s, v) => s.Download.Strategy = v),
+
+                MakeIntEntry(
                     "maxDegreeOfParallelism", 2, 1,
                     "Maximum concurrent workers (recommended: 16-32, suggested cap: 64).",
                     "最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64）。",
@@ -158,9 +215,10 @@ namespace SuperDownload.ConsoleApp.UI
 
                 MakeIntEntry(
                     "maxAdaptiveWorkers", 2, 1,
-                    "Hard upper cap for adaptive worker scaling (default: 128).",
-                    "自适应 Worker 扩容的硬上限（默认 128）。",
-                    s => s.Download.MaxAdaptiveWorkers, (s, v) => s.Download.MaxAdaptiveWorkers = v),
+                    "Hard upper cap for adaptive worker scaling (default: 64, max: 64).",
+                    "自适应 Worker 扩容的硬上限（默认 64，最高 64）。",
+                    s => s.Download.MaxAdaptiveWorkers,
+                    (s, v) => s.Download.MaxAdaptiveWorkers = Math.Clamp(v, 1, Core.Models.DownloadOption.MaxSupportedConcurrency)),
 
                 MakeIntEntry(
                     "slowStartWorkerThreshold", 2, 1,
@@ -348,6 +406,8 @@ namespace SuperDownload.ConsoleApp.UI
                     "可选的默认 HTTP Authorization 认证头（如 \"Bearer <token>\"；留空或 null 表示不设置）。",
                     s => s.Download.Authorization, (s, v) => s.Download.Authorization = v)
             ];
+
+            return entries;
         }
 
         private static SettingEntry MakeBoolEntry(
@@ -356,10 +416,12 @@ namespace SuperDownload.ConsoleApp.UI
             string en,
             string zh,
             Func<ConsoleAppSettings, bool> getter,
-            Action<ConsoleAppSettings, bool> setter) => new()
+            Action<ConsoleAppSettings, bool> setter,
+            string? sectionName = null) => new()
             {
                 Key = key,
                 IndentLevel = indent,
+                SectionName = sectionName ?? (indent == 2 ? "download" : null),
                 Kind = SettingKind.Bool,
                 EnComment = en,
                 ZhComment = zh,

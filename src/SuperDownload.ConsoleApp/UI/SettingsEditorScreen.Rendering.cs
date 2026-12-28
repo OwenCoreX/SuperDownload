@@ -17,9 +17,12 @@ namespace SuperDownload.ConsoleApp.UI
             state.WindowWidth = width;
 
             // 1. Top title bar
-            string title = state.IsDirty
-                ? $"{strings.SettingsEditorTitle} {strings.SettingsEditorModifiedTag}"
+            string baseTitle = state.InDeveloperView
+                ? strings.SettingsEditorDeveloperTitle
                 : strings.SettingsEditorTitle;
+            string title = state.IsDirty
+                ? $"{baseTitle} {strings.SettingsEditorModifiedTag}"
+                : baseTitle;
             AnsiWriter.WriteAt(0, 0, HtopBar.Title(title, width), width, padRight: true);
 
             // 2. Bottom htop bar
@@ -183,6 +186,11 @@ namespace SuperDownload.ConsoleApp.UI
                 items.Add(new HtopItem("F2", strings.SettingsEditorBarBrowseFolder, "browse_folder", Enabled: true));
             }
 
+            items.Add(new HtopItem(
+                "D",
+                state.InDeveloperView ? strings.SettingsEditorBarStandardSettings : strings.SettingsEditorBarDeveloperOptions,
+                "toggle_developer",
+                Enabled: true));
             items.Add(new HtopItem("Ctrl+S", strings.SettingsEditorBarSave, "save", Enabled: true));
             items.Add(new HtopItem("R", strings.SettingsEditorBarReset, "reset", Enabled: true));
             items.Add(new HtopItem("Esc", strings.SettingsEditorBarBack, "back", Enabled: true));
@@ -223,34 +231,57 @@ namespace SuperDownload.ConsoleApp.UI
             // Opening brace "{"
             AddRawLine(-1, false, [new ColoredSegment("{", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)]);
 
-            bool openedDownloadBlock = false;
-            int lastRootIndex = entries.FindLastIndex(e => e.IndentLevel == 1);
-            int lastDownloadIndex = entries.FindLastIndex(e => e.IndentLevel == 2);
-
+            string? currentSection = null;
             for (int i = 0; i < entries.Count; i++)
             {
                 SettingEntry entry = entries[i];
+                string? entrySection = entry.SectionName ?? (entry.IndentLevel == 2 ? "download" : null);
+                string? nextSection = i + 1 < entries.Count
+                    ? (entries[i + 1].SectionName ?? (entries[i + 1].IndentLevel == 2 ? "download" : null))
+                    : null;
 
-                if (entry.IndentLevel == 2 && !openedDownloadBlock)
+                if (!string.Equals(entrySection, currentSection, StringComparison.Ordinal))
                 {
-                    openedDownloadBlock = true;
-                    AddRawLine(-1, false, Array.Empty<ColoredSegment>());
+                    if (currentSection != null)
+                    {
+                        bool hasFollowingSection = entrySection != null;
+                        AddRawLine(-1, false,
+                        [
+                            new ColoredSegment("  "),
+                            new ColoredSegment("}", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow),
+                            new ColoredSegment(hasFollowingSection ? "," : string.Empty, Fg: VsPunctuation, FallbackFg: ConsoleColor.Gray)
+                        ]);
+                    }
 
-                    string sectionComment = strings.IsZhCn
-                        ? "  // 映射到 DownloadOption 的下载引擎选项"
-                        : "  // Download engine options mapped to DownloadOption";
-                    AddRawLine(-1, true, [new ColoredSegment(sectionComment, Fg: VsComment, FallbackFg: ConsoleColor.DarkGreen)]);
+                    if (entrySection != null)
+                    {
+                        if (i > 0)
+                        {
+                            AddRawLine(-1, false, Array.Empty<ColoredSegment>());
+                        }
 
-                    AddRawLine(-1, false,
-                    [
-                        new ColoredSegment("  "),
-                        new ColoredSegment("\"download\"", Fg: VsKey, FallbackFg: ConsoleColor.Cyan),
-                        new ColoredSegment(": ", Fg: VsPunctuation, FallbackFg: ConsoleColor.Gray),
-                        new ColoredSegment("{", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)
-                    ]);
+                        string sectionComment = entrySection == "developer"
+                            ? (strings.IsZh
+                                ? "  // 开发者选项（高级调试与手动引擎参数控制）"
+                                : "  // Developer options (advanced diagnostics and manual engine overrides)")
+                            : (strings.IsZh
+                                ? "  // 映射到 DownloadOption 的下载引擎选项"
+                                : "  // Download engine options mapped to DownloadOption");
+                        AddRawLine(-1, true, [new ColoredSegment(sectionComment, Fg: VsComment, FallbackFg: ConsoleColor.DarkGreen)]);
+
+                        AddRawLine(-1, false,
+                        [
+                            new ColoredSegment("  "),
+                            new ColoredSegment($"\"{entrySection}\"", Fg: VsKey, FallbackFg: ConsoleColor.Cyan),
+                            new ColoredSegment(": ", Fg: VsPunctuation, FallbackFg: ConsoleColor.Gray),
+                            new ColoredSegment("{", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                        ]);
+                    }
+
+                    currentSection = entrySection;
                 }
 
-                string indent = entry.IndentLevel == 1 ? "  " : "    ";
+                string indent = entrySection == null ? "  " : "    ";
                 bool isSelected = i == state.SelectedEntryIndex;
                 Rgb? rowBg = isSelected ? (state.IsEditing ? VsEditBg : VsSelectedBg) : null;
 
@@ -266,9 +297,10 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 // Key-Value line
-                bool hasTrailingComma = entry.IndentLevel == 1
-                    ? true // "download" object follows root entries
-                    : i < lastDownloadIndex;
+                bool isLastInSection = !string.Equals(nextSection, entrySection, StringComparison.Ordinal);
+                bool hasTrailingComma = entrySection == null
+                    ? i + 1 < entries.Count
+                    : !isLastInSection;
 
                 var kvSegs = new List<ColoredSegment>
                 {
@@ -308,13 +340,13 @@ namespace SuperDownload.ConsoleApp.UI
 
                 AddRawLine(i, false, kvSegs, rowBg, activeNum: isSelected);
 
-                if (i != lastRootIndex && i != lastDownloadIndex)
+                if (!isLastInSection)
                 {
                     AddRawLine(-1, false, Array.Empty<ColoredSegment>());
                 }
             }
 
-            if (openedDownloadBlock)
+            if (currentSection != null)
             {
                 AddRawLine(-1, false,
                 [

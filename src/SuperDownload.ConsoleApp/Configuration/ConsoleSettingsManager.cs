@@ -83,6 +83,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                 }
 
                 loaded.Download ??= new DownloadSettings();
+                loaded.Developer ??= new DeveloperSettings();
                 loaded.Download.CustomHeaders = loaded.Download.CustomHeaders != null
                     ? new Dictionary<string, string>(loaded.Download.CustomHeaders, StringComparer.OrdinalIgnoreCase)
                     : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -91,10 +92,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                 {
                     loaded.ServerHashVerifyMode = "always";
                 }
-                if (string.IsNullOrWhiteSpace(loaded.TelemetryMode))
-                {
-                    loaded.TelemetryMode = "geek";
-                }
+                loaded.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(loaded.TelemetryMode);
                 loaded.TaskbarColor = UI.UIColors.NormalizeHexRgb(loaded.TaskbarColor);
                 UI.UIColors.ApplyTaskbarColor(loaded.TaskbarColor);
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
@@ -118,16 +116,14 @@ namespace SuperDownload.ConsoleApp.Configuration
         {
             ArgumentNullException.ThrowIfNull(settings);
             settings.Download ??= new DownloadSettings();
+            settings.Developer ??= new DeveloperSettings();
             settings.Download.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             settings.HashAlgorithms ??= ["SHA256"];
             if (string.IsNullOrWhiteSpace(settings.ServerHashVerifyMode))
             {
                 settings.ServerHashVerifyMode = "always";
             }
-            if (string.IsNullOrWhiteSpace(settings.TelemetryMode))
-            {
-                settings.TelemetryMode = "geek";
-            }
+            settings.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(settings.TelemetryMode);
             settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
             UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
 
@@ -216,6 +212,7 @@ namespace SuperDownload.ConsoleApp.Configuration
         private static string BuildJsoncTemplate(ConsoleAppSettings settings, DateTimeOffset createdAt, Guid configGuid)
         {
             var d = settings.Download;
+            var dev = settings.Developer ?? new DeveloperSettings();
             string createdAtText = createdAt.ToString("yyyy-MM-dd HH:mm:ss 'UTC'zzz", CultureInfo.InvariantCulture);
 
             string SerializeString(string? value) => JsonSerializer.Serialize(value);
@@ -245,17 +242,9 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // 是否将每个下载任务的日志保存至 ./Logs 目录（支持 IDE 彩色解析）。可选值：\"always\"（总是）、\"never\"（从不）。");
             sb.AppendLine($"  \"saveDownloadLog\": {SerializeString(settings.SaveDownloadLog)},");
             sb.AppendLine();
-            sb.AppendLine("  // System performance bar style during downloads. Supported values: \"htop\" (default native htop meters), \"text\" (compact purple-bg text).");
-            sb.AppendLine("  // 下载期间顶部系统性能栏风格。可选值：\"htop\"（默认，原生 htop 仪表条风格）、\"text\"（紫色背景紧凑文本风格）。");
-            sb.AppendLine($"  \"performanceBarStyle\": {SerializeString(settings.PerformanceBarStyle)},");
-            sb.AppendLine();
-            sb.AppendLine("  // Session telemetry footer display mode. Supported values: \"geek\" (default 4-category detailed telemetry), \"compact\" (classic 2-row footer).");
-            sb.AppendLine("  // 下载会话底部遥测面板模式。可选值：\"geek\"（默认，四类详细极客遥测）、\"compact\"（经典双行紧凑底部栏）。");
-            sb.AppendLine($"  \"telemetryMode\": {SerializeString(settings.TelemetryMode)},");
-            sb.AppendLine();
-            sb.AppendLine("  // Post-download summary layout style. Supported values: \"dual\" (default two-column view), \"classic\" (single-column view).");
-            sb.AppendLine("  // 下载完成后总结界面的排版布局。可选值：\"dual\"（默认，双栏布局）、\"classic\"（经典单栏布局）。");
-            sb.AppendLine($"  \"summaryLayout\": {SerializeString(settings.SummaryLayout)},");
+            sb.AppendLine("  // Session telemetry footer display mode. Supported values: \"detail\" (default 4-category detailed telemetry), \"simple\" (simple 2-row footer).");
+            sb.AppendLine("  // 下载会话底部遥测面板模式。可选值：\"detail\"（默认，四类详细遥测）、\"simple\"（简洁双行底部栏）。");
+            sb.AppendLine($"  \"telemetryMode\": {SerializeString(ConsoleAppSettings.NormalizeTelemetryMode(settings.TelemetryMode))},");
             sb.AppendLine();
             sb.AppendLine("  // Hash algorithms to compute upon download completion (empty array [] disables hashing).");
             sb.AppendLine("  // Supported values: \"MD5\", \"SHA1\", \"SHA256\", \"SHA384\", \"SHA512\", \"SHA3-256\", \"SHA3-384\", \"SHA3-512\", \"CRC32\", \"XxHash64\".");
@@ -278,6 +267,14 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");
             sb.AppendLine("  \"download\": {");
+            sb.AppendLine("    // Preset download strategy: \"auto\" (default: pre-flight + runtime adaptive), \"ultra-conservative\", \"conservative\", \"aggressive\", \"ultra-aggressive\".");
+            sb.AppendLine("    // 预设下载策略：\"auto\"（默认：起跑前静态预判+下载中动态升降档）、\"ultra-conservative\"（特别保守）、\"conservative\"（保守）、\"aggressive\"（激进）、\"ultra-aggressive\"（特别激进）。");
+            sb.AppendLine($"    \"strategy\": {SerializeString(ConsoleAppSettings.NormalizeStrategyKey(d.Strategy))},");
+            sb.AppendLine();
+            sb.AppendLine("    // Optional user-defined maximum concurrency ceiling (0 = auto / managed by strategy up to 64; 1..64 = hard ceiling).");
+            sb.AppendLine("    // 可选的最大并发上限（0 = 自动，由策略自动决定，最高 64；1..64 = 强制并发天花板）。");
+            sb.AppendLine($"    \"autoMaxConcurrencyCap\": {(d.AutoMaxConcurrencyCap > 0 ? Math.Clamp(d.AutoMaxConcurrencyCap, 1, Core.Models.DownloadOption.MaxSupportedConcurrency) : 0)},");
+            sb.AppendLine();
             sb.AppendLine("    // Maximum number of concurrent workers (recommended: 16-32, suggested cap: 64 to avoid server throttling).");
             sb.AppendLine("    // 最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64 以防被服务端限流封锁）。");
             sb.AppendLine($"    \"maxDegreeOfParallelism\": {d.MaxDegreeOfParallelism},");
@@ -286,9 +283,9 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 是否启用自适应 Worker 并发探测：当吞吐持续提升时自动递增并发，遇瓶颈或 429/503 自动回退锁定（默认 true）。");
             sb.AppendLine($"    \"enableAdaptiveWorkers\": {SerializeBool(d.EnableAdaptiveWorkers)},");
             sb.AppendLine();
-            sb.AppendLine("    // Hard upper cap for adaptive worker scaling (default: 128).");
-            sb.AppendLine("    // 自适应 Worker 扩容的硬上限（默认 128）。");
-            sb.AppendLine($"    \"maxAdaptiveWorkers\": {d.MaxAdaptiveWorkers},");
+            sb.AppendLine("    // Hard upper cap for adaptive worker scaling (default: 64, hard ceiling: 64).");
+            sb.AppendLine("    // 自适应 Worker 扩容的硬上限（默认 64，全局硬上限 64）。");
+            sb.AppendLine($"    \"maxAdaptiveWorkers\": {Math.Clamp(d.MaxAdaptiveWorkers, 1, Core.Models.DownloadOption.MaxSupportedConcurrency)},");
             sb.AppendLine();
             sb.AppendLine("    // Minimum configured worker count to activate low-cap slow-start ramp-up before probing (default: 16).");
             sb.AppendLine("    // 启用慢启动的并发配置阈值：当配置并发数 >= 该值时从低并发平稳爬坡（默认 16）。");
@@ -441,6 +438,14 @@ namespace SuperDownload.ConsoleApp.Configuration
             {
                 sb.AppendLine("    \"customHeaders\": {}");
             }
+            sb.AppendLine("  },");
+            sb.AppendLine();
+            sb.AppendLine("  // Developer options (advanced diagnostics and manual engine overrides).");
+            sb.AppendLine("  // 开发者选项（高级调试与手动引擎参数控制）。");
+            sb.AppendLine("  \"developer\": {");
+            sb.AppendLine("    // Enable manual control over download aggressiveness strategy in UI and configuration (default: false).");
+            sb.AppendLine("    // 是否打开手动控制下载激进程度策略（默认 false：由引擎全自动调度，不在界面显示策略选择项）。");
+            sb.AppendLine($"    \"manualStrategyControl\": {SerializeBool(dev.ManualStrategyControl)}");
             sb.AppendLine("  }");
             sb.AppendLine("}");
 

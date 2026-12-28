@@ -63,6 +63,7 @@ namespace SuperDownload.ConsoleApp.UI
         {
             public required string Key { get; init; }
             public required int IndentLevel { get; init; }
+            public string? SectionName { get; init; }
             public required SettingKind Kind { get; init; }
             public required string EnComment { get; init; }
             public required string ZhComment { get; init; }
@@ -96,6 +97,7 @@ namespace SuperDownload.ConsoleApp.UI
             public required ConsoleAppSettings Original { get; init; }
             public required ConsoleAppSettings Edited { get; set; }
             public required string ConfigFilePath { get; init; }
+            public bool InDeveloperView { get; set; }
             public int SelectedEntryIndex { get; set; }
             public int ScrollOffset { get; set; }
             public bool IsEditing { get; set; }
@@ -134,13 +136,13 @@ namespace SuperDownload.ConsoleApp.UI
                 return new SettingsEditorResult(Saved: false, RestartRecommended: false, UpdatedSettings: currentSettings);
             }
 
-            List<SettingEntry> entries = BuildEntries();
             var state = new EditorState
             {
                 Original = currentSettings.Clone(),
                 Edited = currentSettings.Clone(),
                 ConfigFilePath = configFilePath
             };
+            List<SettingEntry> entries = GetActiveEntries(state);
 
             using var events = new BlockingCollection<ScreenEvent>();
             using var input = new ConsoleInput();
@@ -240,6 +242,7 @@ namespace SuperDownload.ConsoleApp.UI
                             return mouseResult;
                         }
 
+                        entries = RefreshActiveEntries(state);
                         Render(entries, state, GetActiveStrings(state, strings));
                         continue;
                     }
@@ -252,6 +255,7 @@ namespace SuperDownload.ConsoleApp.UI
                             return keyResult;
                         }
 
+                        entries = RefreshActiveEntries(state);
                         Render(entries, state, GetActiveStrings(state, strings));
                     }
                 }
@@ -386,6 +390,12 @@ namespace SuperDownload.ConsoleApp.UI
             switch (key.ConsoleKey)
             {
                 case ConsoleKey.Escape:
+                    if (state.InDeveloperView)
+                    {
+                        ToggleDeveloperView(state);
+                        return null;
+                    }
+
                     UIColors.ApplyTaskbarColor(state.Original.TaskbarColor);
                     return new SettingsEditorResult(Saved: false, RestartRecommended: false, UpdatedSettings: state.Original);
 
@@ -469,6 +479,14 @@ namespace SuperDownload.ConsoleApp.UI
 
                     return null;
 
+                case ConsoleKey.D:
+                    if (!key.Ctrl && !key.Alt)
+                    {
+                        ToggleDeveloperView(state);
+                    }
+
+                    return null;
+
                 case ConsoleKey.R:
                     if (!key.Ctrl && !key.Alt)
                     {
@@ -511,11 +529,21 @@ namespace SuperDownload.ConsoleApp.UI
 
                     return SaveAndFinish(entries, state, strings, events);
 
+                case "toggle_developer":
+                    ToggleDeveloperView(state);
+                    return null;
+
                 case "reset":
                     ResetToDefaults(state, strings);
                     return null;
 
                 case "back":
+                    if (state.InDeveloperView)
+                    {
+                        ToggleDeveloperView(state);
+                        return null;
+                    }
+
                     UIColors.ApplyTaskbarColor(state.Original.TaskbarColor);
                     return new SettingsEditorResult(Saved: false, RestartRecommended: false, UpdatedSettings: state.Original);
 
@@ -753,6 +781,35 @@ namespace SuperDownload.ConsoleApp.UI
             state.IsDirty = true;
             state.StatusMessage = strings.SettingsEditorResetNotice;
             state.StatusColor = UIColors.Yellow;
+        }
+
+        private static List<SettingEntry> GetActiveEntries(EditorState state)
+        {
+            if (state.InDeveloperView)
+            {
+                bool showStrategyControls = state.Edited.Developer?.ManualStrategyControl ?? false;
+                return BuildDeveloperEntries(showStrategyControls);
+            }
+
+            return BuildStandardEntries();
+        }
+
+        private static List<SettingEntry> RefreshActiveEntries(EditorState state)
+        {
+            List<SettingEntry> entries = GetActiveEntries(state);
+            state.SelectedEntryIndex = entries.Count > 0
+                ? Math.Clamp(state.SelectedEntryIndex, 0, entries.Count - 1)
+                : 0;
+            return entries;
+        }
+
+        private static void ToggleDeveloperView(EditorState state)
+        {
+            state.IsEditing = false;
+            state.InDeveloperView = !state.InDeveloperView;
+            state.SelectedEntryIndex = 0;
+            state.ScrollOffset = 0;
+            state.StatusMessage = null;
         }
 
         private static SettingsEditorResult? SaveAndFinish(
