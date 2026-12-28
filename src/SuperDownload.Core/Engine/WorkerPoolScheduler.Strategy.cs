@@ -133,7 +133,7 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            int effectiveCap = Math.Min(Math.Min(_maxPoolCapacity, DownloadOption.MaxSupportedConcurrency), _userConcurrencyCap);
+            int effectiveCap = Math.Min(Math.Min(_maxPoolCapacity, _globalConcurrencyLimit), _userConcurrencyCap);
             _configuredWorkers = Math.Clamp(preset.MaxDegreeOfParallelism, 1, effectiveCap);
             _maxAdaptiveWorkers = preset.EnableAdaptiveWorkers
                 ? Math.Clamp(preset.MaxAdaptiveWorkers, _configuredWorkers, effectiveCap)

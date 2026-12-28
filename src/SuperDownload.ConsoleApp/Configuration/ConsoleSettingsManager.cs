@@ -271,9 +271,18 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 预设下载策略：\"auto\"（默认：起跑前静态预判+下载中动态升降档）、\"ultra-conservative\"（特别保守）、\"conservative\"（保守）、\"aggressive\"（激进）、\"ultra-aggressive\"（特别激进）。");
             sb.AppendLine($"    \"strategy\": {SerializeString(ConsoleAppSettings.NormalizeStrategyKey(d.Strategy))},");
             sb.AppendLine();
-            sb.AppendLine("    // Optional user-defined maximum concurrency ceiling (0 = auto / managed by strategy up to 64; 1..64 = hard ceiling).");
-            sb.AppendLine("    // 可选的最大并发上限（0 = 自动，由策略自动决定，最高 64；1..64 = 强制并发天花板）。");
-            sb.AppendLine($"    \"autoMaxConcurrencyCap\": {(d.AutoMaxConcurrencyCap > 0 ? Math.Clamp(d.AutoMaxConcurrencyCap, 1, Core.Models.DownloadOption.MaxSupportedConcurrency) : 0)},");
+            int globalLimit = d.GetEffectiveGlobalMaxConcurrencyLimit();
+            string autoCapToken = d.AutoMaxConcurrencyCap > 0
+                ? Math.Clamp(d.AutoMaxConcurrencyCap, 1, globalLimit).ToString(CultureInfo.InvariantCulture)
+                : "\"auto\"";
+
+            sb.AppendLine("    // Optional user-defined maximum concurrency ceiling (\"auto\" = managed by strategy up to globalMaxConcurrencyLimit; positive integer = hard ceiling).");
+            sb.AppendLine("    // 可选的最大并发上限（\"auto\" = 自动，由策略自动决定；正整数 = 强制并发天花板，受全局并发硬上限约束）。");
+            sb.AppendLine($"    \"autoMaxConcurrencyCap\": {autoCapToken},");
+            sb.AppendLine();
+            sb.AppendLine("    // Global hard concurrency limit across all strategies (default: 64 to avoid TCP congestion backoff, disk random-write contention, and GC overhead).");
+            sb.AppendLine("    // 全局硬性锁定并发上限（默认 64；所有策略与自适应扩容均不会超过此值，避免高并发下的 TCP 拥塞退避、磁盘随机写争用与 GC 开销）。");
+            sb.AppendLine($"    \"globalMaxConcurrencyLimit\": {globalLimit},");
             sb.AppendLine();
             sb.AppendLine("    // Maximum number of concurrent workers (recommended: 16-32, suggested cap: 64 to avoid server throttling).");
             sb.AppendLine("    // 最大并发 Worker 数量（推荐 16 ~ 32，上限建议 64 以防被服务端限流封锁）。");
@@ -283,9 +292,9 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 是否启用自适应 Worker 并发探测：当吞吐持续提升时自动递增并发，遇瓶颈或 429/503 自动回退锁定（默认 true）。");
             sb.AppendLine($"    \"enableAdaptiveWorkers\": {SerializeBool(d.EnableAdaptiveWorkers)},");
             sb.AppendLine();
-            sb.AppendLine("    // Hard upper cap for adaptive worker scaling (default: 64, hard ceiling: 64).");
-            sb.AppendLine("    // 自适应 Worker 扩容的硬上限（默认 64，全局硬上限 64）。");
-            sb.AppendLine($"    \"maxAdaptiveWorkers\": {Math.Clamp(d.MaxAdaptiveWorkers, 1, Core.Models.DownloadOption.MaxSupportedConcurrency)},");
+            sb.AppendLine("    // Hard upper cap for adaptive worker scaling (default: 64, capped by globalMaxConcurrencyLimit).");
+            sb.AppendLine("    // 自适应 Worker 扩容的硬上限（默认 64，受全局并发硬上限约束）。");
+            sb.AppendLine($"    \"maxAdaptiveWorkers\": {Math.Clamp(d.MaxAdaptiveWorkers, 1, globalLimit)},");
             sb.AppendLine();
             sb.AppendLine("    // Minimum configured worker count to activate low-cap slow-start ramp-up before probing (default: 16).");
             sb.AppendLine("    // 启用慢启动的并发配置阈值：当配置并发数 >= 该值时从低并发平稳爬坡（默认 16）。");

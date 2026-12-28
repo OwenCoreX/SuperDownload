@@ -185,14 +185,61 @@ namespace SuperDownload.ConsoleApp.UI
                 },
 
                 // Nested download.* settings
+                new SettingEntry
+                {
+                    Key = "autoMaxConcurrencyCap",
+                    IndentLevel = 2,
+                    Kind = SettingKind.Int,
+                    EnComment = "Maximum concurrency ceiling (\"auto\" = automatic, capped by globalMaxConcurrencyLimit).",
+                    ZhComment = "最大并发上限（\"auto\" = 自动，受全局硬上限约束）。",
+                    GetEditText = s => s.Download.AutoMaxConcurrencyCap <= 0
+                        ? "auto"
+                        : s.Download.AutoMaxConcurrencyCap.ToString(CultureInfo.InvariantCulture),
+                    GetDisplayToken = s => s.Download.AutoMaxConcurrencyCap <= 0
+                        ? "\"auto\""
+                        : s.Download.AutoMaxConcurrencyCap.ToString(CultureInfo.InvariantCulture),
+                    IsNullValue = _ => false,
+                    ToggleOrCycle = _ => { },
+                    TryApplyText = (s, raw, str) =>
+                    {
+                        string trimmed = raw.Trim().Trim('"');
+                        if (string.IsNullOrEmpty(trimmed) ||
+                            trimmed.Equals("auto", StringComparison.OrdinalIgnoreCase) ||
+                            trimmed == "0")
+                        {
+                            s.Download.AutoMaxConcurrencyCap = 0;
+                            return null;
+                        }
+
+                        int globalLimit = s.Download.GetEffectiveGlobalMaxConcurrencyLimit();
+                        if (!int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val) || val < 0)
+                        {
+                            return str.T(
+                                $"Enter \"auto\" or a positive integer (1..{globalLimit})",
+                                $"请输入 \"auto\" 或正整数（1..{globalLimit}）",
+                                $"請輸入 \"auto\" 或正整數（1..{globalLimit}）");
+                        }
+
+                        s.Download.AutoMaxConcurrencyCap = Math.Clamp(val, 1, globalLimit);
+                        return null;
+                    },
+                    HasChanged = (a, b) => a.Download.AutoMaxConcurrencyCap != b.Download.AutoMaxConcurrencyCap
+                },
+
                 MakeIntEntry(
-                    "autoMaxConcurrencyCap", 2, 0,
-                    "Maximum concurrency ceiling (0 = auto, max 64).",
-                    "最大并发上限（0 = 自动，最高 64）。",
-                    s => s.Download.AutoMaxConcurrencyCap,
-                    (s, v) => s.Download.AutoMaxConcurrencyCap = v > 0
-                        ? Math.Clamp(v, 1, Core.Models.DownloadOption.MaxSupportedConcurrency)
-                        : 0),
+                    "globalMaxConcurrencyLimit", 2, 1,
+                    "Global hard concurrency limit across all modes (default: 64).",
+                    "全局硬性锁定并发上限（默认 64，所有模式均不得超过此值）。",
+                    s => s.Download.GetEffectiveGlobalMaxConcurrencyLimit(),
+                    (s, v) =>
+                    {
+                        int clamped = Math.Clamp(v, 1, Core.Models.DownloadOption.MaxConfigurableGlobalConcurrencyLimit);
+                        s.Download.GlobalMaxConcurrencyLimit = clamped;
+                        if (s.Download.AutoMaxConcurrencyCap > clamped)
+                        {
+                            s.Download.AutoMaxConcurrencyCap = clamped;
+                        }
+                    }),
 
                 MakeEnumEntry(
                     "strategy", 2, ["auto", "ultra-conservative", "conservative", "aggressive", "ultra-aggressive", "custom"],
@@ -215,10 +262,10 @@ namespace SuperDownload.ConsoleApp.UI
 
                 MakeIntEntry(
                     "maxAdaptiveWorkers", 2, 1,
-                    "Hard upper cap for adaptive worker scaling (default: 64, max: 64).",
-                    "自适应 Worker 扩容的硬上限（默认 64，最高 64）。",
+                    "Hard upper cap for adaptive worker scaling (default: 64, capped by globalMaxConcurrencyLimit).",
+                    "自适应 Worker 扩容的硬上限（默认 64，受全局并发硬上限约束）。",
                     s => s.Download.MaxAdaptiveWorkers,
-                    (s, v) => s.Download.MaxAdaptiveWorkers = Math.Clamp(v, 1, Core.Models.DownloadOption.MaxSupportedConcurrency)),
+                    (s, v) => s.Download.MaxAdaptiveWorkers = Math.Clamp(v, 1, s.Download.GetEffectiveGlobalMaxConcurrencyLimit())),
 
                 MakeIntEntry(
                     "slowStartWorkerThreshold", 2, 1,

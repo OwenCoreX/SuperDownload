@@ -87,12 +87,18 @@ namespace SuperDownload.Core.Models
     public sealed record DownloadOption
     {
         /// <summary>
-        /// Global hard upper limit for concurrent download workers across all strategies (including Auto, UltraAggressive, and Custom).
+        /// Default global hard upper limit for concurrent download workers across all strategies (including Auto, UltraAggressive, and Custom).
         /// Exceeding 64 concurrent streams typically causes TCP congestion backoff, disk random-write I/O contention, and excessive buffer/GC overhead.
-        /// 全局硬性最大并发 Worker 上限（适用于含 Auto、UltraAggressive、Custom 在内的全部模式）：
-        /// 超过 64 路并发极易引发 TCP 拥塞退避、磁盘随机写入 I/O 争用及额外的缓冲区内存与 GC 开销，故所有配置与自适应扩容均强制收敛至 64 以内。
+        /// 默认全局硬性最大并发 Worker 上限（适用于含 Auto、UltraAggressive、Custom 在内的全部模式）：
+        /// 超过 64 路并发极易引发 TCP 拥塞退避、磁盘随机写入 I/O 争用及额外的缓冲区内存与 GC 开销，故默认收敛至 64 以内。
         /// </summary>
         public const int MaxSupportedConcurrency = 64;
+
+        /// <summary>
+        /// Absolute safety upper bound when a user explicitly customizes <see cref="GlobalMaxConcurrencyLimit"/>.
+        /// 用户显式调整 <see cref="GlobalMaxConcurrencyLimit"/> 时的绝对安全上限，防止极端配置导致线程池内存膨胀。
+        /// </summary>
+        public const int MaxConfigurableGlobalConcurrencyLimit = 512;
 
         /// <summary>
         /// Selected preset download strategy profile (default: Auto).
@@ -101,20 +107,41 @@ namespace SuperDownload.Core.Models
         public DownloadStrategy Strategy { get; init; } = DownloadStrategy.Auto;
 
         /// <summary>
-        /// Optional user-defined maximum concurrency ceiling (default: 0 = unlimited / managed automatically by strategy up to <see cref="MaxSupportedConcurrency"/>).
-        /// When &gt; 0, effective concurrency (base + adaptive scaling) never exceeds <c>Math.Min(Math.Min(strategyLimit, 64), AutoMaxConcurrencyCap)</c>.
-        /// 可选的用户级最大并发天花板（默认 0 表示不限制、由策略全自动调度，最高不超过 64）；
-        /// 大于 0 时，运行时基础并发与自适应扩容均不会超过该值（且硬上限始终为 64）。
+        /// Configurable global hard concurrency ceiling across all strategies (default: 64 = <see cref="MaxSupportedConcurrency"/>).
+        /// Exceeding 64 concurrent streams typically causes TCP congestion backoff, disk random-write I/O contention, and memory/GC overhead.
+        /// Values &lt;= 0 fall back to 64; positive values are clamped to 1..<see cref="MaxConfigurableGlobalConcurrencyLimit"/>.
+        /// 可配置的全局硬性并发上限（默认 64，适用于全部策略与 Custom 模式）；
+        /// 超过 64 路并发通常会导致 TCP 拥塞退避、磁盘随机写 I/O 争用及内存/GC 开销。小于等于 0 时回退至 64。
+        /// </summary>
+        public int GlobalMaxConcurrencyLimit { get; init; } = MaxSupportedConcurrency;
+
+        /// <summary>
+        /// Optional user-defined maximum concurrency ceiling (default: 0 / "auto" = managed automatically by strategy up to <see cref="GlobalMaxConcurrencyLimit"/>).
+        /// When &gt; 0, effective concurrency (base + adaptive scaling) never exceeds <c>Math.Min(Math.Min(strategyLimit, globalLimit), AutoMaxConcurrencyCap)</c>.
+        /// 可选的用户级最大并发天花板（默认 0 / 配置中显示为 "auto"，表示由策略全自动调度，最高不超过全局硬上限）；
+        /// 大于 0 时，运行时基础并发与自适应扩容均不会超过该值（且始终受全局硬上限约束）。
         /// </summary>
         public int AutoMaxConcurrencyCap { get; init; } = 0;
 
         /// <summary>
-        /// Resolves the effective hard concurrency ceiling combining <see cref="MaxSupportedConcurrency"/> and <see cref="AutoMaxConcurrencyCap"/>.
-        /// 计算结合全局硬上限（64）与用户可选并发天花板后的最终有效并发上限。
+        /// Resolves the validated global hard concurrency limit (default: 64).
+        /// 计算校验后的全局硬性并发上限（默认 64）。
         /// </summary>
-        public int GetEffectiveConcurrencyCeiling() => AutoMaxConcurrencyCap > 0
-            ? Math.Clamp(AutoMaxConcurrencyCap, 1, MaxSupportedConcurrency)
+        public int GetGlobalMaxConcurrencyLimit() => GlobalMaxConcurrencyLimit > 0
+            ? Math.Clamp(GlobalMaxConcurrencyLimit, 1, MaxConfigurableGlobalConcurrencyLimit)
             : MaxSupportedConcurrency;
+
+        /// <summary>
+        /// Resolves the effective hard concurrency ceiling combining <see cref="GlobalMaxConcurrencyLimit"/> and <see cref="AutoMaxConcurrencyCap"/>.
+        /// 计算结合全局硬上限（默认 64）与用户可选并发天花板后的最终有效并发上限。
+        /// </summary>
+        public int GetEffectiveConcurrencyCeiling()
+        {
+            int globalLimit = GetGlobalMaxConcurrencyLimit();
+            return AutoMaxConcurrencyCap > 0
+                ? Math.Clamp(AutoMaxConcurrencyCap, 1, globalLimit)
+                : globalLimit;
+        }
 
         /// <summary>
         /// Builds a <see cref="DownloadOption"/> pre-populated with tuned defaults for the specified <paramref name="strategy"/>.

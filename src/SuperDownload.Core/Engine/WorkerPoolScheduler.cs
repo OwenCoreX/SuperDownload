@@ -95,6 +95,7 @@ namespace SuperDownload.Core.Engine
         private readonly HttpClient _httpClient;
         private int _configuredWorkers;
         private int _maxAdaptiveWorkers;
+        private readonly int _globalConcurrencyLimit;
         private readonly int _userConcurrencyCap;
         private readonly int _maxPoolCapacity;
         private readonly int _slowStartThreshold;
@@ -182,6 +183,18 @@ namespace SuperDownload.Core.Engine
         private int _disposed;
 
         /// <summary>
+        /// Global hard concurrency limit resolved from <see cref="DownloadOption.GlobalMaxConcurrencyLimit"/> (default: 64).
+        /// 生效的全局硬性并发上限（默认 64）。
+        /// </summary>
+        public int GlobalConcurrencyLimit => _globalConcurrencyLimit;
+
+        /// <summary>
+        /// Effective concurrency ceiling combining <see cref="GlobalConcurrencyLimit"/> and <see cref="DownloadOption.AutoMaxConcurrencyCap"/>.
+        /// 结合全局硬上限与用户可选并发天花板后的最终有效并发上限。
+        /// </summary>
+        public int EffectiveConcurrencyCeiling => _userConcurrencyCap;
+
+        /// <summary>
         /// Current effective worker pool size (reflects slow-start ramp-up and adaptive scaling).
         /// 调度器线程池当前的有效 Worker 数量（反映慢启动爬坡与自适应扩容状态）。
         /// </summary>
@@ -260,6 +273,7 @@ namespace SuperDownload.Core.Engine
                 ? DownloadStrategy.Conservative
                 : _requestedStrategy;
 
+            _globalConcurrencyLimit = _downloadOption.GetGlobalMaxConcurrencyLimit();
             _userConcurrencyCap = _downloadOption.GetEffectiveConcurrencyCeiling();
 
             _configuredWorkers = Math.Clamp(_downloadOption.MaxDegreeOfParallelism, 1, _userConcurrencyCap);
@@ -273,7 +287,7 @@ namespace SuperDownload.Core.Engine
                 Math.Max(minAutoPoolCapacity, Math.Max(_configuredWorkers, _maxAdaptiveWorkers)),
                 1,
                 _userConcurrencyCap);
-            _slowStartThreshold = Math.Clamp(_downloadOption.SlowStartWorkerThreshold, 1, DownloadOption.MaxSupportedConcurrency);
+            _slowStartThreshold = Math.Clamp(_downloadOption.SlowStartWorkerThreshold, 1, _globalConcurrencyLimit);
             _slowStartInitialCap = Math.Clamp(_downloadOption.SlowStartInitialWorkers, 1, _userConcurrencyCap);
             _bufferSize = Math.Max(4096, _downloadOption.BufferSize);
 

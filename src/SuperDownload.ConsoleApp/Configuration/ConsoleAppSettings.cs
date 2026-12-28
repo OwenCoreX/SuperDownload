@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using SuperDownload.Core.Models;
 
@@ -92,6 +94,7 @@ namespace SuperDownload.ConsoleApp.Configuration
         public DownloadOption ToDownloadOption()
         {
             var d = Download ?? new DownloadSettings();
+            int globalLimit = d.GetEffectiveGlobalMaxConcurrencyLimit();
             bool manualStrategy = Developer?.ManualStrategyControl ?? false;
             DownloadStrategy strategy = manualStrategy ? ParseStrategy(d.Strategy) : DownloadStrategy.Auto;
             DownloadStrategy baseline = strategy is DownloadStrategy.Auto or DownloadStrategy.Custom
@@ -103,11 +106,12 @@ namespace SuperDownload.ConsoleApp.Configuration
             DownloadOption option = preset with
             {
                 Strategy = strategy,
+                GlobalMaxConcurrencyLimit = globalLimit,
                 AutoMaxConcurrencyCap = d.AutoMaxConcurrencyCap > 0
-                    ? Math.Clamp(d.AutoMaxConcurrencyCap, 1, DownloadOption.MaxSupportedConcurrency)
+                    ? Math.Clamp(d.AutoMaxConcurrencyCap, 1, globalLimit)
                     : 0,
                 SlowStartWorkerThreshold = d.SlowStartWorkerThreshold > 0
-                    ? Math.Clamp(d.SlowStartWorkerThreshold, 1, DownloadOption.MaxSupportedConcurrency)
+                    ? Math.Clamp(d.SlowStartWorkerThreshold, 1, globalLimit)
                     : preset.SlowStartWorkerThreshold,
                 HeaderTimeout = d.HeaderTimeoutSeconds > 0
                     ? TimeSpan.FromSeconds(d.HeaderTimeoutSeconds)
@@ -167,11 +171,11 @@ namespace SuperDownload.ConsoleApp.Configuration
             return option with
             {
                 MaxDegreeOfParallelism = d.MaxDegreeOfParallelism > 0
-                    ? Math.Clamp(d.MaxDegreeOfParallelism, 1, DownloadOption.MaxSupportedConcurrency)
+                    ? Math.Clamp(d.MaxDegreeOfParallelism, 1, globalLimit)
                     : preset.MaxDegreeOfParallelism,
                 EnableAdaptiveWorkers = d.EnableAdaptiveWorkers,
                 MaxAdaptiveWorkers = d.MaxAdaptiveWorkers > 0
-                    ? Math.Clamp(d.MaxAdaptiveWorkers, 1, DownloadOption.MaxSupportedConcurrency)
+                    ? Math.Clamp(d.MaxAdaptiveWorkers, 1, globalLimit)
                     : preset.MaxAdaptiveWorkers,
                 MaxConsecutiveRetries = d.MaxConsecutiveRetries >= 0
                     ? d.MaxConsecutiveRetries
@@ -345,10 +349,25 @@ namespace SuperDownload.ConsoleApp.Configuration
         public string Strategy { get; set; } = "auto";
 
         /// <summary>
-        /// Optional user-defined maximum concurrency ceiling (0 = auto / unlimited up to 64; 1..64 = hard cap).
-        /// 可选的用户级最大并发上限（0 = 自动，最高 64；1..64 = 强制并发天花板）。
+        /// Optional user-defined maximum concurrency ceiling ("auto" / 0 = managed by strategy up to <see cref="GlobalMaxConcurrencyLimit"/>; positive integer = hard cap).
+        /// 可选的用户级最大并发上限（"auto" 或 0 = 自动，最高不超过全局硬上限；正整数 = 强制并发天花板）。
         /// </summary>
+        [JsonConverter(typeof(AutoOrPositiveIntJsonConverter))]
         public int AutoMaxConcurrencyCap { get; set; } = 0;
+
+        /// <summary>
+        /// Configurable global hard concurrency ceiling across all strategies (default: 64).
+        /// 可配置的全局硬性锁定并发上限（默认 64，所有策略与自适应扩容均不会超过此值）。
+        /// </summary>
+        public int GlobalMaxConcurrencyLimit { get; set; } = DownloadOption.MaxSupportedConcurrency;
+
+        /// <summary>
+        /// Returns the validated global hard concurrency limit (default: 64).
+        /// 返回校验后的全局硬性并发上限（默认 64）。
+        /// </summary>
+        public int GetEffectiveGlobalMaxConcurrencyLimit() => GlobalMaxConcurrencyLimit > 0
+            ? Math.Clamp(GlobalMaxConcurrencyLimit, 1, DownloadOption.MaxConfigurableGlobalConcurrencyLimit)
+            : DownloadOption.MaxSupportedConcurrency;
 
         public int MaxDegreeOfParallelism { get; set; } = 32;
 
@@ -455,6 +474,7 @@ namespace SuperDownload.ConsoleApp.Configuration
         {
             Strategy = Strategy,
             AutoMaxConcurrencyCap = AutoMaxConcurrencyCap,
+            GlobalMaxConcurrencyLimit = GlobalMaxConcurrencyLimit,
             MaxDegreeOfParallelism = MaxDegreeOfParallelism,
             EnableAdaptiveWorkers = EnableAdaptiveWorkers,
             MaxAdaptiveWorkers = MaxAdaptiveWorkers,
@@ -496,6 +516,54 @@ namespace SuperDownload.ConsoleApp.Configuration
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             AllowInsecureTls = AllowInsecureTls
         };
+    }
+
+    /// <summary>
+    /// JSON converter that accepts "auto", null, 0, or a positive integer (number or numeric string),
+    /// and serializes 0 as "auto" and positive integers as JSON numbers.
+    /// 支持 "auto"、null、0 或正整数的 JSON 转换器：0 序列化为 "auto"，正整数序列化为数字。
+    /// </summary>
+    public sealed class AutoOrPositiveIntJsonConverter : JsonConverter<int>
+    {
+        public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.Number:
+                    return reader.TryGetInt32(out int numVal) && numVal > 0 ? numVal : 0;
+
+                case JsonTokenType.String:
+                {
+                    string? raw = reader.GetString()?.Trim();
+                    if (string.IsNullOrEmpty(raw) || raw.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return 0;
+                    }
+
+                    return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) && parsed > 0
+                        ? parsed
+                        : 0;
+                }
+
+                case JsonTokenType.Null:
+                    return 0;
+
+                default:
+                    return 0;
+            }
+        }
+
+        public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options)
+        {
+            if (value <= 0)
+            {
+                writer.WriteStringValue("auto");
+            }
+            else
+            {
+                writer.WriteNumberValue(value);
+            }
+        }
     }
 
     /// <summary>

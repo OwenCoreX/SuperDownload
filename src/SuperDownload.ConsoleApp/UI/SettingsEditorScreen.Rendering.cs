@@ -392,12 +392,14 @@ namespace SuperDownload.ConsoleApp.UI
                 return;
             }
 
-            (Rgb fg, ConsoleColor fallback) = entry.Kind switch
-            {
-                SettingKind.Bool => (VsBoolNull, ConsoleColor.Blue),
-                SettingKind.Int or SettingKind.Long or SettingKind.Double => (VsNumber, ConsoleColor.Green),
-                _ => (VsString, ConsoleColor.DarkYellow)
-            };
+            (Rgb fg, ConsoleColor fallback) = token.StartsWith('"')
+                ? (VsString, ConsoleColor.DarkYellow)
+                : entry.Kind switch
+                {
+                    SettingKind.Bool => (VsBoolNull, ConsoleColor.Blue),
+                    SettingKind.Int or SettingKind.Long or SettingKind.Double => (VsNumber, ConsoleColor.Green),
+                    _ => (VsString, ConsoleColor.DarkYellow)
+                };
 
             segs.Add(new ColoredSegment(token, Fg: fg, Bg: rowBg, FallbackFg: fallback));
 
