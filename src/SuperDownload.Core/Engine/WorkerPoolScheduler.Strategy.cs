@@ -40,7 +40,7 @@ namespace SuperDownload.Core.Engine
                 targetWorkers = _effectiveMaxWorkers;
                 slotToRelease = _slotSignal;
                 _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                long now = Stopwatch.GetTimestamp();
+                long now = _timeProvider.GetTimestamp();
                 _strategyLastEvalTimestamp = now;
                 _strategyLastSwitchTimestamp = now;
                 _strategyPreviousWindowBps = 0;
@@ -177,11 +177,13 @@ namespace SuperDownload.Core.Engine
             _consecutiveCleanLockedWindows = 0;
         }
 
-        private void EvaluateAutoStrategy(
+        internal void EvaluateAutoStrategy(
             long now,
             double currentSmoothedBps,
             long totalDownloadedBytes,
-            DownloadTelemetrySnapshot telemetry)
+            DownloadTelemetrySnapshot telemetry,
+            int? activeWorkersOverride = null,
+            bool? hasPendingChunksOverride = null)
         {
             if (_requestedStrategy != DownloadStrategy.Auto)
             {
@@ -198,7 +200,7 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            TimeSpan evalElapsed = Stopwatch.GetElapsedTime(_strategyLastEvalTimestamp, now);
+            TimeSpan evalElapsed = _timeProvider.GetElapsedTime(_strategyLastEvalTimestamp, now);
             if (evalElapsed < StrategyEvalInterval)
             {
                 return;
@@ -217,7 +219,7 @@ namespace SuperDownload.Core.Engine
             }
 
             if (_strategyLastSwitchTimestamp != 0 &&
-                Stopwatch.GetElapsedTime(_strategyLastSwitchTimestamp, now) < StrategySwitchCooldown)
+                _timeProvider.GetElapsedTime(_strategyLastSwitchTimestamp, now) < StrategySwitchCooldown)
             {
                 return;
             }
@@ -242,7 +244,8 @@ namespace SuperDownload.Core.Engine
             bool isUpgrade = false;
 
             double headerLatencyMs = _diagnostics.ReusedHeaderLatencyMs;
-            int active = Math.Max(1, ActiveWorkers);
+            int effectiveActiveWorkers = activeWorkersOverride ?? ActiveWorkers;
+            int active = Math.Max(1, effectiveActiveWorkers);
             int currentEffectiveMax = Math.Max(1, EffectiveMaxWorkers);
             double perWorkerBps = windowBps / active;
 
@@ -282,11 +285,11 @@ namespace SuperDownload.Core.Engine
             {
                 TimeSpan upgradeCooldown = TimeSpan.FromTicks(StrategySwitchCooldown.Ticks * (1L << Math.Min(_strategyDowngradeCount, 3)));
                 bool upgradeCooldownElapsed = _strategyLastSwitchTimestamp == 0 ||
-                                              Stopwatch.GetElapsedTime(_strategyLastSwitchTimestamp, now) >= upgradeCooldown;
+                                              _timeProvider.GetElapsedTime(_strategyLastSwitchTimestamp, now) >= upgradeCooldown;
 
                 int nearFullLoadThreshold = Math.Max(1, (int)Math.Ceiling(currentEffectiveMax * 0.75));
-                bool workersNearCapacity = ActiveWorkers >= nearFullLoadThreshold;
-                bool hasPendingChunks = _channel.Reader.TryPeek(out _);
+                bool workersNearCapacity = effectiveActiveWorkers >= nearFullLoadThreshold;
+                bool hasPendingChunks = hasPendingChunksOverride ?? _channel.Reader.TryPeek(out _);
 
                 if (upgradeCooldownElapsed && workersNearCapacity && hasPendingChunks)
                 {

@@ -110,6 +110,7 @@ namespace SuperDownload.Core.Engine
         private readonly ILogger<WorkerPoolScheduler> _logger;
         private readonly DownloadDiagnostics _diagnostics;
         private readonly TokenBucketRateLimiter _rateLimiter;
+        private readonly TimeProvider _timeProvider;
         private readonly Action<string?, string?, double>? _onSlowConnectionEvicted;
         private long _effectiveMinStealChunkSize;
         private readonly int _maxWorkStealConcurrency;
@@ -259,13 +260,15 @@ namespace SuperDownload.Core.Engine
             DownloadOption? downloadOption = null,
             ILogger<WorkerPoolScheduler>? logger = null,
             DownloadDiagnostics? diagnostics = null,
-            Action<string?, string?, double>? onSlowConnectionEvicted = null)
+            Action<string?, string?, double>? onSlowConnectionEvicted = null,
+            TimeProvider? timeProvider = null)
         {
             _httpClient = httpClient ?? new HttpClient();
             _downloadOption = downloadOption ?? new DownloadOption();
             _logger = logger ?? NullLogger<WorkerPoolScheduler>.Instance;
             _diagnostics = diagnostics ?? new DownloadDiagnostics();
             _onSlowConnectionEvicted = onSlowConnectionEvicted;
+            _timeProvider = timeProvider ?? TimeProvider.System;
             _rateLimiter = new TokenBucketRateLimiter(_downloadOption.MaxBytesPerSecond);
 
             _requestedStrategy = _downloadOption.Strategy;

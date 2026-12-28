@@ -750,7 +750,7 @@ namespace SuperDownload.Core.Requests
                 }
             }
 
-            return fileName;
+            return new string(chars);
         }
 
         /// <summary>

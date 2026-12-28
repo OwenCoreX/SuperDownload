@@ -11,4 +11,8 @@
       <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
     </ItemGroup>
 
+    <ItemGroup>
+      <InternalsVisibleTo Include="SuperDownload.Tests" />
+    </ItemGroup>
+
 </Project>
