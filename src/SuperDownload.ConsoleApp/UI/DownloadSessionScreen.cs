@@ -62,6 +62,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private readonly ConsoleStrings _strings;
         private readonly bool _isRedirected;
+        private readonly bool _enableTaskbarProgress;
         private readonly SpeedChartRenderer _speedChart = new();
 
         private readonly object _dataLock = new();
@@ -83,6 +84,8 @@ namespace SuperDownload.ConsoleApp.UI
         private SessionStatusInfo? _status;
         private HtopItem[] _actions;
         private bool _detailTelemetryMode;
+        private TaskbarProgressState _taskbarState = TaskbarProgressState.None;
+        private double _taskbarPercent;
 
         // Inline speed limit prompt state (rendered on the bottom action bar without clearing the screen).
         private bool _speedLimitPromptActive;
@@ -115,12 +118,14 @@ namespace SuperDownload.ConsoleApp.UI
 
         public DownloadSessionScreen(
             ConsoleStrings strings,
-            string telemetryMode = "detail")
+            string telemetryMode = "detail",
+            bool enableTaskbarProgress = true)
         {
             _strings = strings ?? throw new ArgumentNullException(nameof(strings));
             string normalizedTelemetry = Configuration.ConsoleAppSettings.NormalizeTelemetryMode(telemetryMode);
             _detailTelemetryMode = !string.Equals(normalizedTelemetry, "simple", StringComparison.OrdinalIgnoreCase);
             _isRedirected = Console.IsOutputRedirected;
+            _enableTaskbarProgress = enableTaskbarProgress;
 
             _actions =
             [
@@ -292,6 +297,14 @@ namespace SuperDownload.ConsoleApp.UI
             try { inputToDispose?.Dispose(); } catch { }
             try { ctsToDispose?.Dispose(); } catch { }
 
+            if (_enableTaskbarProgress)
+            {
+                lock (_renderLock)
+                {
+                    TerminalTaskbarProgress.Clear();
+                }
+            }
+
             if (!_isRedirected)
             {
                 bool wasAltScreen = AnsiWriter.IsInAlternateScreen;
@@ -433,6 +446,29 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        /// <summary>
+        /// Sets the OS taskbar progress (OSC 9;4). Emitted from the render thread to avoid interleaving with frames.
+        /// 设置系统任务栏进度（OSC 9;4），由渲染线程统一输出以避免与画面交错。
+        /// </summary>
+        public void SetTaskbarProgress(TaskbarProgressState state, double percent)
+        {
+            if (!_enableTaskbarProgress)
+            {
+                return;
+            }
+
+            lock (_dataLock)
+            {
+                _taskbarState = state;
+                _taskbarPercent = percent;
+            }
+
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+        }
+
         public void UpdatePerformance(PerformanceSnapshot snapshot)
         {
             lock (_dataLock)
@@ -541,6 +577,20 @@ namespace SuperDownload.ConsoleApp.UI
             lock (_renderLock)
             {
                 _lastSpinnerFrame = spinnerFrame;
+
+                if (_enableTaskbarProgress)
+                {
+                    TaskbarProgressState tbState;
+                    double tbPercent;
+                    lock (_dataLock)
+                    {
+                        tbState = _taskbarState;
+                        tbPercent = _taskbarPercent;
+                    }
+
+                    TerminalTaskbarProgress.Update(tbState, tbPercent);
+                }
+
                 if (Volatile.Read(ref _inLogViewer) != 0)
                 {
                     return;

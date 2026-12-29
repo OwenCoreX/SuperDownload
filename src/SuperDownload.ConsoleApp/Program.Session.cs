@@ -36,7 +36,7 @@ public partial class Program
         bool saveLogEnabled = !string.Equals(settings.SaveDownloadLog?.Trim(), "never", StringComparison.OrdinalIgnoreCase);
 
         using var fileLogger = DownloadFileLogger.Create(initialLogName, saveLogEnabled);
-        using var screen = new DownloadSessionScreen(strings, settings.TelemetryMode);
+        using var screen = new DownloadSessionScreen(strings, settings.TelemetryMode, settings.EnableTaskbarProgress);
         using var loggerFactory = new ConsoleUILoggerFactory(
             screen,
             coreMinLevel: LogLevel.Warning,
@@ -314,6 +314,26 @@ public partial class Program
                 transferStopwatch.Stop();
             }
 
+            // Mirror state onto the OS taskbar icon via OSC 9;4.
+            // 通过 OSC 9;4 将状态同步到系统任务栏图标。
+            double taskbarPct = Volatile.Read(ref lastProgressPercent);
+            switch (stateEvent.NewState)
+            {
+                case DownloadState.Preparing:
+                    screen.SetTaskbarProgress(TaskbarProgressState.Indeterminate, 0);
+                    break;
+                case DownloadState.Downloading:
+                    screen.SetTaskbarProgress(TaskbarProgressState.Normal, taskbarPct);
+                    break;
+                case DownloadState.Pausing:
+                case DownloadState.Paused:
+                    screen.SetTaskbarProgress(TaskbarProgressState.Paused, taskbarPct);
+                    break;
+                case DownloadState.Failed:
+                    screen.SetTaskbarProgress(TaskbarProgressState.Error, Math.Max(taskbarPct, 100));
+                    break;
+            }
+
             if (stateEvent.NewState != DownloadState.Preparing)
             {
                 RefreshHeader();
@@ -405,6 +425,13 @@ public partial class Program
                 etaStr,
                 strings);
             screen.SetProgressBar(report.ProgressPercentage, buckets, transferStatsSegments);
+            screen.SetTaskbarProgress(
+                report.TotalBytes <= 0
+                    ? TaskbarProgressState.Indeterminate
+                    : downloadService.State is DownloadState.Paused or DownloadState.Pausing
+                        ? TaskbarProgressState.Paused
+                        : TaskbarProgressState.Normal,
+                report.ProgressPercentage);
 
             RefreshStatusBar();
         };
@@ -639,6 +666,7 @@ public partial class Program
                     {
                         double percent = Math.Clamp(pct * 100.0, 0.0, 100.0);
                         screen.SetProgressBar(percent, null, hashStatsSegments);
+                        screen.SetTaskbarProgress(TaskbarProgressState.Normal, percent);
                     });
 
                     hashResults = await downloadService.ComputeHashesAsync(

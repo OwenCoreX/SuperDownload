@@ -60,6 +60,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// </summary>
         public string TaskbarColor { get; set; } = UI.UIColors.DefaultTaskbarColorHex;
 
+        /// <summary>
+        /// Whether to mirror download progress onto the OS taskbar icon / terminal tab via OSC 9;4 (default true).
+        /// 是否通过 OSC 9;4 转义序列将下载进度实时显示在系统任务栏图标 / 终端标签页上（默认 true）。
+        /// </summary>
+        public bool EnableTaskbarProgress { get; set; } = true;
+
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
@@ -83,6 +89,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             ServerHashVerifyMode = ServerHashVerifyMode,
             RedownloadConflict = RedownloadConflict,
             TaskbarColor = TaskbarColor,
+            EnableTaskbarProgress = EnableTaskbarProgress,
             Download = (Download ?? new DownloadSettings()).Clone(),
             Developer = (Developer ?? new DeveloperSettings()).Clone()
         };

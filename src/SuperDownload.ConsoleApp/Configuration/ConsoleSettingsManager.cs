@@ -264,6 +264,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // 底部任务栏背景十六进制颜色（默认：\"#00AFD7\"）。");
             sb.AppendLine($"  \"taskbarColor\": {SerializeString(UI.UIColors.NormalizeHexRgb(settings.TaskbarColor))},");
             sb.AppendLine();
+            sb.AppendLine("  // Whether to mirror download progress onto the OS taskbar icon / terminal tab via OSC 9;4 (default: true).");
+            sb.AppendLine("  // 是否通过 OSC 9;4 转义序列将下载进度实时显示在系统任务栏图标 / 终端标签页上（默认 true）。");
+            sb.AppendLine($"  \"enableTaskbarProgress\": {SerializeBool(settings.EnableTaskbarProgress)},");
+            sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");
             sb.AppendLine("  \"download\": {");

@@ -184,6 +184,12 @@ namespace SuperDownload.ConsoleApp.UI
                         StringComparison.OrdinalIgnoreCase)
                 },
 
+                MakeBoolEntry(
+                    "enableTaskbarProgress", 1,
+                    "Mirror download progress onto the OS taskbar icon / terminal tab via OSC 9;4 (default: true).",
+                    "是否通过 OSC 9;4 将下载进度同步显示到系统任务栏图标 / 终端标签页（默认 true）。",
+                    s => s.EnableTaskbarProgress, (s, v) => s.EnableTaskbarProgress = v),
+
                 // Nested download.* settings
                 new SettingEntry
                 {
