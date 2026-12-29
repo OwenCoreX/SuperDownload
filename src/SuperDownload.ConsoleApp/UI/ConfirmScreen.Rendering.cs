@@ -37,9 +37,10 @@ namespace SuperDownload.ConsoleApp.UI
             List<HtopItem> barItems = BuildBarItems(probe, readOnlyFileName, readOnlySaveDirectory, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
 
-            bool showTlsBanner = state.ConfirmingInsecureTls ||
-                                 (settings.Download?.AllowInsecureTls == true) ||
-                                 state.AllowInsecureTlsOverride == true;
+            bool showTlsBanner = !state.IsViewingDetails &&
+                                 (state.ConfirmingInsecureTls ||
+                                  ((settings.Download?.AllowInsecureTls == true || state.AllowInsecureTlsOverride == true) &&
+                                   string.IsNullOrWhiteSpace(state.StatusMessage)));
             bool hasStatusLine = !string.IsNullOrWhiteSpace(state.StatusMessage) || showTlsBanner;
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(2, height - barHeight);

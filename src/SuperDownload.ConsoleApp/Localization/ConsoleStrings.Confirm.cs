@@ -292,6 +292,8 @@ namespace SuperDownload.ConsoleApp.Localization
             "未从服务器接收到 HTTP 响应头信息。",
             "未從伺服器接收到 HTTP 回應標頭資訊。");
         public string ConfirmDetailsSectionOverview => T("Overview", "响应概览", "回應概覽");
+        public string ConfirmDetailsLabelRemoteIp => T("Remote IP", "远端 IP", "遠端 IP");
+        public string ConfirmDetailsSectionRawHeaders => T("Raw HTTP Headers", "原始 HTTP 响应头", "原始 HTTP 回應標頭");
         public string ConfirmDetailsSectionResponseHeaders(int count) =>
             $"HttpResponseMessage.Headers ({count})";
         public string ConfirmDetailsSectionContentHeaders(int count) =>

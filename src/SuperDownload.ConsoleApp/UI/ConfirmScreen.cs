@@ -333,11 +333,6 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            if (state.IsViewingDetails)
-            {
-                return null;
-            }
-
             if (state.IsAnyInlineEdit)
             {
                 return null;
@@ -430,30 +425,37 @@ namespace SuperDownload.ConsoleApp.UI
                     case ConsoleKey.Escape:
                     case ConsoleKey.Backspace:
                     case ConsoleKey.F6:
+                    case ConsoleKey.Q:
                         ExitDetailsView(state);
                         return null;
 
                     case ConsoleKey.UpArrow:
+                        state.StatusMessage = null;
                         state.ScrollOffset = Math.Max(0, state.ScrollOffset - 1);
                         return null;
 
                     case ConsoleKey.DownArrow:
+                        state.StatusMessage = null;
                         state.ScrollOffset = Math.Min(GetMaxScroll(state), state.ScrollOffset + 1);
                         return null;
 
                     case ConsoleKey.PageUp:
+                        state.StatusMessage = null;
                         state.ScrollOffset = Math.Max(0, state.ScrollOffset - Math.Max(1, state.ContentViewportRows - 1));
                         return null;
 
                     case ConsoleKey.PageDown:
+                        state.StatusMessage = null;
                         state.ScrollOffset = Math.Min(GetMaxScroll(state), state.ScrollOffset + Math.Max(1, state.ContentViewportRows - 1));
                         return null;
 
                     case ConsoleKey.Home:
+                        state.StatusMessage = null;
                         state.ScrollOffset = 0;
                         return null;
 
                     case ConsoleKey.End:
+                        state.StatusMessage = null;
                         state.ScrollOffset = GetMaxScroll(state);
                         return null;
 
@@ -479,11 +481,6 @@ namespace SuperDownload.ConsoleApp.UI
                     default:
                         return null;
                 }
-            }
-
-            if (state.IsViewingDetails)
-            {
-                return null;
             }
 
             if (state.IsAnyInlineEdit)
