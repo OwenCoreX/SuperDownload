@@ -404,6 +404,15 @@ namespace SuperDownload.Core.Engine
 
                 if (anyCongestion)
                 {
+                    if (!hasNewRetries && (_bestThroughputBps <= 0 || measuredBps >= _bestThroughputBps))
+                    {
+                        _bestWorkers = _effectiveMaxWorkers;
+                        _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+                        Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                        ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                        return;
+                    }
+
                     int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
                     _bestWorkers = target;
                     _bestThroughputBps = measuredBps;
@@ -442,9 +451,26 @@ namespace SuperDownload.Core.Engine
             }
 
             // Evaluate the in-flight slow-start step.
-            if (anyCongestion || measuredBps < _probeBaselineBps)
+            bool improved = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * AdaptiveImprovementThreshold;
+            if (anyCongestion)
             {
-                int rollbackTarget = anyCongestion
+                if (!hasNewRetries && improved)
+                {
+                    _bestWorkers = _effectiveMaxWorkers;
+                    _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+                    _probeInFlight = false;
+                    _consecutiveDegradations = 0;
+                    _logger.LogDebug(
+                        "Slow-start latency inflation with throughput gain ({BaselineBps:F0} -> {CurrentBps:F0} B/s); locking at {Workers} workers without pullback.",
+                        _probeBaselineBps,
+                        measuredBps,
+                        _effectiveMaxWorkers);
+                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                    return;
+                }
+
+                int rollbackTarget = hasNewRetries
                     ? Math.Max(floor, Math.Min(_bestWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)))
                     : Math.Max(floor, _bestWorkers);
 
@@ -465,7 +491,25 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            bool improved = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * AdaptiveImprovementThreshold;
+            if (measuredBps < _probeBaselineBps)
+            {
+                int rollbackTarget = Math.Max(floor, _bestWorkers);
+
+                _logger.LogDebug(
+                    "Slow-start pullback ({BaselineBps:F0} -> {CurrentBps:F0} B/s, congestion=False); reverting {Current} -> {Optimal} workers.",
+                    _probeBaselineBps,
+                    measuredBps,
+                    _effectiveMaxWorkers,
+                    rollbackTarget);
+
+                _probeInFlight = false;
+                _consecutiveDegradations = 0;
+                Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                ApplyWorkerLimitChangeLocked(rollbackTarget, now, currentRetries, currentDownloadedBytes,
+                    out newWorkerTarget, out slotToRelease);
+                return;
+            }
+
             if (!improved)
             {
                 int optimal = Math.Max(floor, _bestWorkers);
@@ -566,6 +610,16 @@ namespace SuperDownload.Core.Engine
             {
                 if (anyCongestion)
                 {
+                    if (!hasNewRetries && (_bestThroughputBps <= 0 || measuredBps >= _bestThroughputBps))
+                    {
+                        _bestWorkers = _effectiveMaxWorkers;
+                        _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+                        _consecutiveDegradations = 0;
+                        Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                        ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                        return;
+                    }
+
                     int target = ComputePullbackTargetLocked(floor, _effectiveMaxWorkers);
                     _consecutiveDegradations = 0;
                     Volatile.Write(ref _adaptivePhase,
@@ -608,10 +662,28 @@ namespace SuperDownload.Core.Engine
             }
 
             // Evaluate an active probe step.
+            bool improved = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * AdaptiveImprovementThreshold;
             if (anyCongestion)
             {
-                int target = Math.Max(floor,
-                    Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)));
+                if (!hasNewRetries && improved)
+                {
+                    _bestWorkers = _effectiveMaxWorkers;
+                    _bestThroughputBps = Math.Max(_bestThroughputBps, measuredBps);
+                    _probeInFlight = false;
+                    _consecutiveDegradations = 0;
+                    _logger.LogDebug(
+                        "Adaptive probe latency inflation with throughput gain ({BaselineBps:F0} -> {CurrentBps:F0} B/s); locking at {Workers} workers without pullback.",
+                        _probeBaselineBps,
+                        measuredBps,
+                        _effectiveMaxWorkers);
+                    Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Locked);
+                    ResetEvalWindowLocked(now, currentRetries, currentDownloadedBytes, skipWarmup: true);
+                    return;
+                }
+
+                int target = hasNewRetries
+                    ? Math.Max(floor, Math.Min(_probePreviousWorkers, ComputePullbackTargetLocked(floor, _effectiveMaxWorkers)))
+                    : Math.Max(floor, _probePreviousWorkers);
                 _logger.LogDebug(
                     "Adaptive probe hit congestion ({BaselineBps:F0} -> {CurrentBps:F0} B/s, retries={HasRetries}); pulling back {Current} -> {Target} workers.",
                     _probeBaselineBps,
@@ -629,7 +701,6 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            bool improved = _probeBaselineBps > 0 && measuredBps >= _probeBaselineBps * AdaptiveImprovementThreshold;
             if (improved)
             {
                 _bestWorkers = _effectiveMaxWorkers;
@@ -962,22 +1033,27 @@ namespace SuperDownload.Core.Engine
 
         private bool IsLatencyCongestedLocked(double rttMs, double headerLatencyMs, double severityMultiplier = 1.0)
         {
-            if (_baselineRttMs > 0 && double.IsFinite(rttMs) && rttMs > 0)
+            if (_baselineRttMs > 0 && double.IsFinite(rttMs) && rttMs >= RttCongestionMinAbsoluteMs)
             {
                 double rttThreshold = Math.Max(
-                    _baselineRttMs * RttCongestionRatio * severityMultiplier,
-                    _baselineRttMs + RttCongestionMinDeltaMs * severityMultiplier);
+                    RttCongestionMinAbsoluteMs,
+                    Math.Max(
+                        _baselineRttMs * RttCongestionRatio * severityMultiplier,
+                        _baselineRttMs + RttCongestionMinDeltaMs * severityMultiplier));
                 if (rttMs >= rttThreshold)
                 {
                     return true;
                 }
             }
 
-            if (_baselineHeaderLatencyMs > 0 && double.IsFinite(headerLatencyMs) && headerLatencyMs > 0)
+            if (_baselineHeaderLatencyMs > 0 && double.IsFinite(headerLatencyMs) &&
+                headerLatencyMs >= HeaderLatencyCongestionMinAbsoluteMs)
             {
                 double headerThreshold = Math.Max(
-                    _baselineHeaderLatencyMs * HeaderLatencyCongestionRatio * severityMultiplier,
-                    _baselineHeaderLatencyMs + HeaderLatencyCongestionMinDeltaMs * severityMultiplier);
+                    HeaderLatencyCongestionMinAbsoluteMs,
+                    Math.Max(
+                        _baselineHeaderLatencyMs * HeaderLatencyCongestionRatio * severityMultiplier,
+                        _baselineHeaderLatencyMs + HeaderLatencyCongestionMinDeltaMs * severityMultiplier));
                 if (headerLatencyMs >= headerThreshold)
                 {
                     return true;

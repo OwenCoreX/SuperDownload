@@ -6,11 +6,21 @@ namespace SuperDownload.Core.Engine
 {
     public partial class WorkerPoolScheduler
     {
+        private enum StrategyTransitionMode
+        {
+            InitialOrHardReset = 0,
+            Upgrade = 1,
+            SoftFaultStepDown = 2,
+            ClampAfterThrottle = 3
+        }
+
         private static readonly TimeSpan StrategyEvalInterval = TimeSpan.FromSeconds(14);
         private static readonly TimeSpan StrategySwitchCooldown = TimeSpan.FromSeconds(18);
         private const double StrategyUpgradeMinPerWorkerBps = 1024.0 * 1024.0; // 1 MB/s
         private const double StrategyUpgradeGrowthRatio = 1.25;
         private const double StrategyUpgradeMinGrowthAggregateBps = 512.0 * 1024.0; // 512 KB/s
+        private const double SoftFaultDowngradeWorkerFactor = 0.65;
+        private const int MaxAggressiveRecoveries = 2;
 
         /// <summary>
         /// Current requested strategy (Auto or manual preset).
@@ -46,12 +56,15 @@ namespace SuperDownload.Core.Engine
                 _strategyPreviousWindowBps = 0;
                 _strategyWindowStartBytes = 0;
                 _strategyDowngradeCount = 0;
-                _hasDowngradedFromAggressive = false;
+                _hasRateLimitDowngradedFromAggressive = false;
+                _aggressiveRecoveryCount = 0;
                 _strategyInitialProbeLatencyMs = selection.EffectiveLatencyMs;
                 Interlocked.Exchange(ref _runtimeRateLimitOr6xxCount, 0);
                 Interlocked.Exchange(ref _runtimeIdleTimeoutOrResetCount, 0);
+                Interlocked.Exchange(ref _runtimeThrottleRollbackCount, 0);
                 _strategyWindowStartRateLimitCount = 0;
                 _strategyWindowStartTimeoutResetCount = 0;
+                _strategyWindowStartThrottleRollbackCount = 0;
                 _strategyWindowStartTotalRetries = _diagnostics.GetTelemetrySnapshot().TotalRetryCount;
             }
 
@@ -90,7 +103,10 @@ namespace SuperDownload.Core.Engine
             }
         }
 
-        private void ApplyStrategyProfileLocked(DownloadStrategy strategy, bool resetPoolLimits, bool isUpgrade = false)
+        private void ApplyStrategyProfileLocked(
+            DownloadStrategy strategy,
+            bool resetPoolLimits,
+            StrategyTransitionMode transitionMode = StrategyTransitionMode.InitialOrHardReset)
         {
             DownloadStrategy resolved = strategy == DownloadStrategy.Auto
                 ? DownloadStrategy.Conservative
@@ -100,6 +116,8 @@ namespace SuperDownload.Core.Engine
                 : DownloadOption.ForStrategy(resolved);
 
             int previousEffectiveWorkers = _effectiveMaxWorkers;
+            int previousAdaptiveUpperBound = _adaptiveUpperBound;
+            AdaptiveScalingPhase previousPhase = (AdaptiveScalingPhase)Volatile.Read(ref _adaptivePhase);
 
             Volatile.Write(ref _currentStrategy, (int)resolved);
             _runtimeEnableAdaptiveWorkers = preset.EnableAdaptiveWorkers;
@@ -141,7 +159,7 @@ namespace SuperDownload.Core.Engine
             _slowStartInitialCap = Math.Clamp(preset.SlowStartInitialWorkers, 1, _configuredWorkers);
             _adaptiveUpperBound = preset.EnableAdaptiveWorkers ? _maxAdaptiveWorkers : _configuredWorkers;
 
-            if (isUpgrade && previousEffectiveWorkers > 0)
+            if (transitionMode == StrategyTransitionMode.Upgrade && previousEffectiveWorkers > 0)
             {
                 _effectiveMaxWorkers = Math.Clamp(
                     Math.Max(_configuredWorkers, previousEffectiveWorkers),
@@ -151,6 +169,45 @@ namespace SuperDownload.Core.Engine
                     ? AdaptiveScalingPhase.Probing
                     : (preset.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Locked : AdaptiveScalingPhase.Disabled);
                 Volatile.Write(ref _adaptivePhase, (int)upgradePhase);
+            }
+            else if (transitionMode == StrategyTransitionMode.ClampAfterThrottle && previousEffectiveWorkers > 0)
+            {
+                // Manager #4 (Throttle) already cut concurrency during this evaluation window;
+                // only clamp to the new tier's ceiling without multiplying or slashing a second time.
+                _effectiveMaxWorkers = Math.Clamp(
+                    Math.Min(previousEffectiveWorkers, _maxAdaptiveWorkers),
+                    1,
+                    _maxAdaptiveWorkers);
+                if (previousAdaptiveUpperBound > 0)
+                {
+                    _adaptiveUpperBound = Math.Clamp(
+                        Math.Min(previousAdaptiveUpperBound, _adaptiveUpperBound),
+                        _effectiveMaxWorkers,
+                        _maxAdaptiveWorkers);
+                }
+
+                AdaptiveScalingPhase clampedPhase = !preset.EnableAdaptiveWorkers
+                    ? AdaptiveScalingPhase.Disabled
+                    : (previousPhase == AdaptiveScalingPhase.Throttled
+                        ? AdaptiveScalingPhase.Throttled
+                        : AdaptiveScalingPhase.Locked);
+                Volatile.Write(ref _adaptivePhase, (int)clampedPhase);
+            }
+            else if (transitionMode == StrategyTransitionMode.SoftFaultStepDown && previousEffectiveWorkers > 0)
+            {
+                // Soft fault (503/timeout/reset) without an in-window throttle rollback:
+                // step down proportionally (* 0.65) within the new tier's [configured, maxAdaptive] range
+                // instead of dropping straight to the base floor.
+                int stepped = (int)Math.Round(
+                    previousEffectiveWorkers * SoftFaultDowngradeWorkerFactor,
+                    MidpointRounding.AwayFromZero);
+                _effectiveMaxWorkers = previousEffectiveWorkers <= _configuredWorkers
+                    ? Math.Max(1, previousEffectiveWorkers)
+                    : Math.Clamp(stepped, _configuredWorkers, _maxAdaptiveWorkers);
+                AdaptiveScalingPhase stepDownPhase = (preset.EnableAdaptiveWorkers && _effectiveMaxWorkers < _maxAdaptiveWorkers)
+                    ? AdaptiveScalingPhase.Probing
+                    : (preset.EnableAdaptiveWorkers ? AdaptiveScalingPhase.Locked : AdaptiveScalingPhase.Disabled);
+                Volatile.Write(ref _adaptivePhase, (int)stepDownPhase);
             }
             else if (_configuredWorkers >= _slowStartThreshold)
             {
@@ -168,7 +225,7 @@ namespace SuperDownload.Core.Engine
 
             _probeInFlight = false;
             _probePreviousWorkers = _effectiveMaxWorkers;
-            if (!isUpgrade)
+            if (transitionMode != StrategyTransitionMode.Upgrade)
             {
                 _bestWorkers = _effectiveMaxWorkers;
                 _bestThroughputBps = 0;
@@ -196,6 +253,7 @@ namespace SuperDownload.Core.Engine
                 _strategyWindowStartBytes = Math.Max(0, totalDownloadedBytes);
                 _strategyWindowStartRateLimitCount = Volatile.Read(ref _runtimeRateLimitOr6xxCount);
                 _strategyWindowStartTimeoutResetCount = Volatile.Read(ref _runtimeIdleTimeoutOrResetCount);
+                _strategyWindowStartThrottleRollbackCount = Volatile.Read(ref _runtimeThrottleRollbackCount);
                 _strategyWindowStartTotalRetries = telemetry.TotalRetryCount;
                 return;
             }
@@ -214,6 +272,7 @@ namespace SuperDownload.Core.Engine
                 _strategyWindowStartBytes = Math.Max(0, totalDownloadedBytes);
                 _strategyWindowStartRateLimitCount = Volatile.Read(ref _runtimeRateLimitOr6xxCount);
                 _strategyWindowStartTimeoutResetCount = Volatile.Read(ref _runtimeIdleTimeoutOrResetCount);
+                _strategyWindowStartThrottleRollbackCount = Volatile.Read(ref _runtimeThrottleRollbackCount);
                 _strategyWindowStartTotalRetries = telemetry.TotalRetryCount;
                 return;
             }
@@ -226,10 +285,12 @@ namespace SuperDownload.Core.Engine
 
             int currentRateLimit = Volatile.Read(ref _runtimeRateLimitOr6xxCount);
             int currentTimeoutReset = Volatile.Read(ref _runtimeIdleTimeoutOrResetCount);
+            int currentThrottleRollbacks = Volatile.Read(ref _runtimeThrottleRollbackCount);
             int currentTotalRetries = telemetry.TotalRetryCount;
 
             int rateLimitDelta = Math.Max(0, currentRateLimit - _strategyWindowStartRateLimitCount);
             int timeoutResetDelta = Math.Max(0, currentTimeoutReset - _strategyWindowStartTimeoutResetCount);
+            bool throttledInWindow = currentThrottleRollbacks > _strategyWindowStartThrottleRollbackCount;
             int totalRetryDelta = Math.Max(0, currentTotalRetries - _strategyWindowStartTotalRetries);
 
             double windowBps = currentSmoothedBps;
@@ -242,6 +303,8 @@ namespace SuperDownload.Core.Engine
             DownloadStrategy? nextStrategy = null;
             string? switchReason = null;
             bool isUpgrade = false;
+            bool isHardRateLimitDowngrade = false;
+            bool isSoftFaultDowngrade = false;
 
             double headerLatencyMs = _diagnostics.ReusedHeaderLatencyMs;
             int effectiveActiveWorkers = activeWorkersOverride ?? ActiveWorkers;
@@ -249,41 +312,40 @@ namespace SuperDownload.Core.Engine
             int currentEffectiveMax = Math.Max(1, EffectiveMaxWorkers);
             double perWorkerBps = windowBps / active;
 
-            bool latencyInflated = false;
-            if (current is DownloadStrategy.Aggressive or DownloadStrategy.UltraAggressive)
-            {
-                lock (_throttleLock)
-                {
-                    latencyInflated = IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.25);
-                }
-            }
-
-            // 1. Downgrade check (stability & queue-bloat protection first)
+            // 1. Downgrade check: macro tier ONLY reacts to hard faults (429/6xx or repeated 503/timeouts/resets).
+            // Fault-free RTT/TTFB inflation is delegated entirely to the inner AdaptiveController (AIMD).
             if (rateLimitDelta >= 1)
             {
                 nextStrategy = StepDownStrategy(current);
+                isHardRateLimitDowngrade = true;
                 switchReason = $"HTTP 429/6xx rate-limit or edge error (count={rateLimitDelta})";
             }
             else if (timeoutResetDelta >= 2)
             {
                 nextStrategy = StepDownStrategy(current);
+                isSoftFaultDowngrade = true;
                 switchReason = $"Repeated 503/timeouts/resets/low-speed aborts (count={timeoutResetDelta})";
             }
-            else if (latencyInflated)
-            {
-                nextStrategy = StepDownStrategy(current);
-                switchReason = $"RTT/TTFB inflation above baseline (liveRtt={telemetry.RttMs:F0}ms, ttfb={headerLatencyMs:F0}ms)";
-            }
-            // 2. Upgrade check (cautious speed-up, capped at Aggressive; blocked from re-entering Aggressive after downgrade)
+            // 2. Upgrade / Recovery check (capped at Aggressive; 429-downgraded Aggressive stays locked,
+            // while soft-fault downgrades may recover up to MaxAggressiveRecoveries times once clean and latency-healthy)
             else if (current is DownloadStrategy.UltraConservative or DownloadStrategy.Conservative &&
                      _strategyDowngradeCount < 3 &&
-                     !(current == DownloadStrategy.Conservative && _hasDowngradedFromAggressive) &&
+                     !(current == DownloadStrategy.Conservative &&
+                       (_hasRateLimitDowngradedFromAggressive || _aggressiveRecoveryCount >= MaxAggressiveRecoveries)) &&
                      totalRetryDelta == 0 &&
                      rateLimitDelta == 0 &&
                      timeoutResetDelta == 0 &&
                      CurrentSpeedLimitBytesPerSecond <= 0)
             {
-                TimeSpan upgradeCooldown = TimeSpan.FromTicks(StrategySwitchCooldown.Ticks * (1L << Math.Min(_strategyDowngradeCount, 3)));
+                bool latencyInflated;
+                lock (_throttleLock)
+                {
+                    latencyInflated = IsLatencyCongestedLocked(telemetry.RttMs, headerLatencyMs, severityMultiplier: 1.0);
+                }
+
+                TimeSpan upgradeCooldown = _hasRateLimitDowngradedFromAggressive
+                    ? TimeSpan.FromTicks(StrategySwitchCooldown.Ticks * (1L << Math.Min(_strategyDowngradeCount, 3)))
+                    : StrategySwitchCooldown;
                 bool upgradeCooldownElapsed = _strategyLastSwitchTimestamp == 0 ||
                                               _timeProvider.GetElapsedTime(_strategyLastSwitchTimestamp, now) >= upgradeCooldown;
 
@@ -291,13 +353,16 @@ namespace SuperDownload.Core.Engine
                 bool workersNearCapacity = effectiveActiveWorkers >= nearFullLoadThreshold;
                 bool hasPendingChunks = hasPendingChunksOverride ?? _channel.Reader.TryPeek(out _);
 
-                if (upgradeCooldownElapsed && workersNearCapacity && hasPendingChunks)
+                if (!latencyInflated && upgradeCooldownElapsed && workersNearCapacity && hasPendingChunks)
                 {
                     bool strongGrowth = _strategyPreviousWindowBps > 0 &&
                                         windowBps >= _strategyPreviousWindowBps * StrategyUpgradeGrowthRatio &&
                                         windowBps >= StrategyUpgradeMinGrowthAggregateBps;
-                    bool notSaturated = AdaptivePhase != AdaptiveScalingPhase.Locked &&
-                                        (_strategyPreviousWindowBps <= 0 || windowBps >= _strategyPreviousWindowBps * 1.05);
+                    bool ceilingBound = currentEffectiveMax >= MaxAdaptiveWorkers;
+                    bool notSaturated = ceilingBound
+                        ? (_strategyPreviousWindowBps <= 0 || windowBps >= _strategyPreviousWindowBps * 0.95)
+                        : (AdaptivePhase != AdaptiveScalingPhase.Locked &&
+                           (_strategyPreviousWindowBps <= 0 || windowBps >= _strategyPreviousWindowBps * 1.05));
                     bool healthyPerWorker = perWorkerBps > StrategyUpgradeMinPerWorkerBps && notSaturated;
 
                     if (healthyPerWorker || strongGrowth)
@@ -317,6 +382,7 @@ namespace SuperDownload.Core.Engine
             _strategyWindowStartBytes = Math.Max(0, totalDownloadedBytes);
             _strategyWindowStartRateLimitCount = currentRateLimit;
             _strategyWindowStartTimeoutResetCount = currentTimeoutReset;
+            _strategyWindowStartThrottleRollbackCount = currentThrottleRollbacks;
             _strategyWindowStartTotalRetries = currentTotalRetries;
 
             if (!nextStrategy.HasValue || nextStrategy.Value == current || string.IsNullOrEmpty(switchReason))
@@ -324,27 +390,47 @@ namespace SuperDownload.Core.Engine
                 return;
             }
 
-            if (!isUpgrade)
+            if (isUpgrade)
+            {
+                if (current == DownloadStrategy.Conservative &&
+                    nextStrategy.Value == DownloadStrategy.Aggressive &&
+                    _strategyDowngradeCount > 0)
+                {
+                    _aggressiveRecoveryCount++;
+                }
+            }
+            else
             {
                 _strategyDowngradeCount++;
-                if (current == DownloadStrategy.Aggressive && nextStrategy.Value == DownloadStrategy.Conservative)
+                if (isHardRateLimitDowngrade &&
+                    current == DownloadStrategy.Aggressive &&
+                    nextStrategy.Value == DownloadStrategy.Conservative)
                 {
-                    _hasDowngradedFromAggressive = true;
+                    _hasRateLimitDowngradedFromAggressive = true;
                 }
 
-                // Immediately clear fault counters on downgrade so residual faults from the previous tier
-                // cannot trigger a cascading downgrade when the cooldown expires.
+                // Immediately clear fault counters and pre-downgrade throughput baseline so residual faults
+                // or higher-tier throughput cannot skew post-downgrade recovery checks.
+                _strategyPreviousWindowBps = 0;
                 Interlocked.Exchange(ref _runtimeRateLimitOr6xxCount, 0);
                 Interlocked.Exchange(ref _runtimeIdleTimeoutOrResetCount, 0);
                 _strategyWindowStartRateLimitCount = 0;
                 _strategyWindowStartTimeoutResetCount = 0;
             }
 
+            StrategyTransitionMode transitionMode = isUpgrade
+                ? StrategyTransitionMode.Upgrade
+                : throttledInWindow
+                    ? StrategyTransitionMode.ClampAfterThrottle
+                    : isSoftFaultDowngrade
+                        ? StrategyTransitionMode.SoftFaultStepDown
+                        : StrategyTransitionMode.InitialOrHardReset;
+
             int newWorkerTarget = 0;
             TaskCompletionSource? slotToRelease = null;
             lock (_throttleLock)
             {
-                ApplyStrategyProfileLocked(nextStrategy.Value, resetPoolLimits: true, isUpgrade: isUpgrade);
+                ApplyStrategyProfileLocked(nextStrategy.Value, resetPoolLimits: true, transitionMode: transitionMode);
                 _strategyLastSwitchTimestamp = now;
                 newWorkerTarget = _effectiveMaxWorkers;
                 slotToRelease = _slotSignal;

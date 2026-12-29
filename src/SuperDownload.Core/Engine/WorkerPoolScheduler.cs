@@ -89,8 +89,10 @@ namespace SuperDownload.Core.Engine
         private const int LockedCleanWindowsForRecovery = 3;
         private const double RttCongestionRatio = 1.75;
         private const double RttCongestionMinDeltaMs = 30.0;
+        private const double RttCongestionMinAbsoluteMs = 100.0;
         private const double HeaderLatencyCongestionRatio = 2.0;
         private const double HeaderLatencyCongestionMinDeltaMs = 80.0;
+        private const double HeaderLatencyCongestionMinAbsoluteMs = 250.0;
 
         private readonly HttpClient _httpClient;
         private int _configuredWorkers;
@@ -128,15 +130,18 @@ namespace SuperDownload.Core.Engine
         private TimeSpan _runtimeMaxRetryDelay;
         private int _runtimeRateLimitOr6xxCount;
         private int _runtimeIdleTimeoutOrResetCount;
+        private int _runtimeThrottleRollbackCount;
         private long _strategyLastEvalTimestamp;
         private long _strategyLastSwitchTimestamp;
         private int _strategyWindowStartRateLimitCount;
         private int _strategyWindowStartTimeoutResetCount;
         private int _strategyWindowStartTotalRetries;
+        private int _strategyWindowStartThrottleRollbackCount;
         private long _strategyWindowStartBytes;
         private double _strategyPreviousWindowBps;
         private int _strategyDowngradeCount;
-        private bool _hasDowngradedFromAggressive;
+        private bool _hasRateLimitDowngradedFromAggressive;
+        private int _aggressiveRecoveryCount;
         private double? _strategyInitialProbeLatencyMs;
 
         private readonly ConcurrentDictionary<string, DownloadJobTracker> _activeJobs = new();

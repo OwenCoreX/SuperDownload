@@ -328,6 +328,7 @@ namespace SuperDownload.Core.Engine
             _bestWorkers = newLimit;
             _bestThroughputBps = 0;
             _lastThrottleEventTimestamp = now;
+            Interlocked.Increment(ref _runtimeThrottleRollbackCount);
             ResetEvalWindowLocked(now, currentRetries, -1, skipWarmup: false);
             Volatile.Write(ref _adaptivePhase, (int)AdaptiveScalingPhase.Throttled);
 
