@@ -107,4 +107,23 @@ public sealed class MirrorSourceManagerTests
         // Excluding mirror1 picks primary (earlier 10s cooldown than mirror2)
         Assert.AreEqual(primary, manager.SelectBestUrl(excludeUrl: mirror1));
     }
+
+    [TestMethod]
+    public void GetHealthSnapshot_TracksAvailableAndCoolingDownMirrors()
+    {
+        const string primary = "https://p.example.com/f.bin";
+        const string mirror1 = "https://m1.example.com/f.bin";
+        const string mirror2 = "https://m2.example.com/f.bin";
+        var manager = new MirrorSourceManager(primary, [mirror1, mirror2]);
+
+        Assert.AreEqual((3, 3), manager.GetHealthSnapshot());
+
+        manager.AcquireUrl();
+        manager.ReleaseUrl(primary, 0, TimeSpan.FromMilliseconds(50), succeeded: false, isRateLimited: true);
+        Assert.AreEqual((2, 3), manager.GetHealthSnapshot());
+
+        manager.AcquireUrl();
+        manager.ReleaseUrl(mirror1, 0, TimeSpan.FromMilliseconds(50), succeeded: false, isRateLimited: false);
+        Assert.AreEqual((1, 3), manager.GetHealthSnapshot());
+    }
 }

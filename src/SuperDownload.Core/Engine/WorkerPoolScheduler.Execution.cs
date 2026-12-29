@@ -1042,6 +1042,8 @@ namespace SuperDownload.Core.Engine
                         $"Hedged request won: Worker #{workerId} beat Worker #{hedgedWork.OriginalWorkerId} on Chunk #{hedgedWork.Chunk.Index} ({expectedLength} bytes in {elapsed.TotalMilliseconds:F0} ms).",
                         chunkIndex: hedgedWork.Chunk.Index);
 
+                    Interlocked.Increment(ref _hedgeWonCount);
+
                     HedgedRequestWon?.Invoke(
                         this,
                         new HedgedRequestEventArgs(

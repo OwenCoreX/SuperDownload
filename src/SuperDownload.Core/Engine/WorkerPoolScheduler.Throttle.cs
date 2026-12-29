@@ -86,6 +86,7 @@ namespace SuperDownload.Core.Engine
                 if (job.TryAcquireHedgedTask(racerWorkerId, triggerDelay, maxCopies, out hedgedWork, perChunkAvgBps, _tailOnlyMaxActiveChunks, _hedgeSlowSpeedRatio, _tailMinProgressRatio) &&
                     hedgedWork != null)
                 {
+                    Interlocked.Increment(ref _hedgeStartedCount);
                     return true;
                 }
             }

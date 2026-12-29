@@ -1262,6 +1262,8 @@ namespace SuperDownload.Core.Engine
 
             int? slowestChunkIndex = null;
             long slowestChunkRemaining = 0;
+            int availableMirrors = 0;
+            int totalMirrors = 0;
             foreach (var job in _activeJobs.Values)
             {
                 var (chunkIdx, remaining) = job.GetSlowestActiveChunkSnapshot();
@@ -1269,6 +1271,22 @@ namespace SuperDownload.Core.Engine
                 {
                     slowestChunkIndex = chunkIdx;
                     slowestChunkRemaining = remaining;
+                }
+
+                if (totalMirrors == 0 && job.MirrorManager is { HasMirrors: true } mm)
+                {
+                    (availableMirrors, totalMirrors) = mm.GetHealthSnapshot();
+                }
+            }
+
+            long cooldownUntilTicks = Interlocked.Read(ref _rateLimitCooldownUntilTicks);
+            double cooldownRemainingSec = 0.0;
+            if (cooldownUntilTicks > 0)
+            {
+                double rem = (new DateTimeOffset(cooldownUntilTicks, TimeSpan.Zero) - DateTimeOffset.UtcNow).TotalSeconds;
+                if (rem > 0.0)
+                {
+                    cooldownRemainingSec = rem;
                 }
             }
 
@@ -1285,7 +1303,13 @@ namespace SuperDownload.Core.Engine
                 MaxAdaptiveWorkers: _maxAdaptiveWorkers,
                 AdaptivePhase: AdaptivePhase,
                 RequestedStrategy: _requestedStrategy,
-                EffectiveStrategy: EffectiveStrategy);
+                EffectiveStrategy: EffectiveStrategy,
+                HedgeStartedCount: Volatile.Read(ref _hedgeStartedCount),
+                HedgeWonCount: Volatile.Read(ref _hedgeWonCount),
+                RateLimitCooldownRemainingSeconds: cooldownRemainingSec,
+                StrategyDowngradeCount: Volatile.Read(ref _strategyDowngradeCount),
+                AvailableMirrors: availableMirrors,
+                TotalMirrors: totalMirrors);
         }
 
         /// <summary>

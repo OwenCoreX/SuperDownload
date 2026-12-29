@@ -44,6 +44,27 @@ namespace SuperDownload.ConsoleApp.Localization
         public string StatusThreadsActive => T("Thr(Act, Init)", "线程(活跃, 原始)", "執行緒(活躍, 原始)");
         public string StatusIdleShort => T("Idle", "空闲", "閒置");
         public string StatusStealsShort => T("Steals", "窃取", "竊取");
+        public string StatusHedgeShort => T("Hedge", "对冲", "對沖");
+        public string StatusHedgeSummary(int started, int won) => T(
+            $"{started} (W {won})",
+            $"{started} (胜 {won})",
+            $"{started} (勝 {won})");
+        public string StatusMirrorsShort => T("Mirrors", "镜像", "鏡像");
+        public string StatusMirrorsSummary(int available, int total) => T(
+            $"{available}/{total} OK",
+            $"{available}/{total} 可用",
+            $"{available}/{total} 可用");
+        public string StatusThrottleCooldownTag(int seconds) => T(
+            $" ↓Throttle {seconds}s",
+            $" ↓限流退避 {seconds}s",
+            $" ↓限流退避 {seconds}s");
+        public string StatusThrottledTag => T(
+            " ↓Throttled",
+            " ↓限流降速",
+            " ↓限流降速");
+        public string StatusDowngradedTag(int count) => count > 1
+            ? T($" ↓Downgraded×{count}", $" ↓已降档×{count}", $" ↓已降檔×{count}")
+            : T(" ↓Downgraded", " ↓已降档", " ↓已降檔");
         public string StatusChunks => T("Chunks", "分块", "分塊");
         public string StatusLocationLabel => T("Loc", "位置", "位置");
         public string StatusHealthy => T("OK", "正常", "正常");

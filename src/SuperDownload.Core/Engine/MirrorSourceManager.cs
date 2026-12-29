@@ -73,6 +73,33 @@ public sealed class MirrorSourceManager
     public bool HasMirrors => _sources.Length > 1;
 
     /// <summary>
+    /// Returns the number of currently available (not cooling down) sources and the total managed sources.
+    /// 返回当前可用（未处于冷却状态）的源数量与托管的总源数量。
+    /// </summary>
+    public (int AvailableCount, int TotalCount) GetHealthSnapshot()
+    {
+        if (_sources.Length <= 1)
+        {
+            return (_sources.Length, _sources.Length);
+        }
+
+        long now = Stopwatch.GetTimestamp();
+        lock (_sync)
+        {
+            int available = 0;
+            for (int i = 0; i < _sources.Length; i++)
+            {
+                if (!_sources[i].IsCoolingDown(now))
+                {
+                    available++;
+                }
+            }
+
+            return (available, _sources.Length);
+        }
+    }
+
+    /// <summary>
     /// Selects the best currently available URL based on <c>EMA throughput / (inFlight + 1)</c>,
     /// avoiding cooled-down sources unless all sources are cooling down.
     /// Does not modify in-flight counts; use <see cref="AcquireUrl"/> / <see cref="ReleaseUrl"/> for leased tracking.

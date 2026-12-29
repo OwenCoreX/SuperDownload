@@ -162,6 +162,31 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             };
 
+            if (status.SchedulerTelemetry is { HedgeStartedCount: > 0 } simpleHedge)
+            {
+                leftGroups.Add(
+                [
+                    new ColoredSegment($"{_strings.StatusHedgeShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(
+                        _strings.StatusHedgeSummary(simpleHedge.HedgeStartedCount, simpleHedge.HedgeWonCount),
+                        Fg: simpleHedge.HedgeWonCount > 0 ? UIColors.BrightGreen : UIColors.Yellow,
+                        FallbackFg: simpleHedge.HedgeWonCount > 0 ? ConsoleColor.Green : ConsoleColor.Yellow)
+                ]);
+            }
+
+            if (status.SchedulerTelemetry is { TotalMirrors: > 1 } simpleMirrors)
+            {
+                (Rgb mirrorFg, ConsoleColor mirrorFallback) = ResolveMirrorHealthColor(simpleMirrors.AvailableMirrors, simpleMirrors.TotalMirrors);
+                leftGroups.Add(
+                [
+                    new ColoredSegment($"{_strings.StatusMirrorsShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(
+                        _strings.StatusMirrorsSummary(simpleMirrors.AvailableMirrors, simpleMirrors.TotalMirrors),
+                        Fg: mirrorFg,
+                        FallbackFg: mirrorFallback)
+                ]);
+            }
+
             if (status.SpeedLimitBytesPerSecond > 0)
             {
                 leftGroups.Add(
@@ -579,6 +604,18 @@ namespace SuperDownload.ConsoleApp.UI
                     FallbackFg: status.StealCount > 0 ? ConsoleColor.Yellow : ConsoleColor.Gray)
             ]);
 
+            if (sched != null && sched.HedgeStartedCount > 0)
+            {
+                row1Groups.Add(
+                [
+                    new ColoredSegment($"{_strings.StatusHedgeShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                    new ColoredSegment(
+                        _strings.StatusHedgeSummary(sched.HedgeStartedCount, sched.HedgeWonCount),
+                        Fg: sched.HedgeWonCount > 0 ? UIColors.BrightGreen : UIColors.Yellow,
+                        FallbackFg: sched.HedgeWonCount > 0 ? ConsoleColor.Green : ConsoleColor.Yellow)
+                ]);
+            }
+
             row1Groups.Add(
             [
                 new ColoredSegment($"{_strings.StatusChunks}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
@@ -745,12 +782,65 @@ namespace SuperDownload.ConsoleApp.UI
                     row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                     row4.Add(new ColoredSegment($"{stratLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
                     row4.Add(new ColoredSegment(stratVal, Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow));
+
+                    if (sched.RateLimitCooldownRemainingSeconds > 0.05)
+                    {
+                        int remainSec = Math.Max(1, (int)Math.Ceiling(sched.RateLimitCooldownRemainingSeconds));
+                        row4.Add(new ColoredSegment(
+                            _strings.StatusThrottleCooldownTag(remainSec),
+                            Fg: UIColors.Red,
+                            Bold: true,
+                            FallbackFg: ConsoleColor.Red));
+                    }
+                    else if (sched.AdaptivePhase == AdaptiveScalingPhase.Throttled)
+                    {
+                        row4.Add(new ColoredSegment(
+                            _strings.StatusThrottledTag,
+                            Fg: UIColors.Orange,
+                            Bold: true,
+                            FallbackFg: ConsoleColor.DarkYellow));
+                    }
+                    else if (sched.StrategyDowngradeCount > 0)
+                    {
+                        row4.Add(new ColoredSegment(
+                            _strings.StatusDowngradedTag(sched.StrategyDowngradeCount),
+                            Fg: UIColors.Orange,
+                            Bold: false,
+                            FallbackFg: ConsoleColor.DarkYellow));
+                    }
+
+                    if (sched.TotalMirrors > 1)
+                    {
+                        (Rgb mirrorFg, ConsoleColor mirrorFallback) = ResolveMirrorHealthColor(sched.AvailableMirrors, sched.TotalMirrors);
+                        row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                        row4.Add(new ColoredSegment($"{_strings.StatusMirrorsShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
+                        row4.Add(new ColoredSegment(
+                            _strings.StatusMirrorsSummary(sched.AvailableMirrors, sched.TotalMirrors),
+                            Fg: mirrorFg,
+                            Bold: false,
+                            FallbackFg: mirrorFallback));
+                    }
                 }
 
                 rows.Add(row4);
             }
 
             return rows;
+        }
+
+        private static (Rgb Fg, ConsoleColor Fallback) ResolveMirrorHealthColor(int available, int total)
+        {
+            if (available <= 0)
+            {
+                return (UIColors.Red, ConsoleColor.Red);
+            }
+
+            if (available < total)
+            {
+                return (UIColors.Yellow, ConsoleColor.Yellow);
+            }
+
+            return (UIColors.BrightGreen, ConsoleColor.Green);
         }
 
         private static List<IReadOnlyList<ColoredSegment>> WrapLogSegments(

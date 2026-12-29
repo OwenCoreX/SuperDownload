@@ -34,7 +34,13 @@ namespace SuperDownload.Core.Engine
         int MaxAdaptiveWorkers,
         AdaptiveScalingPhase AdaptivePhase,
         DownloadStrategy RequestedStrategy = DownloadStrategy.Auto,
-        DownloadStrategy EffectiveStrategy = DownloadStrategy.Conservative);
+        DownloadStrategy EffectiveStrategy = DownloadStrategy.Conservative,
+        int HedgeStartedCount = 0,
+        int HedgeWonCount = 0,
+        double RateLimitCooldownRemainingSeconds = 0.0,
+        int StrategyDowngradeCount = 0,
+        int AvailableMirrors = 0,
+        int TotalMirrors = 0);
 
     public partial class WorkerPoolScheduler : IAsyncDisposable
     {
@@ -181,6 +187,8 @@ namespace SuperDownload.Core.Engine
         private long _rateLimitCooldownUntilTicks;
         private int _activeWorkers;
         private int _activeHedgeWorkers;
+        private int _hedgeStartedCount;
+        private int _hedgeWonCount;
         private int _serverHintCaptured;
         private long _lastThroughputSampleTimestamp;
         private long _lastStragglerEvalTimestamp;
@@ -335,6 +343,8 @@ namespace SuperDownload.Core.Engine
             _lastThrottleEventTimestamp = 0;
             _successesSinceThrottle = 0;
             _rateLimitCooldownUntilTicks = 0;
+            Volatile.Write(ref _hedgeStartedCount, 0);
+            Volatile.Write(ref _hedgeWonCount, 0);
             _evalWindowState = AdaptiveEvalWindowState.Warmup;
             _evalStateTimestamp = 0;
             _sampleStartDownloadedBytes = -1;
