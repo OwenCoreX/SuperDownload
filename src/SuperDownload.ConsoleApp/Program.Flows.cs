@@ -396,6 +396,13 @@ public partial class Program
                 IsDownloadable = true,
                 IsSuccess = true,
                 HttpStatusCode = liveProbe.HttpStatusCode,
+                HttpVersion = liveProbe.HttpVersion,
+                HttpStatusLine = liveProbe.HttpStatusLine,
+                HttpHeadersString = liveProbe.HttpHeadersString,
+                ResponseHeaders = liveProbe.ResponseHeaders,
+                ContentHeaders = liveProbe.ContentHeaders,
+                RemoteIp = liveProbe.RemoteIp,
+                ServerLocation = liveProbe.ServerLocation,
                 ErrorMessage = liveProbe.ErrorMessage
             };
         }
@@ -429,6 +436,9 @@ public partial class Program
             ErrorCategory = liveProbe.ErrorCategory,
             ErrorMessage = liveProbe.ErrorMessage,
             HttpHeadersString = liveProbe.HttpHeadersString,
+            HttpStatusLine = liveProbe.HttpStatusLine,
+            ResponseHeaders = liveProbe.ResponseHeaders,
+            ContentHeaders = liveProbe.ContentHeaders,
             RequestHeadersString = liveProbe.RequestHeadersString,
             HttpVersion = liveProbe.HttpVersion,
             RedirectHops = liveProbe.RedirectHops,
