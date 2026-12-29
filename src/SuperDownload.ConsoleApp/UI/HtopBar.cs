@@ -87,8 +87,11 @@ namespace SuperDownload.ConsoleApp.UI
 
                 if (currentCol < width)
                 {
-                    bool extendCyanToEdge = isLastItem && item.Enabled;
-                    string fittedLabel = TextWidth.Fit(labelText, width - currentCol, padRight: extendCyanToEdge);
+                    bool extendCyanToEdge = isLastItem && item.Enabled && rowOffset == 0;
+                    string effectiveLabel = isLastItem && rowOffset > 0
+                        ? $" {item.Label ?? string.Empty} "
+                        : labelText;
+                    string fittedLabel = TextWidth.Fit(effectiveLabel, width - currentCol, padRight: extendCyanToEdge);
                     int labelWidth = TextWidth.Measure(fittedLabel);
                     if (labelWidth > 0)
                     {

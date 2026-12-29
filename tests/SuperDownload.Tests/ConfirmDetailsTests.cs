@@ -239,7 +239,33 @@ public sealed class ConfirmDetailsTests
         Assert.AreEqual(1, rows.Count);
         string flat = Flatten(rows[0]);
         Assert.IsTrue(flat.StartsWith("C 复制 Esc 返回", StringComparison.Ordinal), $"Unexpected bar text: \"{flat}\"");
+        Assert.AreEqual(40, TextWidth.Measure(flat), "Single-row bar should extend last item to full width.");
         Assert.AreEqual(2, hitboxes.Count);
         Assert.AreEqual(hitboxes[0].EndColExclusive, hitboxes[1].StartCol);
+    }
+
+    [TestMethod]
+    public void HtopBarLayout_MultiRowWrappedBar_DoesNotStretchLastItemOnSecondRow()
+    {
+        HtopItem[] items =
+        [
+            new("Enter", "开始", "start", Enabled: true),
+            new("F2", "重命名", "rename", Enabled: true),
+            new("F3", "代理", "proxy", Enabled: true),
+            new("Esc", "取消", "cancel", Enabled: true)
+        ];
+
+        // Width 30 forces "Esc 取消" onto row 1.
+        IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.Layout(items, 30, out IReadOnlyList<HtopHitbox> hitboxes);
+
+        Assert.AreEqual(2, rows.Count);
+        string secondRow = Flatten(rows[1]);
+        Assert.AreEqual("Esc 取消 ", secondRow);
+        Assert.IsTrue(TextWidth.Measure(secondRow) < 30, "Wrapped row should not stretch last item to full width.");
+
+        HtopHitbox lastHitbox = hitboxes[^1];
+        Assert.AreEqual(1, lastHitbox.RowOffset);
+        Assert.AreEqual(0, lastHitbox.StartCol);
+        Assert.AreEqual(TextWidth.Measure("Esc 取消 "), lastHitbox.EndColExclusive);
     }
 }
