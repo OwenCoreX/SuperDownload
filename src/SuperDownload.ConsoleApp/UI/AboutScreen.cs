@@ -292,7 +292,7 @@ namespace SuperDownload.ConsoleApp.UI
             int contentBottomExclusive = Math.Max(contentStartRow + 1, height - barRowCount - statusRowCount);
             int viewportRows = Math.Max(1, contentBottomExclusive - contentStartRow);
 
-            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(info, state, strings, width);
+            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(info, state, strings, width, height);
             state.TotalLines = lines.Count;
             state.ViewportRows = viewportRows;
             state.ScrollOffset = ClampScroll(state.ScrollOffset, state.TotalLines, viewportRows);
@@ -359,10 +359,11 @@ namespace SuperDownload.ConsoleApp.UI
             AboutInfoSnapshot info,
             ScreenState state,
             ConsoleStrings strings,
-            int width)
+            int width,
+            int height)
         {
-            var lines = new List<IReadOnlyList<ColoredSegment>>(32);
-            int labelWidth = strings.IsZhCn ? 6 : 10;
+            var lines = new List<IReadOnlyList<ColoredSegment>>(40);
+            int labelWidth = strings.IsZh ? 6 : 10;
 
             void AddBlank() => lines.Add(Array.Empty<ColoredSegment>());
 
@@ -436,6 +437,62 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
+            void AddCapabilityBadgesRow(
+                string label,
+                IReadOnlyList<(string Icon, string Label, TerminalCapabilitySupport Support)> badges)
+            {
+                string paddedLabel = TextWidth.Fit(label, labelWidth, padRight: true);
+                string continuationIndent = new(' ', labelWidth + 5);
+                int prefixCols = labelWidth + 5;
+                int maxRowCols = Math.Max(prefixCols + 16, width - 1);
+
+                List<ColoredSegment> currentRow =
+                [
+                    new ColoredSegment($"  {paddedLabel} ", UIColors.Gray, null, Bold: false, FallbackFg: ConsoleColor.Gray),
+                    new ColoredSegment(": ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                ];
+                int currentCols = prefixCols;
+                bool isFirstBadgeOnRow = true;
+
+                foreach ((string icon, string badgeLabel, TerminalCapabilitySupport support) in badges)
+                {
+                    string text = $"{icon} {badgeLabel}";
+                    int sepCols = isFirstBadgeOnRow ? 0 : 2;
+                    int badgeCols = TextWidth.Measure(text);
+
+                    if (!isFirstBadgeOnRow && currentCols + sepCols + badgeCols > maxRowCols)
+                    {
+                        lines.Add(currentRow);
+                        currentRow =
+                        [
+                            new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                        ];
+                        currentCols = prefixCols;
+                        isFirstBadgeOnRow = true;
+                        sepCols = 0;
+                    }
+
+                    if (!isFirstBadgeOnRow)
+                    {
+                        currentRow.Add(new ColoredSegment("  ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray));
+                        currentCols += 2;
+                    }
+
+                    (Rgb rgb, ConsoleColor fallback) = support switch
+                    {
+                        TerminalCapabilitySupport.Supported => (UIColors.Green, ConsoleColor.Green),
+                        TerminalCapabilitySupport.Limited => (UIColors.Yellow, ConsoleColor.Yellow),
+                        _ => (UIColors.DarkGray, ConsoleColor.DarkGray)
+                    };
+
+                    currentRow.Add(new ColoredSegment(text, rgb, null, Bold: false, FallbackFg: fallback));
+                    currentCols += badgeCols;
+                    isFirstBadgeOnRow = false;
+                }
+
+                lines.Add(currentRow);
+            }
+
             // 1. Identity
             AddSection(strings.AboutSectionIdentity);
             AddRow(strings.AboutLabelProject, $"{info.ProjectName} — {strings.AboutTagline}", UIColors.White, ConsoleColor.White);
@@ -461,7 +518,29 @@ namespace SuperDownload.ConsoleApp.UI
 
             AddBlank();
 
-            // 4. Key Directories
+            // 4. Terminal Capabilities
+            AddSection(strings.AboutSectionTerminal);
+            int liveCols = width + 1;
+            string terminalSummary = AboutInfoProvider.FormatTerminalSummary(info.Terminal, strings, liveCols, height);
+            (Rgb termRgb, ConsoleColor termFallback) = info.Terminal.IsInteractive
+                ? (UIColors.White, ConsoleColor.White)
+                : (UIColors.DarkGray, ConsoleColor.DarkGray);
+            AddRow(strings.AboutLabelTerminal, terminalSummary, termRgb, termFallback);
+
+            string colorSummary = AboutInfoProvider.FormatColorSummary(info.Terminal, strings);
+            (Rgb colorRgb, ConsoleColor colorFallback) = info.Terminal.ColorLevel switch
+            {
+                TerminalColorLevel.TrueColor24Bit => (UIColors.Green, ConsoleColor.Green),
+                TerminalColorLevel.Palette256 => (UIColors.Cyan, ConsoleColor.Cyan),
+                TerminalColorLevel.Ansi16 => (UIColors.Yellow, ConsoleColor.Yellow),
+                _ => (UIColors.DarkGray, ConsoleColor.DarkGray)
+            };
+            AddRow(strings.AboutLabelColor, colorSummary, colorRgb, colorFallback);
+            AddCapabilityBadgesRow(strings.AboutLabelFeatures, AboutInfoProvider.BuildCapabilityBadges(info.Terminal, strings));
+
+            AddBlank();
+
+            // 5. Key Directories
             AddSection(strings.AboutSectionDirectories);
             AddRow(strings.AboutLabelConfigDir, info.ConfigDirectory, UIColors.White, ConsoleColor.White);
             AddRow(strings.AboutLabelLogsDir, info.LogsDirectory, UIColors.White, ConsoleColor.White);

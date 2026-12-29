@@ -17,6 +17,7 @@ namespace SuperDownload.ConsoleApp.Localization
         public string AboutSectionIdentity => T("Identity", "基础信息", "基本資訊");
         public string AboutSectionRuntime => T("Runtime & Environment", "运行环境", "執行環境");
         public string AboutSectionHardware => T("Hardware Specs", "环境配置", "硬體規格");
+        public string AboutSectionTerminal => T("Terminal Capabilities", "终端能力", "終端能力");
         public string AboutSectionDirectories => T("Key Directories", "关键路径", "關鍵路徑");
         public string AboutSectionDependencies => T("Open-Source Dependencies", "开源依赖", "開源相依性");
 
@@ -33,6 +34,23 @@ namespace SuperDownload.ConsoleApp.Localization
         public string AboutLabelGpu => T("GPU", "显卡", "顯示卡");
         public string AboutLabelNic => T("NIC", "网卡", "網路卡");
         public string AboutHardwareUnknown => T("Unknown", "未知", "未知");
+
+        public string AboutLabelTerminal => T("Terminal", "终端", "終端");
+        public string AboutLabelColor => T("Color", "色彩", "色彩");
+        public string AboutLabelFeatures => T("Features", "能力", "能力");
+        public string AboutTerminalRedirected => T("Redirected / Non-TTY", "重定向 / 非交互终端", "重新導向 / 非互動終端");
+        public string AboutTerminalColorTrueColor => T("TrueColor (24-bit)", "真彩色 (24-bit)", "真彩色 (24-bit)");
+        public string AboutTerminalColor256 => T("256-Color (8-bit)", "256 色 (8-bit)", "256 色 (8-bit)");
+        public string AboutTerminalColor16Ansi => T("16-Color (ANSI)", "16 色 (ANSI)", "16 色 (ANSI)");
+        public string AboutTerminalColor16Legacy => T("16-Color (Legacy)", "16 色 (传统模式)", "16 色 (傳統模式)");
+        public string AboutTerminalColorNone => T("None", "无色彩", "無色彩");
+        public string AboutTerminalCapAnsiVt => "ANSI/VT";
+        public string AboutTerminalCapAltScreen => T("Alt Screen", "备用屏幕", "備用螢幕");
+        public string AboutTerminalCapTaskbarProgress => T("Taskbar (OSC 9;4)", "任务栏进度(OSC 9;4)", "工作列進度(OSC 9;4)");
+        public string AboutTerminalCapTaskbarDisabled => T("Taskbar (disabled)", "任务栏进度(已禁用)", "工作列進度(已停用)");
+        public string AboutTerminalCapMouse => T("Mouse", "鼠标交互", "滑鼠互動");
+        public string AboutTerminalCapUnicode => "Unicode";
+        public string AboutTerminalCapClipboard => T("Clipboard", "剪贴板", "剪貼簿");
 
         public string AboutLabelConfigDir => T("Config", "配置", "設定");
         public string AboutLabelLogsDir => T("Logs", "日志", "日誌");

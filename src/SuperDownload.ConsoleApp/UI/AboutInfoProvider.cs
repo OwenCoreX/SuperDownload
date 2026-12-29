@@ -31,6 +31,7 @@ namespace SuperDownload.ConsoleApp.UI
         string Architecture,
         string DeploymentMode,
         HardwareInfoSnapshot Hardware,
+        TerminalCapabilitiesSnapshot Terminal,
         string ConfigDirectory,
         string LogsDirectory,
         string DownloadDirectory,
@@ -69,6 +70,7 @@ namespace SuperDownload.ConsoleApp.UI
                 ReadDependenciesFromDepsJson(assembly);
 
             HardwareInfoSnapshot hardware = HardwareInfoProvider.Collect();
+            TerminalCapabilitiesSnapshot terminal = TerminalCapabilitiesProvider.Collect();
 
             return new AboutInfoSnapshot(
                 ProjectName: ProjectName,
@@ -79,6 +81,7 @@ namespace SuperDownload.ConsoleApp.UI
                 Architecture: RuntimeInformation.OSArchitecture.ToString(),
                 DeploymentMode: deploymentMode,
                 Hardware: hardware,
+                Terminal: terminal,
                 ConfigDirectory: Path.GetFullPath(configDir),
                 LogsDirectory: logsDir,
                 DownloadDirectory: resolvedDownloadDir,
@@ -113,6 +116,11 @@ namespace SuperDownload.ConsoleApp.UI
             AppendMultiValueMarkdown(sb, strings.AboutLabelGpu, info.Hardware.GpuDevices.Select(d => d.Name).ToList(), strings.AboutHardwareUnknown);
             AppendMultiValueMarkdown(sb, strings.AboutLabelNic, info.Hardware.NicDevices.Select(d => d.Name).ToList(), strings.AboutHardwareUnknown);
             sb.AppendLine();
+            sb.AppendLine($"#### {strings.AboutSectionTerminal}");
+            sb.AppendLine($"- **{strings.AboutLabelTerminal}**: {FormatTerminalSummary(info.Terminal, strings)}");
+            sb.AppendLine($"- **{strings.AboutLabelColor}**: {FormatColorSummary(info.Terminal, strings)}");
+            sb.AppendLine($"- **{strings.AboutLabelFeatures}**: {string.Join(", ", BuildCapabilityBadges(info.Terminal, strings).Select(b => $"{b.Icon} {b.Label}"))}");
+            sb.AppendLine();
             sb.AppendLine($"#### {strings.AboutSectionDirectories}");
             sb.AppendLine($"- **{strings.AboutLabelConfigDir}**: `{info.ConfigDirectory}`");
             sb.AppendLine($"- **{strings.AboutLabelLogsDir}**: `{info.LogsDirectory}`");
@@ -141,6 +149,103 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             return sb.ToString().TrimEnd();
+        }
+
+        internal static string FormatTerminalSummary(
+            TerminalCapabilitiesSnapshot terminal,
+            ConsoleStrings strings,
+            int? liveWidth = null,
+            int? liveHeight = null)
+        {
+            string baseName = !string.IsNullOrWhiteSpace(terminal.TerminalName)
+                ? terminal.TerminalName
+                : (terminal.IsInteractive ? strings.AboutHardwareUnknown : strings.AboutTerminalRedirected);
+
+            var tags = new List<string>(3);
+            if (terminal.IsInsideTmux) tags.Add("[tmux]");
+            if (terminal.IsInsideScreen) tags.Add("[screen]");
+            if (terminal.IsSshSession) tags.Add("[SSH]");
+
+            int w = liveWidth is > 0 ? liveWidth.Value : terminal.WindowWidth;
+            int h = liveHeight is > 0 ? liveHeight.Value : terminal.WindowHeight;
+
+            var meta = new List<string>(2);
+            if (terminal.IsInteractive && w > 0 && h > 0)
+            {
+                meta.Add($"{w}×{h}");
+            }
+            else if (!terminal.IsInteractive && !string.Equals(baseName, strings.AboutTerminalRedirected, StringComparison.Ordinal))
+            {
+                meta.Add(strings.AboutTerminalRedirected);
+            }
+
+            if (!string.IsNullOrWhiteSpace(terminal.OutputEncodingName))
+            {
+                meta.Add(terminal.OutputEncodingName);
+            }
+
+            var sb = new StringBuilder(baseName);
+            if (tags.Count > 0)
+            {
+                sb.Append(' ');
+                sb.Append(string.Join(' ', tags));
+            }
+
+            if (meta.Count > 0)
+            {
+                sb.Append(" (");
+                sb.Append(string.Join(", ", meta));
+                sb.Append(')');
+            }
+
+            return sb.ToString();
+        }
+
+        internal static string FormatColorSummary(TerminalCapabilitiesSnapshot terminal, ConsoleStrings strings)
+        {
+            string colorText = terminal.ColorLevel switch
+            {
+                TerminalColorLevel.TrueColor24Bit => strings.AboutTerminalColorTrueColor,
+                TerminalColorLevel.Palette256 => strings.AboutTerminalColor256,
+                TerminalColorLevel.Ansi16 => terminal.IsVtEnabled ? strings.AboutTerminalColor16Ansi : strings.AboutTerminalColor16Legacy,
+                _ => strings.AboutTerminalColorNone
+            };
+
+            if (terminal.NoColorRequested)
+            {
+                colorText += " (NO_COLOR)";
+            }
+
+            return colorText;
+        }
+
+        internal static IReadOnlyList<(string Icon, string Label, TerminalCapabilitySupport Support)> BuildCapabilityBadges(
+            TerminalCapabilitiesSnapshot terminal,
+            ConsoleStrings strings)
+        {
+            var items = new List<(string Icon, string Label, TerminalCapabilitySupport Support)>(6);
+
+            void Add(string label, TerminalCapabilitySupport support)
+            {
+                string icon = support switch
+                {
+                    TerminalCapabilitySupport.Supported => "✓",
+                    TerminalCapabilitySupport.Limited => "~",
+                    _ => "✗"
+                };
+                items.Add((icon, label, support));
+            }
+
+            Add(strings.AboutTerminalCapAnsiVt, terminal.IsVtEnabled ? TerminalCapabilitySupport.Supported : TerminalCapabilitySupport.Unsupported);
+            Add(strings.AboutTerminalCapAltScreen, terminal.AlternateScreen);
+            Add(
+                terminal.TaskbarProgressOptedOut ? strings.AboutTerminalCapTaskbarDisabled : strings.AboutTerminalCapTaskbarProgress,
+                terminal.TaskbarProgress);
+            Add(strings.AboutTerminalCapMouse, terminal.MouseInput);
+            Add(strings.AboutTerminalCapUnicode, terminal.IsUtf8Output ? TerminalCapabilitySupport.Supported : TerminalCapabilitySupport.Unsupported);
+            Add(strings.AboutTerminalCapClipboard, terminal.Clipboard);
+
+            return items;
         }
 
         private static void AppendMultiValueMarkdown(

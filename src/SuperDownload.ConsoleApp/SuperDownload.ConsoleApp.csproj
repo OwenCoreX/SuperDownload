@@ -13,4 +13,8 @@
       <ProjectReference Include="..\SuperDownload.Core\SuperDownload.Core.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <InternalsVisibleTo Include="SuperDownload.Tests" />
+    </ItemGroup>
+
 </Project>
