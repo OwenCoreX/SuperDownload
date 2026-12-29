@@ -54,7 +54,9 @@ namespace SuperDownload.ConsoleApp.UI
                 bool isLastItem = i == items.Count - 1;
 
                 string keyText = item.Key ?? string.Empty;
-                string labelText = $" {item.Label ?? string.Empty}";
+                string labelText = isLastItem
+                    ? $" {item.Label ?? string.Empty}"
+                    : $" {item.Label ?? string.Empty} ";
                 int itemTotalWidth = TextWidth.Measure(keyText) + TextWidth.Measure(labelText);
 
                 // Wrap onto a new row if this item doesn't fit on the current non-empty row.
