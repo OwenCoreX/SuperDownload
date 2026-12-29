@@ -34,13 +34,15 @@ public partial class Program
         @"          /_/                                                                "
     ];
 
+    private static readonly BannerGradientPalette StartupBannerPalette = BannerGradientPalette.CreateRandom();
+
     private static void RenderDownloadCenter(
         string saveDirectory,
         IReadOnlyList<IncompleteDownloadInfo> incompleteTasks,
         ConsoleStrings strings)
     {
         var origFg = Console.ForegroundColor;
-        WriteGradientAsciiBanner();
+        WriteGradientAsciiBanner(strings);
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.WriteLine($"{strings.DownloadCenterSaveDirLabel}: {saveDirectory}");
         Console.WriteLine();
@@ -92,114 +94,117 @@ public partial class Program
         Console.ForegroundColor = origFg;
     }
 
-    private static void WriteGradientAsciiBanner()
+    private static void WriteGradientAsciiBanner(ConsoleStrings strings)
     {
+        int bannerWidth = AsciiBannerLines.Max(l => l.Length);
+
         if (Console.IsOutputRedirected)
         {
-            foreach (string line in AsciiBannerLines)
-            {
-                Console.WriteLine(line);
-            }
+            string plain = BannerGradientRenderer.RenderPlainBanner(AsciiBannerLines) +
+                           BannerGradientRenderer.RenderPlainColorEndpointsLine(StartupBannerPalette, bannerWidth, strings);
+            Console.Write(plain);
             return;
         }
 
+        int maxCols = GetSafeBannerMaxColumns();
+        int captionWidth = Math.Min(bannerWidth, maxCols);
         bool vtEnabled = DownloadCenterTaskBar.TryEnableVirtualTerminalOutput();
-        int maxCols = Math.Max(1, Console.WindowWidth - 1);
-        int totalCols = AsciiBannerLines.Max(l => l.Length);
 
-        if (vtEnabled)
+        if (BannerGradientRenderer.CanUseAnsiColor(isOutputRedirected: false, isVtEnabled: vtEnabled))
         {
-            var sb = new StringBuilder(totalCols * 24);
-            foreach (string line in AsciiBannerLines)
-            {
-                sb.Clear();
-                int len = Math.Min(line.Length, maxCols);
-                for (int x = 0; x < len; x++)
-                {
-                    char ch = line[x];
-                    if (ch == ' ')
-                    {
-                        sb.Append(' ');
-                        continue;
-                    }
-
-                    double t = totalCols > 1 ? (double)x / (totalCols - 1) : 0.0;
-                    (byte r, byte g, byte b) = InterpolateGreenToBlue(t);
-                    sb.Append($"\x1b[38;2;{r};{g};{b}m{ch}");
-                }
-
-                sb.Append("\x1b[0m");
-                Console.WriteLine(sb.ToString());
-            }
+            string rendered = BannerGradientRenderer.RenderAnsiBanner(AsciiBannerLines, StartupBannerPalette, maxCols) +
+                              BannerGradientRenderer.RenderAnsiColorEndpointsLine(StartupBannerPalette, captionWidth, strings);
+            Console.Write(rendered);
             return;
         }
 
-        var origFg = Console.ForegroundColor;
-        foreach (string line in AsciiBannerLines)
+        if (BannerGradientRenderer.IsNoColorOrDumbTerminal())
         {
-            int len = Math.Min(line.Length, maxCols);
-            for (int x = 0; x < len; x++)
+            string plain = BannerGradientRenderer.RenderPlainBanner(AsciiBannerLines, maxCols) +
+                           BannerGradientRenderer.RenderPlainColorEndpointsLine(StartupBannerPalette, captionWidth, strings);
+            Console.Write(plain);
+            return;
+        }
+
+        // Legacy interactive console without ANSI VT support: fall back to ConsoleColor without escape codes.
+        // 不支持 ANSI VT 的传统交互终端：回退为 ConsoleColor 渲染，避免输出乱码转义序列。
+        var origFg = Console.ForegroundColor;
+        try
+        {
+            Rgb midColor = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 0.5);
+            Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(midColor);
+            Console.Write(BannerGradientRenderer.RenderPlainBanner(AsciiBannerLines, maxCols));
+
+            (string leftLabel, Rgb leftRgb, int gap, string rightLabel, Rgb rightRgb) =
+                BannerGradientRenderer.BuildColorEndpointsLayout(StartupBannerPalette, captionWidth, strings);
+
+            if (leftLabel.Length > 0)
             {
-                double t = totalCols > 1 ? (double)x / (totalCols - 1) : 0.0;
-                Console.ForegroundColor = t < 0.35
-                    ? ConsoleColor.Green
-                    : t < 0.70
-                        ? ConsoleColor.Cyan
-                        : ConsoleColor.Blue;
-                Console.Write(line[x]);
+                Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(leftRgb);
+                Console.Write(leftLabel);
             }
+
+            if (gap > 0)
+            {
+                Console.Write(new string(' ', gap));
+            }
+
+            if (rightLabel.Length > 0)
+            {
+                Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(rightRgb);
+                Console.Write(rightLabel);
+            }
+
             Console.WriteLine();
         }
-        Console.ForegroundColor = origFg;
-    }
-
-    private static (byte R, byte G, byte B) InterpolateGreenToBlue(double t)
-    {
-        t = Math.Clamp(t, 0.0, 1.0);
-        // Smooth 3-stop gradient: Emerald Green (#00E676) -> Bright Cyan (#00D4FF) -> Royal Blue (#3B82F6).
-        // 平滑三段渐变：翠绿 (#00E676) -> 亮青 (#00D4FF) -> 亮蓝 (#3B82F6)。
-        if (t <= 0.5)
+        finally
         {
-            double u = t * 2.0;
-            byte r = 0;
-            byte g = (byte)Math.Round(230 + (212 - 230) * u);
-            byte b = (byte)Math.Round(118 + (255 - 118) * u);
-            return (r, g, b);
-        }
-        else
-        {
-            double u = (t - 0.5) * 2.0;
-            byte r = (byte)Math.Round(0 + (59 - 0) * u);
-            byte g = (byte)Math.Round(212 + (130 - 212) * u);
-            byte b = (byte)Math.Round(255 + (246 - 255) * u);
-            return (r, g, b);
+            Console.ForegroundColor = origFg;
         }
     }
 
-    private static void WriteUbuntuTaskPrompt(bool vtEnabled)
+    private static int GetSafeBannerMaxColumns()
     {
-        if (Console.IsOutputRedirected)
+        try
         {
-            Console.Write("new-task@super-download:~$ ");
+            return Math.Max(1, Console.WindowWidth - 1);
+        }
+        catch
+        {
+            return int.MaxValue;
+        }
+    }
+
+    private static void WriteTaskPrompt(bool vtEnabled)
+    {
+        if (Console.IsOutputRedirected || BannerGradientRenderer.IsNoColorOrDumbTerminal())
+        {
+            Console.Write("SuperDownload |> ");
             return;
         }
 
         if (vtEnabled)
         {
-            Console.Write("\x1b[01;32mnew-task@super-download\x1b[00m:\x1b[01;34m~\x1b[00m$ ");
+            string brand = BannerGradientRenderer.RenderAnsiGradientText("SuperDownload", StartupBannerPalette, bold: true);
+            Rgb endRgb = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 1.0);
+            Console.Write($"{brand} \x1b[1;38;2;{endRgb.R};{endRgb.G};{endRgb.B}m|>\x1b[0m ");
             return;
         }
 
         var origFg = Console.ForegroundColor;
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.Write("new-task@super-download");
-        Console.ForegroundColor = ConsoleColor.Gray;
-        Console.Write(":");
-        Console.ForegroundColor = ConsoleColor.Blue;
-        Console.Write("~");
-        Console.ForegroundColor = ConsoleColor.Gray;
-        Console.Write("$ ");
-        Console.ForegroundColor = origFg;
+        try
+        {
+            Rgb startRgb = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 0.0);
+            Rgb endRgb = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 1.0);
+            Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(startRgb);
+            Console.Write("SuperDownload");
+            Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(endRgb);
+            Console.Write(" |> ");
+        }
+        finally
+        {
+            Console.ForegroundColor = origFg;
+        }
     }
 
     private static string TryOpenSaveDirectory(string saveDirectory, ConsoleStrings strings)

@@ -123,7 +123,7 @@ public partial class Program
                     ? strings.DownloadCenterPromptWithResumable
                     : strings.DownloadCenterPrompt);
 
-                WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
+                WriteTaskPrompt(taskBar.IsVtEnabled);
             };
 
             DownloadCenterPromptResult promptResult = taskBar.ReadPrompt(renderHomeHeader);
