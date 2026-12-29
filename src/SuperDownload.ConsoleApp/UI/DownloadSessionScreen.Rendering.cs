@@ -739,11 +739,9 @@ namespace SuperDownload.ConsoleApp.UI
                 if (sched != null)
                 {
                     string effKey = Configuration.ConsoleAppSettings.StrategyToKey(sched.EffectiveStrategy);
-                    string effName = _strings.ConfirmStrategyShortName(effKey);
                     string stratLabel = _strings.ConfirmBarStrategy;
-                    string stratVal = sched.RequestedStrategy == Core.Models.DownloadStrategy.Auto
-                        ? $"Auto({effName})"
-                        : effName;
+                    string mode = sched.RequestedStrategy == Core.Models.DownloadStrategy.Auto ? "Auto" : "Manual";
+                    string stratVal = _strings.FormatStrategyDisplay(mode, effKey);
                     row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                     row4.Add(new ColoredSegment($"{stratLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
                     row4.Add(new ColoredSegment(stratVal, Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow));

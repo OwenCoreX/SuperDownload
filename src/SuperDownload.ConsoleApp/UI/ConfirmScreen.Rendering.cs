@@ -604,7 +604,7 @@ namespace SuperDownload.ConsoleApp.UI
                     Core.Engine.StrategySelectionResult selection = Core.Engine.DownloadStrategySelector.SelectInitialStrategy(probe, previewOpt);
                     string effectiveKey = ConsoleAppSettings.StrategyToKey(selection.EffectiveStrategy);
                     string reason = strings.ConfirmStrategySelectionReason(selection);
-                    strategyDesc = $"Auto({strings.ConfirmStrategyShortName(effectiveKey)}) · {reason}";
+                    strategyDesc = $"{strings.FormatStrategyDisplay("Auto", effectiveKey)} · {reason}";
                 }
                 else
                 {

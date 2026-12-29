@@ -40,6 +40,28 @@ namespace SuperDownload.ConsoleApp.Localization
             _ => T("Conservative", "保守", "保守")
         };
 
+        public static string ConfirmStrategyEnglishName(string strategyKey) => strategyKey switch
+        {
+            "auto" => "Auto",
+            "ultra-conservative" => "Ultra-Conservative",
+            "aggressive" => "Aggressive",
+            "ultra-aggressive" => "Ultra-Aggressive",
+            "custom" => "Custom",
+            _ => "Conservative"
+        };
+
+        public string FormatStrategyDisplay(string mode, string effectiveStrategyKey)
+        {
+            string enName = ConfirmStrategyEnglishName(effectiveStrategyKey);
+            if (!IsZhCn && !IsZhTw)
+            {
+                return $"{mode}({enName})";
+            }
+
+            string zhName = ConfirmStrategyShortName(effectiveStrategyKey);
+            return $"{mode}({zhName}, {enName})";
+        }
+
         public string ConfirmStrategyDescription(string strategyKey) => strategyKey switch
         {
             "auto" => T(

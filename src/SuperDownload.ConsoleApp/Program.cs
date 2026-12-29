@@ -94,21 +94,8 @@ public partial class Program
             IReadOnlyList<IncompleteDownloadInfo> incompleteTasks =
                 DownloadCheckpointManager.ScanIncompleteTasks(saveDirectory);
 
-            RenderDownloadCenter(saveDirectory, incompleteTasks, strings);
-
-            if (!string.IsNullOrWhiteSpace(statusNotice))
-            {
-                var prevFg = Console.ForegroundColor;
-                Console.ForegroundColor = ConsoleColor.DarkCyan;
-                Console.WriteLine(statusNotice);
-                Console.ForegroundColor = prevFg;
-                Console.WriteLine();
-                statusNotice = null;
-            }
-
-            Console.WriteLine(incompleteTasks.Count > 0
-                ? strings.DownloadCenterPromptWithResumable
-                : strings.DownloadCenterPrompt);
+            string? currentStatusNotice = statusNotice;
+            statusNotice = null;
 
             var taskBar = new DownloadCenterTaskBar(
                 new HtopTaskBarItem("F2", strings.TaskBarOpenSettingsLabel, DownloadCenterAction.OpenSettings),
@@ -119,9 +106,27 @@ public partial class Program
                 new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit),
                 new HtopTaskBarItem("Alt+A", strings.TaskBarAboutLabel, DownloadCenterAction.OpenAbout));
 
-            WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
+            Action renderHomeHeader = () =>
+            {
+                RenderDownloadCenter(saveDirectory, incompleteTasks, strings);
 
-            DownloadCenterPromptResult promptResult = taskBar.ReadPrompt();
+                if (!string.IsNullOrWhiteSpace(currentStatusNotice))
+                {
+                    var prevFg = Console.ForegroundColor;
+                    Console.ForegroundColor = ConsoleColor.DarkCyan;
+                    Console.WriteLine(currentStatusNotice);
+                    Console.ForegroundColor = prevFg;
+                    Console.WriteLine();
+                }
+
+                Console.WriteLine(incompleteTasks.Count > 0
+                    ? strings.DownloadCenterPromptWithResumable
+                    : strings.DownloadCenterPrompt);
+
+                WriteUbuntuTaskPrompt(taskBar.IsVtEnabled);
+            };
+
+            DownloadCenterPromptResult promptResult = taskBar.ReadPrompt(renderHomeHeader);
             if (promptResult.Action == DownloadCenterAction.Quit)
             {
                 break;

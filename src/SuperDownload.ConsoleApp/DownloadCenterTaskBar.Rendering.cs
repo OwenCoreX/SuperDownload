@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using SuperDownload.ConsoleApp.UI;
 
@@ -10,29 +11,110 @@ namespace SuperDownload.ConsoleApp
 {
     public sealed partial class DownloadCenterTaskBar
     {
-        private void CheckWindowResize(
+        private void RenderFullScreen(
+            Action? renderHeader,
+            ref int inputStartCol,
             ref int inputStartRow,
-            int inputStartCol,
             List<char> buffer,
             int cursorIndex,
-            ref int previousRenderedDisplayWidth)
+            ref int previousRenderedRowCount)
         {
-            int curW = Console.WindowWidth;
-            int curH = Console.WindowHeight;
-            if (curW == _lastWindowWidth && curH == _lastWindowHeight)
+            try { Console.CursorVisible = false; } catch { }
+
+            if (renderHeader != null)
             {
-                return;
+                _lastBarStartRow = -1;
+                _lastBarRowCount = 0;
+                _hitboxes.Clear();
+
+                AnsiWriter.ClearViewport();
+
+                // Temporarily enable auto-wrap while rendering the flow-based header & prompt
+                // so long paths/notices wrap cleanly instead of clipping at the right margin.
+                bool toggledWrap = _vtEnabled && AnsiWriter.IsInAlternateScreen;
+                if (toggledWrap)
+                {
+                    try { Console.Write("\x1b[?7h"); } catch { }
+                }
+
+                try
+                {
+                    renderHeader();
+                }
+                finally
+                {
+                    if (toggledWrap)
+                    {
+                        try { Console.Write("\x1b[?7l"); } catch { }
+                    }
+                }
+
+                try
+                {
+                    inputStartCol = Console.CursorLeft;
+                    inputStartRow = _vtEnabled && !AnsiWriter.IsInAlternateScreen
+                        ? Math.Max(0, Console.CursorTop - Console.WindowTop)
+                        : Console.CursorTop;
+                }
+                catch
+                {
+                    inputStartCol = 0;
+                    inputStartRow = 0;
+                }
+
+                previousRenderedRowCount = 0;
+            }
+            else
+            {
+                ClearTaskBar();
             }
 
-            ClearTaskBar();
+            int windowWidth = SafeWindowWidth();
+            List<string> wrappedLines = BuildWrappedInputLines(
+                inputStartCol,
+                buffer,
+                cursorIndex,
+                windowWidth,
+                out int cursorRowOffset,
+                out _);
+            int requiredRows = Math.Max(wrappedLines.Count, cursorRowOffset + 1);
+
+            EnsureRoomAboveBottomBar(ref inputStartRow, requiredRows);
             RenderTaskBar();
-            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+        }
+
+        private bool CheckWindowResize(
+            Action? renderHeader,
+            ref int inputStartCol,
+            ref int inputStartRow,
+            List<char> buffer,
+            int cursorIndex,
+            ref int previousRenderedRowCount)
+        {
+            int curW = SafeWindowWidth();
+            int curH = SafeWindowHeight();
+            if (curW == _lastWindowWidth && curH == _lastWindowHeight)
+            {
+                return false;
+            }
+
+            RenderFullScreen(
+                renderHeader,
+                ref inputStartCol,
+                ref inputStartRow,
+                buffer,
+                cursorIndex,
+                ref previousRenderedRowCount);
+            return true;
         }
 
         private void EnsureRoomAboveBottomBar(ref int inputStartRow, int requiredRows)
         {
+            int viewportTop = GetViewportTopRow();
+            int bottomRow = GetBottomRow();
             int barRows = GetCurrentBarRowCount();
-            int barTopRow = Math.Max(Console.WindowTop, GetBottomRow() - barRows + 1);
+            int barTopRow = Math.Max(viewportTop, bottomRow - barRows + 1);
             int endRow = inputStartRow + Math.Max(1, requiredRows) - 1;
 
             if (endRow < barTopRow)
@@ -40,20 +122,27 @@ namespace SuperDownload.ConsoleApp
                 return;
             }
 
-            int linesToScroll = endRow - barTopRow + 1;
-            int bottomRow = GetBottomRow();
+            int maxScroll = Math.Max(1, SafeWindowHeight());
+            int linesToScroll = Math.Min(endRow - barTopRow + 1, maxScroll);
             ClearTaskBar();
 
             try
             {
                 Console.ResetColor();
-                Console.SetCursorPosition(0, bottomRow);
-                for (int i = 0; i < linesToScroll; i++)
+                if (_vtEnabled)
                 {
-                    Console.WriteLine();
+                    Console.Write($"\x1b[{bottomRow + 1};1H{new string('\n', linesToScroll)}");
+                }
+                else
+                {
+                    Console.SetCursorPosition(0, bottomRow);
+                    for (int i = 0; i < linesToScroll; i++)
+                    {
+                        Console.WriteLine();
+                    }
                 }
 
-                inputStartRow = Math.Max(Console.WindowTop, inputStartRow - linesToScroll);
+                inputStartRow = Math.Max(viewportTop, inputStartRow - linesToScroll);
             }
             catch
             {
@@ -66,45 +155,72 @@ namespace SuperDownload.ConsoleApp
             int inputStartCol,
             List<char> buffer,
             int cursorIndex,
-            ref int previousRenderedDisplayWidth)
+            ref int previousRenderedRowCount)
         {
-            int windowWidth = Math.Max(1, Console.WindowWidth);
-            string text = new string(buffer.ToArray());
-            int currentDisplayWidth = TextWidth.Measure(text);
-            int maxDisplayWidth = Math.Max(currentDisplayWidth, previousRenderedDisplayWidth);
-            int requiredRows = ((inputStartCol + maxDisplayWidth) / windowWidth) + 1;
+            int windowWidth = SafeWindowWidth();
+            List<string> lines = BuildWrappedInputLines(
+                inputStartCol,
+                buffer,
+                cursorIndex,
+                windowWidth,
+                out int cursorRowOffset,
+                out int cursorCol);
 
+            int totalRows = Math.Max(lines.Count, cursorRowOffset + 1);
+            int viewportTop = GetViewportTopRow();
             int barRows = GetCurrentBarRowCount();
-            int barTopRow = Math.Max(Console.WindowTop, GetBottomRow() - barRows + 1);
-            bool scrolled = inputStartRow + requiredRows - 1 >= barTopRow;
+            int barTopRow = Math.Max(viewportTop, GetBottomRow() - barRows + 1);
+
+            bool scrolled = inputStartRow + totalRows - 1 >= barTopRow;
             if (scrolled)
             {
-                EnsureRoomAboveBottomBar(ref inputStartRow, requiredRows);
+                EnsureRoomAboveBottomBar(ref inputStartRow, totalRows);
+                barTopRow = Math.Max(viewportTop, GetBottomRow() - GetCurrentBarRowCount() + 1);
             }
+
+            int rowsToUpdate = Math.Max(totalRows, previousRenderedRowCount);
 
             try
             {
                 Console.CursorVisible = false;
                 Console.ResetColor();
-                Console.SetCursorPosition(
-                    Math.Clamp(inputStartCol, 0, Math.Max(0, Console.BufferWidth - 1)),
-                    Math.Clamp(inputStartRow, 0, Math.Max(0, Console.BufferHeight - 1)));
-                Console.Write(text);
 
-                int eraseCols = previousRenderedDisplayWidth - currentDisplayWidth;
-                if (eraseCols > 0)
+                for (int r = 0; r < rowsToUpdate; r++)
                 {
-                    Console.Write(new string(' ', eraseCols));
+                    int targetRow = inputStartRow + r;
+                    if (targetRow < viewportTop || targetRow >= barTopRow)
+                    {
+                        break;
+                    }
+
+                    int startCol = r == 0 ? Math.Clamp(inputStartCol, 0, Math.Max(0, windowWidth - 1)) : 0;
+                    string lineText = r < lines.Count ? lines[r] : string.Empty;
+
+                    if (_vtEnabled)
+                    {
+                        Console.Write($"\x1b[{targetRow + 1};{startCol + 1}H\x1b[0m{lineText}\x1b[K");
+                    }
+                    else
+                    {
+                        int maxBufCol = Math.Max(0, Console.BufferWidth - 1);
+                        int maxBufRow = Math.Max(0, Console.BufferHeight - 1);
+                        int safeCol = Math.Clamp(startCol, 0, maxBufCol);
+                        int safeRow = Math.Clamp(targetRow, 0, maxBufRow);
+                        int available = Math.Max(0, windowWidth - 1 - safeCol);
+                        string fitted = TextWidth.Fit(lineText, available, padRight: true);
+                        Console.SetCursorPosition(safeCol, safeRow);
+                        Console.Write(fitted);
+                    }
                 }
 
-                previousRenderedDisplayWidth = currentDisplayWidth;
+                previousRenderedRowCount = totalRows;
 
                 if (scrolled)
                 {
                     RenderTaskBar();
                 }
 
-                PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+                SetCursorPositionSafe(cursorCol, inputStartRow + cursorRowOffset);
                 Console.CursorVisible = true;
             }
             catch
@@ -113,25 +229,36 @@ namespace SuperDownload.ConsoleApp
             }
         }
 
-        private static void PlaceCursorAt(int inputStartCol, int inputStartRow, List<char> buffer, int cursorIndex)
+        private void PlaceCursorAt(int inputStartCol, int inputStartRow, List<char> buffer, int cursorIndex)
         {
-            int windowWidth = Math.Max(1, Console.WindowWidth);
-            int widthBeforeCursor = 0;
-            int limit = Math.Clamp(cursorIndex, 0, buffer.Count);
-            for (int i = 0; i < limit; i++)
-            {
-                widthBeforeCursor += TextWidth.IsWide(buffer[i]) ? 2 : 1;
-            }
+            int windowWidth = SafeWindowWidth();
+            BuildWrappedInputLines(
+                inputStartCol,
+                buffer,
+                cursorIndex,
+                windowWidth,
+                out int cursorRowOffset,
+                out int cursorCol);
 
-            int totalCols = inputStartCol + widthBeforeCursor;
-            int targetRow = inputStartRow + (totalCols / windowWidth);
-            int targetCol = totalCols % windowWidth;
+            SetCursorPositionSafe(cursorCol, inputStartRow + cursorRowOffset);
+        }
 
+        private void SetCursorPositionSafe(int col, int row)
+        {
             try
             {
-                Console.SetCursorPosition(
-                    Math.Clamp(targetCol, 0, Math.Max(0, Console.BufferWidth - 1)),
-                    Math.Clamp(targetRow, 0, Math.Max(0, Console.BufferHeight - 1)));
+                if (_vtEnabled)
+                {
+                    int safeCol = Math.Clamp(col, 0, Math.Max(0, SafeWindowWidth() - 1));
+                    int safeRow = Math.Clamp(row, 0, Math.Max(0, SafeWindowHeight() - 1));
+                    Console.Write($"\x1b[{safeRow + 1};{safeCol + 1}H");
+                }
+                else
+                {
+                    Console.SetCursorPosition(
+                        Math.Clamp(col, 0, Math.Max(0, Console.BufferWidth - 1)),
+                        Math.Clamp(row, 0, Math.Max(0, Console.BufferHeight - 1)));
+                }
             }
             catch
             {
@@ -139,7 +266,70 @@ namespace SuperDownload.ConsoleApp
             }
         }
 
-        private static void RestoreCursorAfterExit(int inputStartCol, int inputStartRow, List<char> buffer)
+        private static List<string> BuildWrappedInputLines(
+            int inputStartCol,
+            List<char> buffer,
+            int cursorIndex,
+            int windowWidth,
+            out int cursorRowOffset,
+            out int cursorCol)
+        {
+            int safeWidth = Math.Max(1, windowWidth);
+            int clampedStartCol = Math.Clamp(inputStartCol, 0, safeWidth - 1);
+            int clampedCursor = Math.Clamp(cursorIndex, 0, buffer.Count);
+
+            var lines = new List<string>();
+            var currentLine = new StringBuilder();
+            int rowOffset = 0;
+            int col = clampedStartCol;
+            cursorRowOffset = 0;
+            cursorCol = clampedStartCol;
+
+            for (int i = 0; i <= buffer.Count; i++)
+            {
+                if (i == clampedCursor)
+                {
+                    cursorRowOffset = rowOffset;
+                    cursorCol = col;
+                }
+
+                if (i == buffer.Count)
+                {
+                    break;
+                }
+
+                char ch = buffer[i];
+                int charWidth = TextWidth.IsWide(ch) ? 2 : 1;
+
+                if (col + charWidth > safeWidth && col > 0)
+                {
+                    lines.Add(currentLine.ToString());
+                    currentLine.Clear();
+                    rowOffset++;
+                    col = 0;
+                }
+
+                currentLine.Append(ch);
+                col += charWidth;
+
+                if (col >= safeWidth)
+                {
+                    lines.Add(currentLine.ToString());
+                    currentLine.Clear();
+                    rowOffset++;
+                    col = 0;
+                }
+            }
+
+            if (currentLine.Length > 0 || lines.Count == 0)
+            {
+                lines.Add(currentLine.ToString());
+            }
+
+            return lines;
+        }
+
+        private void RestoreCursorAfterExit(int inputStartCol, int inputStartRow, List<char> buffer)
         {
             PlaceCursorAt(inputStartCol, inputStartRow, buffer, buffer.Count);
             try { Console.CursorVisible = true; } catch { }
@@ -171,26 +361,27 @@ namespace SuperDownload.ConsoleApp
                 return _lastBarRowCount;
             }
 
-            int safeWidth = Math.Max(1, Console.WindowWidth - 1);
-            var rows = HtopBar.Layout(BuildHtopItems(), safeWidth, out _);
+            int barWidth = GetBarWidth();
+            var rows = HtopBar.Layout(BuildHtopItems(), barWidth, out _);
             return Math.Max(1, rows.Count);
         }
 
         private void RenderTaskBar()
         {
-            _lastWindowWidth = Console.WindowWidth;
-            _lastWindowHeight = Console.WindowHeight;
+            _lastWindowWidth = SafeWindowWidth();
+            _lastWindowHeight = SafeWindowHeight();
 
+            int viewportTop = GetViewportTopRow();
             int bottomRow = GetBottomRow();
-            int safeWidth = Math.Max(1, Console.WindowWidth - 1);
+            int barWidth = GetBarWidth();
 
             IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.Layout(
                 BuildHtopItems(),
-                safeWidth,
+                barWidth,
                 out IReadOnlyList<HtopHitbox> layoutHitboxes);
 
             int rowCount = Math.Max(1, rows.Count);
-            int barStartRow = Math.Max(Console.WindowTop, bottomRow - rowCount + 1);
+            int barStartRow = Math.Max(viewportTop, bottomRow - rowCount + 1);
 
             // Clear any previously occupied rows that are outside the new bar region.
             if (_lastBarStartRow >= 0 && _lastBarRowCount > 0)
@@ -199,7 +390,7 @@ namespace SuperDownload.ConsoleApp
                 {
                     if (r < barStartRow || r >= barStartRow + rowCount)
                     {
-                        AnsiWriter.ClearRow(r, safeWidth);
+                        AnsiWriter.ClearRow(r, barWidth);
                     }
                 }
             }
@@ -208,20 +399,21 @@ namespace SuperDownload.ConsoleApp
 
             try
             {
+                int maxRowExclusive = _vtEnabled ? SafeWindowHeight() : Console.BufferHeight;
                 for (int i = 0; i < rows.Count; i++)
                 {
                     int targetRow = barStartRow + i;
-                    if (targetRow >= Console.BufferHeight)
+                    if (targetRow >= maxRowExclusive)
                     {
                         break;
                     }
 
-                    AnsiWriter.WriteAt(0, targetRow, rows[i], safeWidth, padRight: true);
+                    AnsiWriter.WriteAt(0, targetRow, rows[i], barWidth, padRight: true);
                 }
 
                 if (rows.Count == 0)
                 {
-                    AnsiWriter.ClearRow(barStartRow, safeWidth);
+                    AnsiWriter.ClearRow(barStartRow, barWidth);
                 }
 
                 for (int i = 0; i < layoutHitboxes.Count; i++)
@@ -251,10 +443,10 @@ namespace SuperDownload.ConsoleApp
         {
             if (_lastBarStartRow >= 0 && _lastBarRowCount > 0)
             {
-                int safeWidth = Math.Max(1, Console.WindowWidth - 1);
+                int barWidth = GetBarWidth();
                 for (int i = 0; i < _lastBarRowCount; i++)
                 {
-                    AnsiWriter.ClearRow(_lastBarStartRow + i, safeWidth);
+                    AnsiWriter.ClearRow(_lastBarStartRow + i, barWidth);
                 }
 
                 _lastBarStartRow = -1;
@@ -272,12 +464,14 @@ namespace SuperDownload.ConsoleApp
                 return false;
             }
 
-            int windowTop = Console.WindowTop;
+            int windowTop = 0;
+            try { windowTop = Math.Max(0, Console.WindowTop); } catch { }
+            int viewportY = consoleY - windowTop;
 
             foreach (Hitbox box in _hitboxes)
             {
-                int viewportRow = box.Row - windowTop;
-                if ((consoleY == box.Row || consoleY == viewportRow) &&
+                int boxViewportRow = box.Row - windowTop;
+                if ((consoleY == box.Row || viewportY == box.Row || consoleY == boxViewportRow) &&
                     consoleX >= box.StartCol && consoleX < box.EndColExclusive)
                 {
                     action = box.Action;
@@ -288,10 +482,71 @@ namespace SuperDownload.ConsoleApp
             return false;
         }
 
-        private static int GetBottomRow()
+        private int GetViewportTopRow()
         {
-            int bottom = Console.WindowTop + Console.WindowHeight - 1;
-            return Math.Clamp(bottom, 0, Math.Max(0, Console.BufferHeight - 1));
+            if (_vtEnabled)
+            {
+                return 0;
+            }
+
+            try
+            {
+                return Math.Max(0, Console.WindowTop);
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        private int GetBottomRow()
+        {
+            if (_vtEnabled)
+            {
+                return Math.Max(0, SafeWindowHeight() - 1);
+            }
+
+            try
+            {
+                int bottom = Console.WindowTop + SafeWindowHeight() - 1;
+                return Math.Clamp(bottom, 0, Math.Max(0, Console.BufferHeight - 1));
+            }
+            catch
+            {
+                return Math.Max(0, SafeWindowHeight() - 1);
+            }
+        }
+
+        private int GetBarWidth()
+        {
+            int width = SafeWindowWidth();
+            return _vtEnabled && AnsiWriter.IsInAlternateScreen
+                ? Math.Max(1, width)
+                : Math.Max(1, width - 1);
+        }
+
+        private static int SafeWindowWidth()
+        {
+            try
+            {
+                return Math.Max(1, Console.WindowWidth);
+            }
+            catch
+            {
+                return 80;
+            }
+        }
+
+        private static int SafeWindowHeight()
+        {
+            try
+            {
+                return Math.Max(1, Console.WindowHeight);
+            }
+            catch
+            {
+                return 24;
+            }
         }
 
         internal static bool TryEnableVirtualTerminalOutput()

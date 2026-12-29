@@ -78,7 +78,8 @@ namespace SuperDownload.ConsoleApp.Localization
                     return $"[!]: 本次下載過程中出現 {errors} 個錯誤，{where}";
                 }
 
-                return $"[!]: 本次下載過程中出現 {warnings} 個警告，{where}";
+                string diagWhere = isDualColumn ? "詳情見右側診斷欄" : "詳情見下方診斷欄";
+                return $"[i] 已自動恢復：下載途中發生 {warnings} 次輕微警告，檔案已完整下載，{diagWhere}";
             }
 
             if (IsZhCn)
@@ -94,7 +95,8 @@ namespace SuperDownload.ConsoleApp.Localization
                     return $"[!]: 本次下载过程中出现 {errors} 个错误，{where}";
                 }
 
-                return $"[!]: 本次下载过程中出现 {warnings} 个警告，{where}";
+                string diagWhere = isDualColumn ? "详情见右侧诊断栏" : "详情见下方诊断栏";
+                return $"[i] 已自动恢复：下载途中发生 {warnings} 次轻微警告，文件已完整下载，{diagWhere}";
             }
             else
             {
@@ -109,7 +111,8 @@ namespace SuperDownload.ConsoleApp.Localization
                     return $"[!]: {errors} error(s) occurred during download — {where}";
                 }
 
-                return $"[!]: {warnings} warning(s) occurred during download — {where}";
+                string diagWhere = isDualColumn ? "see diagnostics on the right" : "see diagnostics below";
+                return $"[i] Auto-recovered: {warnings} minor warning(s) during download (0 errors) — file complete, {diagWhere}";
             }
         }
 

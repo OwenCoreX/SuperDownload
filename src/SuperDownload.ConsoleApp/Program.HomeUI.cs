@@ -82,8 +82,11 @@ public partial class Program
                 }
             }
 
+            int separatorWidth = Console.IsOutputRedirected
+                ? 68
+                : Math.Min(68, Math.Max(1, Console.WindowWidth - 1));
             Console.ForegroundColor = ConsoleColor.Cyan;
-            Console.WriteLine("====================================================================");
+            Console.WriteLine(new string('=', separatorWidth));
         }
 
         Console.ForegroundColor = origFg;

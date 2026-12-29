@@ -76,18 +76,20 @@ namespace SuperDownload.ConsoleApp.UI
                 int errCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
                 if ((warnCount > 0 || errCount > 0) && contentBottomRow >= 5)
                 {
+                    bool hasErrors = errCount > 0;
                     string bannerText = " " + strings.SummaryDiagnosticsBanner(warnCount, errCount, useSideBySide);
-                    Rgb bannerBg = errCount > 0 ? ErrorBannerBg : WarningBannerBg;
-                    ConsoleColor bannerFallbackBg = errCount > 0 ? ConsoleColor.DarkRed : ConsoleColor.DarkYellow;
+                    Rgb bannerFg = hasErrors ? UIColors.Yellow : WarningBannerFg;
+                    Rgb bannerBg = hasErrors ? ErrorBannerBg : WarningBannerBg;
+                    ConsoleColor bannerFallbackBg = hasErrors ? ConsoleColor.DarkRed : ConsoleColor.Black;
                     AnsiWriter.WriteAt(
                         0,
                         1,
                         [
                             new ColoredSegment(
                                 TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
-                                Fg: UIColors.Yellow,
+                                Fg: bannerFg,
                                 Bg: bannerBg,
-                                Bold: true,
+                                Bold: hasErrors,
                                 FallbackFg: ConsoleColor.Yellow,
                                 FallbackBg: bannerFallbackBg)
                         ],

@@ -113,10 +113,11 @@ namespace SuperDownload.ConsoleApp
         /// Displays the htop-style bottom taskbar and waits for either a submitted line, hotkey, or taskbar mouse click.
         /// 显示 htop 风格底部任务栏，并等待用户提交输入、按下快捷键或点击任务栏按钮。
         /// </summary>
-        public DownloadCenterPromptResult ReadPrompt()
+        public DownloadCenterPromptResult ReadPrompt(Action? renderHeader = null)
         {
             if (Console.IsInputRedirected || Console.IsOutputRedirected)
             {
+                renderHeader?.Invoke();
                 string? line = Console.ReadLine();
                 return line == null
                     ? new DownloadCenterPromptResult(DownloadCenterAction.Quit)
@@ -125,31 +126,33 @@ namespace SuperDownload.ConsoleApp
 
             if (OperatingSystem.IsWindows())
             {
-                return ReadPromptWindows();
+                return ReadPromptWindows(renderHeader);
             }
 
-            return ReadPromptFallback();
+            return ReadPromptFallback(renderHeader);
         }
 
         [SupportedOSPlatform("windows")]
-        private DownloadCenterPromptResult ReadPromptWindows()
+        private DownloadCenterPromptResult ReadPromptWindows(Action? renderHeader)
         {
             IntPtr inputHandle = GetStdHandle(StdInputHandle);
             if (inputHandle == IntPtr.Zero || inputHandle == new IntPtr(-1) ||
                 !GetConsoleMode(inputHandle, out uint originalMode))
             {
-                return ReadPromptFallback();
+                return ReadPromptFallback(renderHeader);
             }
 
             bool restored = false;
             var buffer = new List<char>(128);
             int cursorIndex = 0;
-            int previousRenderedDisplayWidth = 0;
+            int previousRenderedRowCount = 0;
             bool wasLeftButtonDown = false;
             bool wasRightButtonDown = false;
 
-            int inputStartCol = Console.CursorLeft;
-            int inputStartRow = Console.CursorTop;
+            int inputStartCol = 0;
+            int inputStartRow = 0;
+
+            using IDisposable? altScreen = renderHeader != null ? AnsiWriter.EnterAlternateScreen() : null;
 
             try
             {
@@ -162,16 +165,31 @@ namespace SuperDownload.ConsoleApp
                                & ~EnableVirtualTerminalInput;
                 SetConsoleMode(inputHandle, newMode);
 
-                EnsureRoomAboveBottomBar(ref inputStartRow, 1);
-                RenderTaskBar();
-                PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
-                try { Console.CursorVisible = true; } catch { }
+                if (renderHeader == null)
+                {
+                    inputStartCol = Console.CursorLeft;
+                    inputStartRow = Console.CursorTop;
+                }
+
+                RenderFullScreen(
+                    renderHeader,
+                    ref inputStartCol,
+                    ref inputStartRow,
+                    buffer,
+                    cursorIndex,
+                    ref previousRenderedRowCount);
 
                 var records = new InputRecord[64];
 
                 while (true)
                 {
-                    CheckWindowResize(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                    bool resizedByPoll = CheckWindowResize(
+                        renderHeader,
+                        ref inputStartCol,
+                        ref inputStartRow,
+                        buffer,
+                        cursorIndex,
+                        ref previousRenderedRowCount);
 
                     if (!GetNumberOfConsoleInputEvents(inputHandle, out uint available) || available == 0)
                     {
@@ -406,13 +424,22 @@ namespace SuperDownload.ConsoleApp
 
                     if (resized)
                     {
-                        ClearTaskBar();
-                        RenderTaskBar();
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        if (!resizedByPoll ||
+                            SafeWindowWidth() != _lastWindowWidth ||
+                            SafeWindowHeight() != _lastWindowHeight)
+                        {
+                            RenderFullScreen(
+                                renderHeader,
+                                ref inputStartCol,
+                                ref inputStartRow,
+                                buffer,
+                                cursorIndex,
+                                ref previousRenderedRowCount);
+                        }
                     }
                     else if (bufferChanged)
                     {
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (cursorMoved)
                     {
@@ -438,17 +465,29 @@ namespace SuperDownload.ConsoleApp
             }
         }
 
-        private DownloadCenterPromptResult ReadPromptFallback()
+        private DownloadCenterPromptResult ReadPromptFallback(Action? renderHeader)
         {
             var buffer = new List<char>(128);
             int cursorIndex = 0;
-            int previousRenderedDisplayWidth = 0;
-            int inputStartCol = Console.CursorLeft;
-            int inputStartRow = Console.CursorTop;
+            int previousRenderedRowCount = 0;
+            int inputStartCol = 0;
+            int inputStartRow = 0;
 
-            EnsureRoomAboveBottomBar(ref inputStartRow, 1);
-            RenderTaskBar();
-            PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+            using IDisposable? altScreen = renderHeader != null ? AnsiWriter.EnterAlternateScreen() : null;
+
+            if (renderHeader == null)
+            {
+                inputStartCol = Console.CursorLeft;
+                inputStartRow = Console.CursorTop;
+            }
+
+            RenderFullScreen(
+                renderHeader,
+                ref inputStartCol,
+                ref inputStartRow,
+                buffer,
+                cursorIndex,
+                ref previousRenderedRowCount);
 
             using IDisposable mouseTracking = ConsoleInput.EnableVtMouseTracking();
             var pendingKeys = new Queue<ConsoleKeyInfo>();
@@ -466,7 +505,13 @@ namespace SuperDownload.ConsoleApp
                     {
                         if (!Console.KeyAvailable)
                         {
-                            CheckWindowResize(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                            CheckWindowResize(
+                                renderHeader,
+                                ref inputStartCol,
+                                ref inputStartRow,
+                                buffer,
+                                cursorIndex,
+                                ref previousRenderedRowCount);
                             Thread.Sleep(20);
                             continue;
                         }
@@ -483,7 +528,7 @@ namespace SuperDownload.ConsoleApp
                             {
                                 if (TryInsertClipboardText(buffer, ref cursorIndex))
                                 {
-                                    RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                                    RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                                 }
 
                                 continue;
@@ -498,7 +543,7 @@ namespace SuperDownload.ConsoleApp
                         {
                             if (TryInsertClipboardText(buffer, ref cursorIndex))
                             {
-                                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                             }
                         }
 
@@ -523,7 +568,7 @@ namespace SuperDownload.ConsoleApp
                     {
                         if (TryInsertClipboardText(buffer, ref cursorIndex))
                         {
-                            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                         }
 
                         continue;
@@ -543,7 +588,7 @@ namespace SuperDownload.ConsoleApp
                         {
                             if (TryInsertClipboardText(buffer, ref cursorIndex))
                             {
-                                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                             }
 
                             continue;
@@ -570,12 +615,12 @@ namespace SuperDownload.ConsoleApp
                     {
                         buffer.RemoveAt(cursorIndex - 1);
                         cursorIndex--;
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (key.Key == ConsoleKey.Delete && cursorIndex < buffer.Count)
                     {
                         buffer.RemoveAt(cursorIndex);
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (key.Key == ConsoleKey.LeftArrow && cursorIndex > 0)
                     {
@@ -601,13 +646,13 @@ namespace SuperDownload.ConsoleApp
                     {
                         buffer.Clear();
                         cursorIndex = 0;
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (key.KeyChar >= ' ' && key.KeyChar != '\u007F')
                     {
                         buffer.Insert(cursorIndex, key.KeyChar);
                         cursorIndex++;
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedDisplayWidth);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                 }
             }
