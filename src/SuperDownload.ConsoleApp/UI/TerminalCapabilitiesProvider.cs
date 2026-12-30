@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace SuperDownload.ConsoleApp.UI
 {
@@ -42,7 +45,8 @@ namespace SuperDownload.ConsoleApp.UI
         string OutputEncodingName,
         int OutputCodePage,
         bool IsVtEnabled,
-        bool IsTaskbarProgressEnabled);
+        bool IsTaskbarProgressEnabled,
+        bool IsWindowsTerminalHost = false);
 
     /// <summary>
     /// Snapshot of the current host terminal identity and detected capabilities.
@@ -66,17 +70,21 @@ namespace SuperDownload.ConsoleApp.UI
         TerminalCapabilitySupport Clipboard,
         bool IsInsideTmux,
         bool IsInsideScreen,
-        bool IsSshSession);
+        bool IsSshSession,
+        bool IsWindows = true,
+        bool IsInputRedirected = false,
+        bool IsTaskbarProgressEnabled = true);
 
     /// <summary>
     /// Cross-platform, zero-dependency detector for terminal identity and interactive capabilities
     /// (ANSI/VT, color depth, alternate screen, OSC 9;4 taskbar progress, mouse input, UTF-8, clipboard).
     /// 跨平台零依赖的终端身份与交互能力探测器（ANSI/VT、色彩深度、备用屏幕、OSC 9;4 任务栏进度、鼠标、UTF-8、剪贴板）。
     /// </summary>
-    public static class TerminalCapabilitiesProvider
+    public static partial class TerminalCapabilitiesProvider
     {
         private const int Utf8CodePage = 65001;
         private const int Windows10CreatorsUpdateBuild = 15063;
+        private const uint GaRootOwner = 3;
 
         /// <summary>
         /// Collects a snapshot of the current process's terminal capabilities.
@@ -90,6 +98,10 @@ namespace SuperDownload.ConsoleApp.UI
             (string encodingName, int codePage) = SafeGetOutputEncoding();
 
             int windowsBuild = OperatingSystem.IsWindows() ? Environment.OSVersion.Version.Build : 0;
+            bool isWindowsTerminalHost = OperatingSystem.IsWindows() &&
+                                         !isInputRedirected &&
+                                         !isOutputRedirected &&
+                                         DetectWindowsTerminalHostWindows();
 
             var probe = new TerminalEnvironmentProbe(
                 GetEnv: Environment.GetEnvironmentVariable,
@@ -102,7 +114,8 @@ namespace SuperDownload.ConsoleApp.UI
                 OutputEncodingName: encodingName,
                 OutputCodePage: codePage,
                 IsVtEnabled: AnsiWriter.VtEnabled,
-                IsTaskbarProgressEnabled: TerminalTaskbarProgress.IsEnabled);
+                IsTaskbarProgressEnabled: TerminalTaskbarProgress.IsEnabled,
+                IsWindowsTerminalHost: isWindowsTerminalHost);
 
             return Detect(probe);
         }
@@ -116,6 +129,7 @@ namespace SuperDownload.ConsoleApp.UI
             string? termProgram = TrimOrNull(probe.GetEnv("TERM_PROGRAM"));
             string? termProgramVersion = TrimOrNull(probe.GetEnv("TERM_PROGRAM_VERSION"));
             string? wtSession = TrimOrNull(probe.GetEnv("WT_SESSION"));
+            string? wtProfileId = TrimOrNull(probe.GetEnv("WT_PROFILE_ID"));
             string? conEmuPid = TrimOrNull(probe.GetEnv("ConEmuPID"));
             string? cmderRoot = TrimOrNull(probe.GetEnv("CMDER_ROOT"));
             string? terminalEmulator = TrimOrNull(probe.GetEnv("TERMINAL_EMULATOR"));
@@ -142,10 +156,27 @@ namespace SuperDownload.ConsoleApp.UI
                 ? parsedVte
                 : null;
 
+            bool hasExplicitNonWtTerminalEnv =
+                !string.IsNullOrEmpty(conEmuPid) ||
+                !string.IsNullOrEmpty(terminalEmulator) ||
+                !string.IsNullOrEmpty(kittyWindowId) ||
+                !string.IsNullOrEmpty(termProgram) ||
+                !string.IsNullOrEmpty(alacrittySocket) ||
+                !string.IsNullOrEmpty(alacrittyLog) ||
+                !string.IsNullOrEmpty(konsoleVersion) ||
+                !string.IsNullOrEmpty(gnomeTerminalScreen) ||
+                !string.IsNullOrEmpty(vteVersionRaw) ||
+                !string.IsNullOrEmpty(term);
+
+            bool isWindowsTerminal =
+                !string.IsNullOrEmpty(wtSession) ||
+                !string.IsNullOrEmpty(wtProfileId) ||
+                (probe.IsWindows && isInteractive && probe.IsWindowsTerminalHost && !hasExplicitNonWtTerminalEnv);
+
             string terminalName = ResolveTerminalName(
                 probe.IsWindows,
                 isInteractive,
-                wtSession,
+                isWindowsTerminal,
                 conEmuPid,
                 cmderRoot,
                 terminalEmulator,
@@ -168,7 +199,7 @@ namespace SuperDownload.ConsoleApp.UI
                 term,
                 colorTerm,
                 termProgram,
-                wtSession,
+                isWindowsTerminal,
                 conEmuPid,
                 terminalEmulator,
                 kittyWindowId,
@@ -186,7 +217,7 @@ namespace SuperDownload.ConsoleApp.UI
                 probe.IsVtEnabled,
                 probe.IsTaskbarProgressEnabled,
                 taskbarOptedOut,
-                wtSession,
+                isWindowsTerminal,
                 conEmuPid,
                 kittyWindowId,
                 termProgram,
@@ -221,13 +252,16 @@ namespace SuperDownload.ConsoleApp.UI
                 Clipboard: clipboard,
                 IsInsideTmux: !string.IsNullOrEmpty(tmux),
                 IsInsideScreen: !string.IsNullOrEmpty(screenSty),
-                IsSshSession: !string.IsNullOrEmpty(sshConnection) || !string.IsNullOrEmpty(sshTty));
+                IsSshSession: !string.IsNullOrEmpty(sshConnection) || !string.IsNullOrEmpty(sshTty),
+                IsWindows: probe.IsWindows,
+                IsInputRedirected: probe.IsInputRedirected,
+                IsTaskbarProgressEnabled: probe.IsTaskbarProgressEnabled);
         }
 
         private static string ResolveTerminalName(
             bool isWindows,
             bool isInteractive,
-            string? wtSession,
+            bool isWindowsTerminal,
             string? conEmuPid,
             string? cmderRoot,
             string? terminalEmulator,
@@ -241,7 +275,7 @@ namespace SuperDownload.ConsoleApp.UI
             string? vteVersionRaw,
             string? term)
         {
-            if (!string.IsNullOrEmpty(wtSession))
+            if (isWindowsTerminal)
             {
                 return "Windows Terminal";
             }
@@ -354,7 +388,7 @@ namespace SuperDownload.ConsoleApp.UI
             string? term,
             string? colorTerm,
             string? termProgram,
-            string? wtSession,
+            bool isWindowsTerminal,
             string? conEmuPid,
             string? terminalEmulator,
             string? kittyWindowId,
@@ -390,7 +424,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             if (IsKnownTrueColorTerminal(
-                wtSession,
+                isWindowsTerminal,
                 conEmuPid,
                 terminalEmulator,
                 kittyWindowId,
@@ -418,7 +452,7 @@ namespace SuperDownload.ConsoleApp.UI
         }
 
         private static bool IsKnownTrueColorTerminal(
-            string? wtSession,
+            bool isWindowsTerminal,
             string? conEmuPid,
             string? terminalEmulator,
             string? kittyWindowId,
@@ -428,7 +462,7 @@ namespace SuperDownload.ConsoleApp.UI
             string? konsoleVersion,
             int? vteVersion)
         {
-            if (!string.IsNullOrEmpty(wtSession) ||
+            if (isWindowsTerminal ||
                 !string.IsNullOrEmpty(conEmuPid) ||
                 !string.IsNullOrEmpty(kittyWindowId) ||
                 !string.IsNullOrEmpty(alacrittySocket) ||
@@ -466,7 +500,7 @@ namespace SuperDownload.ConsoleApp.UI
             bool isVtEnabled,
             bool isTaskbarProgressEnabled,
             bool taskbarOptedOut,
-            string? wtSession,
+            bool isWindowsTerminal,
             string? conEmuPid,
             string? kittyWindowId,
             string? termProgram,
@@ -477,7 +511,7 @@ namespace SuperDownload.ConsoleApp.UI
                 return TerminalCapabilitySupport.Unsupported;
             }
 
-            if (!string.IsNullOrEmpty(wtSession) ||
+            if (isWindowsTerminal ||
                 !string.IsNullOrEmpty(conEmuPid) ||
                 !string.IsNullOrEmpty(kittyWindowId) ||
                 vteVersion is >= 7900)
@@ -556,5 +590,130 @@ namespace SuperDownload.ConsoleApp.UI
                 return (string.Empty, 0);
             }
         }
+
+        [SupportedOSPlatform("windows")]
+        private static bool DetectWindowsTerminalHostWindows()
+        {
+            try
+            {
+                IntPtr consoleHwnd = GetConsoleWindow();
+                if (consoleHwnd == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                if (IsWindowsTerminalWindow(consoleHwnd, out string? className))
+                {
+                    return true;
+                }
+
+                IntPtr rootOwner = GetAncestor(consoleHwnd, GaRootOwner);
+                if (rootOwner != IntPtr.Zero &&
+                    rootOwner != consoleHwnd &&
+                    IsWindowsTerminalWindow(rootOwner, out _))
+                {
+                    return true;
+                }
+
+                // Windows 11 DefTerm handoff hosts directly launched console apps inside a ConPTY
+                // PseudoConsoleWindow (classic conhost uses ConsoleWindowClass) without setting WT_SESSION.
+                if (string.Equals(className, "PseudoConsoleWindow", StringComparison.OrdinalIgnoreCase) &&
+                    IsWindowsTerminalProcessRunning())
+                {
+                    return true;
+                }
+            }
+            catch
+            {
+                // Best-effort probe; never fail capability collection.
+            }
+
+            return false;
+        }
+
+        [SupportedOSPlatform("windows")]
+        private static bool IsWindowsTerminalWindow(IntPtr hwnd, out string? className)
+        {
+            className = TryGetWindowClassName(hwnd);
+            if (string.Equals(className, "CASCADIA_HOSTING_WINDOW_CLASS", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            _ = GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid != 0)
+            {
+                string? processName = TryGetProcessName(pid);
+                if (string.Equals(processName, "WindowsTerminal", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(processName, "OpenConsole", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        [SupportedOSPlatform("windows")]
+        private static string? TryGetWindowClassName(IntPtr hwnd)
+        {
+            char[] buffer = new char[256];
+            int length = GetClassName(hwnd, buffer, buffer.Length);
+            return length > 0 ? new string(buffer, 0, length) : null;
+        }
+
+        [SupportedOSPlatform("windows")]
+        private static string? TryGetProcessName(uint pid)
+        {
+            try
+            {
+                using Process proc = Process.GetProcessById((int)pid);
+                return proc.ProcessName;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        [SupportedOSPlatform("windows")]
+        private static bool IsWindowsTerminalProcessRunning()
+        {
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("WindowsTerminal");
+                try
+                {
+                    return procs.Length > 0;
+                }
+                finally
+                {
+                    foreach (Process proc in procs)
+                    {
+                        proc.Dispose();
+                    }
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("kernel32.dll")]
+        private static partial IntPtr GetConsoleWindow();
+
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        private static partial int GetClassName(IntPtr hWnd, [Out] char[] lpClassName, int nMaxCount);
+
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll", SetLastError = true)]
+        private static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [SupportedOSPlatform("windows")]
+        [LibraryImport("user32.dll")]
+        private static partial IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
     }
 }
