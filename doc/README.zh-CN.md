@@ -1,4 +1,3 @@
-</p>
 <h1 align="center">
   <span>SuperDownload</span>
 </h1>
@@ -76,8 +75,8 @@
    空闲工作线程会主动从慢速任务的剩余字节区间中“窃取”一半工作量，彻底告别传统多线程下载“卡在 99%”的尴尬。
 3. **🏁 尾请求对冲降低长尾延迟 (Hedged Requests)**
    当某个分块变成拖后腿的掉队节点时，调度器会自动发起并发对冲请求竞速下载，先完成者胜出，显著压缩长尾延迟。
-4. **📈 慢启动 + AIMD 自适应并发控制 (Adaptive Concurrency Control)**
-   结合实时吞吐量、往返延迟 (RTT)、重试率以及 HTTP `429`/`503` `Retry-After` 信号，内置握手冷静期与稳态采样窗口，自动在慢启动爬坡与拥塞回退间切换——告别盲猜线程数。
+4. **📈 自适应下载策略与慢启动 + AIMD 并发控制 (Adaptive Strategies & Concurrency Control)**
+   内置 `Auto`、`UltraConservative`、`Conservative`、`Aggressive`、`UltraAggressive`、`Custom` 六档下载策略，支持起跑前静态预判与下载中基于网络反馈的**运行时自动升降档**。结合实时吞吐量、往返延迟 (RTT)、重试率与 HTTP `429`/`503` `Retry-After` 信号，并支持可配置的全局并发硬上限（`globalMaxConcurrencyLimit`，默认 `64`）与 `"auto"` 并发天花板——彻底告别盲猜线程数。
 5. **🌐 RFC 8305 双栈竞速与多 IP CDN 条带化 (Happy Eyeballs & Multi-IP Striping)**
    自研 IPv4/IPv6 双栈连接器，按域名维护边缘 IP 健康池，实时追踪握手延迟与故障冷却，让并发任务自动分散到多个高速边缘节点，轻松突破单 IP 限速。
 6. **🛰️ 直连模式物理网卡绑定 (Direct Network Binding)**
@@ -94,15 +93,15 @@
 ### 🖥️ SuperDownload.ConsoleApp（零依赖终端界面）
 
 1. **🎨 零外部依赖的 htop 风格界面 (TrueColor TUI)**
-   拒绝重型 UI 框架，纯原生 ANSI 搭配行级差异刷新告别闪烁。拥有正宗 Linux `htop` 风格的可折行底部功能栏、鼠标点击命中检测以及完整的键盘快捷键。
+   拒绝重型 UI 框架，纯原生 ANSI 搭配行级差异刷新告别闪烁。内置启动 HSL 渐变 Banner、可自定义底部任务栏配色（基于亮度自适应前景色对比度）、OSC 9;4 系统任务栏/终端标签页进度条、鼠标点击命中检测以及完整的键盘快捷键。
 2. **📊 实时速率图与系统仪表盘 (Live Speed Chart & Metrics)**
-   内置线程安全环形缓冲区，渲染精致的 `▁▂▃▄▅▆▇█` 实时速率柱形图；同时提供 CPU、内存、线程数、句柄数、磁盘写入吞吐、GC 暂停占比与剩余空间的双风格监控栏。
-3. **🩺 双语智能错误诊断 (Error Advisor)**
-   将枯燥的网络异常、HTTP 状态码、TLS 证书错误、Captive Portal 劫持或磁盘不足，精准翻译为人话标题 + 可能原因 + 可执行排查建议 + 完整异常链，直接以彩色提示块呈现在终端。
+   内置线程安全环形缓冲区，渲染精致的 `▁▂▃▄▅▆▇█` 实时速率柱形图；同时提供统一的 `detail`/`simple` 双模式监控栏，实时展示 CPU、内存、线程数、句柄数、磁盘写入吞吐、GC 暂停占比、剩余空间、实时策略档位以及镜像健康度、对冲竞速与冷却状态。
+3. **🩺 三语智能错误诊断与 HTTP 响应详情视图 (Error Advisor & Response Inspector)**
+   将枯燥的网络异常、HTTP 状态码、TLS 证书错误、Captive Portal 劫持或磁盘不足，精准翻译为人话标题 + 可能原因 + 可执行排查建议 + 完整异常链（支持 `en-US` / `zh-CN` / `zh-TW`），并在任务确认页提供结构化 HTTP 响应头与重定向详情视图。
 4. **⚙️ 零闪烁内联交互与完整工作流 (Flicker-Free Workflow)**
-   支持在下载进行中无清屏内联调整限速，自带启动确认编辑、历史记录管理、内置日志查看器、中英文双语本地化与汇总报告页面，开箱即用。
-5. **📋 纯原生 Win32 剪贴板集成 (Native Clipboard Integration)**
-   `ConsoleApp` 实现了真正的**零第三方 NuGet 依赖**，仅通过原生 Win32 P/Invoke 即可完成可靠的剪贴板 URL 读取与结果复制，让发布包保持极致轻量化。
+   支持在下载进行中无清屏内联调整限速，自带启动确认编辑、跨平台原生文件夹选择器、历史记录管理、内置日志查看器、终端能力诊断、三语本地化与双栏汇总报告页面，开箱即用。
+5. **📋 零依赖跨平台剪贴板与原生集成 (Cross-Platform Native Integration)**
+   `ConsoleApp` 实现了真正的**零第三方 NuGet 依赖**，完整支持 Windows、macOS 与 Linux 跨平台剪贴板读写、原生文件夹选择以及 Windows `PerMonitorV2` 高 DPI 感知，让发布包保持极致轻量化。
 
 ---
 
@@ -112,7 +111,7 @@
 
 - **.NET 11 SDK**（仅从源码构建时需要）
 - **支持平台：** **Windows** (x64)、**macOS** (arm64 / x64) 与 **Linux** (x64 / arm64)。
-  > *注：Winsock `IP_UNICAST_IF` 物理网卡直连绑定与原生 Win32 剪贴板集成仅在 Windows 平台生效；核心下载功能与 TrueColor TUI 终端界面完整支持 Windows、macOS 与 Linux。*
+  > *注：Winsock `IP_UNICAST_IF` 物理网卡直连绑定仅在 Windows 平台生效；核心下载功能、跨平台剪贴板与原生文件夹选择器以及 TrueColor TUI 终端界面完整支持 Windows、macOS 与 Linux。*
 
 ### 方式一：下载预编译二进制文件（推荐）
 
@@ -132,7 +131,7 @@
 ### 方式二：从源码构建
 
 ```bash
-git clone 
+git clone https://github.com/OwenCoreX/SuperDownload.git
 cd SuperDownload
 
 # 直接运行零依赖控制台应用
@@ -149,6 +148,15 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ---
 
 ## 📰 更新日志
+
+### v1.1.0 — 自适应下载策略、跨平台体验与遥测全面升级
+
+- **自适应下载策略与运行时自动升降档 (`DownloadStrategy`)：** 新增 `Auto`、`UltraConservative`、`Conservative`、`Aggressive`、`UltraAggressive`、`Custom` 六档预设策略，支持起跑前静态预判（`DownloadStrategySelector`）、下载中基于网络反馈动态升降档、策略感知分块与断点续传策略保持，并解耦无故障延迟波动引起的误降档。
+- **并发上限与引擎调优：** 新增可配置的全局并发硬上限 `globalMaxConcurrencyLimit`（默认 `64`），`autoMaxConcurrencyCap` 支持 `"auto"` 自动托管；系统性调优自适应微切片、工作窃取、尾请求对冲与 Worker 池限流。
+- **HTTP 响应详情与健壮性增强：** 探测阶段完整捕获结构化 HTTP 响应头（并修复断点续传时丢失响应头的问题），在任务确认页新增 HTTP 响应详情查看视图；新增非标准 `6xx` 状态码重试处理、优化异常链格式化、修复跨平台非法文件名字符集问题，并统一速率单位为 `Byte/s`、`KB/s`、`MB/s`、`GB/s`。
+- **跨平台原生能力补齐：** 新增 macOS / Linux 跨平台剪贴板支持、跨平台原生文件夹选择器（支持确认页直接编辑保存路径）、Windows `PerMonitorV2` 高 DPI 感知，以及 OSC 9;4 终端任务栏进度条支持。
+- **视觉、遥测与诊断升级：** 新增启动 HSL 渐变 Banner（180 色轮）、可自定义底部任务栏配色（带亮度对比度自适应）、统一的 htop 性能条与 `detail`/`simple` 双遥测模式、实时策略档位与镜像健康度/对冲/冷却指标、关于页终端能力检测、汇总页双栏布局与错误详情视图，并修复 `HtopBar` 间距与折行紧凑排版。
+- **单元测试与 CI/CD：** 新增完整单元测试套件（`SuperDownload.Tests`，共 14 个测试类，含注入 `TimeProvider` 的确定性调度测试）以及 GitHub Actions CI 与多平台自动发布工作流。
 
 ### v1.0.1 — 默认 User-Agent 与三语本地化修复
 

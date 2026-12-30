@@ -75,8 +75,8 @@
    Idle workers proactively "steal" half of the remaining byte range from slower tasks, finally putting an end to the classic multi-threaded download nightmare of getting stuck at 99%.
 3. **🏁 Hedged Requests**
    When a chunk turns into a straggler, the scheduler automatically fires a concurrent hedged request to race it. Whichever finishes first wins, noticeably cutting down tail latency.
-4. **📈 Slow Start + AIMD Adaptive Concurrency Control**
-   Tracks real-time throughput, round-trip time (RTT), retry rates, and HTTP `429`/`503` `Retry-After` signals. Equipped with a handshake cooldown and steady-state sampling window, it automatically switches between slow-start ramp-up and congestion backoff—no more guessing thread counts.
+4. **📈 Adaptive Download Strategies & Slow Start + AIMD Concurrency Control**
+   Built-in strategy presets (`Auto`, `UltraConservative`, `Conservative`, `Aggressive`, `UltraAggressive`, `Custom`) with a pre-flight selector and runtime automatic tier switching. Tracks real-time throughput, round-trip time (RTT), retry rates, and HTTP `429`/`503` `Retry-After` signals, with a configurable global concurrency ceiling (`globalMaxConcurrencyLimit`, default `64`) and `"auto"` concurrency cap—no more guessing thread counts.
 5. **🌐 RFC 8305 Happy Eyeballs & Multi-IP CDN Striping**
    Features a custom IPv4/IPv6 dual-stack connector that maintains a per-domain edge IP health pool, tracking handshake latency and failure cooldowns in real time. Concurrent tasks are spread across multiple fast edge nodes to easily bypass single-IP throttling.
 6. **🛰️ Direct Network Binding**
@@ -93,15 +93,15 @@
 ### 🖥️ SuperDownload.ConsoleApp (Zero-Dependency TUI)
 
 1. **🎨 Zero-Dependency htop-Style TrueColor TUI**
-   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a classic Linux `htop`-style wrapping bottom function bar, mouse-click hitbox detection, and full keyboard shortcuts.
+   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a startup HSL gradient banner, customizable bottom taskbar colors with luminance-based contrast, OSC 9;4 OS taskbar/tab progress, mouse-click hitbox detection, and full keyboard shortcuts.
 2. **📊 Live Speed Chart & System Metrics Dashboard**
-   Uses a thread-safe ring buffer to render crisp `▁▂▃▄▅▆▇█` real-time speed sparklines, alongside a dual-style monitoring bar tracking CPU, memory, threads, handles, disk write throughput, GC pause ratio, and free disk space.
-3. **🩺 Bilingual Error Advisor**
-   Translates cryptic network exceptions, HTTP status codes, TLS certificate errors, captive portal hijacks, and disk-full issues into plain-language titles, likely causes, actionable troubleshooting steps, and full exception chains—displayed right in the terminal as color-coded callouts.
+   Uses a thread-safe ring buffer to render crisp `▁▂▃▄▅▆▇█` real-time speed sparklines, alongside a unified `detail`/`simple` monitoring bar tracking CPU, memory, threads, handles, disk write throughput, GC pause ratio, free disk space, live strategy tier, and mirror health/hedge/cooldown telemetry.
+3. **🩺 Trilingual Error Advisor & HTTP Response Inspector**
+   Translates cryptic network exceptions, HTTP status codes, TLS certificate errors, captive portal hijacks, and disk-full issues into plain-language titles, likely causes, actionable troubleshooting steps, and full exception chains (`en-US` / `zh-CN` / `zh-TW`), alongside an interactive HTTP response header & redirect details viewer on the confirm screen.
 4. **⚙️ Flicker-Free Inline Controls & Complete Workflow**
-   Adjust speed limits inline while downloading without clearing the screen. Comes ready out of the box with launch-confirmation editing, history management, a built-in log viewer, English/Chinese localization, and summary report views.
-5. **📋 Native Win32 Clipboard Integration**
-   `ConsoleApp` achieves **zero third-party NuGet dependencies**, relying solely on native Win32 P/Invoke for reliable clipboard URL reading and result copying—keeping the published binary ultra-lean.
+   Adjust speed limits inline while downloading without clearing the screen. Comes ready out of the box with launch-confirmation editing, cross-platform native folder picker, history management, a built-in log viewer, trilingual localization, terminal capability diagnostics, and dual-layout summary reports.
+5. **📋 Zero-Dependency Cross-Platform Clipboard & Native Integration**
+   `ConsoleApp` achieves **zero third-party NuGet dependencies**, providing cross-platform clipboard integration across Windows, macOS, and Linux, native folder picking, and `PerMonitorV2` DPI awareness on Windows—keeping the published binary ultra-lean.
 
 ## 📦 Installation
 
@@ -109,7 +109,7 @@
 
 * **.NET 11 SDK** (required if building from source)
 * **Supported Platforms:** **Windows** (x64), **macOS** (arm64 / x64), and **Linux** (x64 / arm64).
-  > *Note: Winsock `IP_UNICAST_IF` direct physical adapter binding and native Win32 clipboard integration are Windows-specific; core downloading features and the TrueColor TUI run across Windows, macOS, and Linux.*
+  > *Note: Winsock `IP_UNICAST_IF` direct physical adapter binding is Windows-specific; core downloading features, cross-platform clipboard & folder picking, and the TrueColor TUI run across Windows, macOS, and Linux.*
 
 ### Option 1: Download Pre-built Binaries (Recommended)
 
@@ -144,6 +144,15 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 - **Keyboard Shortcuts & Logs:** Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
 
 ## 📰 What's New
+
+### v1.1.0 — Adaptive Strategies, Cross-Platform UX & Telemetry Upgrade
+
+- **Adaptive Download Strategies (`DownloadStrategy`):** Added `Auto`, `UltraConservative`, `Conservative`, `Aggressive`, `UltraAggressive`, and `Custom` presets with pre-flight static selection (`DownloadStrategySelector`), runtime automatic tier switching, strategy-aware chunking, resume strategy persistence, and decoupled fault-free latency handling.
+- **Concurrency Ceiling & Engine Tuning:** Introduced configurable `globalMaxConcurrencyLimit` (default `64`) and `"auto"` support for `autoMaxConcurrencyCap`, alongside tuning for adaptive chunking, work stealing, hedged requests, and worker pool throttling.
+- **HTTP Response Inspector & Robustness:** Captured structured HTTP response headers during probing (and preserved them across resumed downloads) with a new Confirm Screen HTTP Response Details view; added `6xx` status retry handling, improved exception chain formatting, fixed cross-platform invalid filename sanitization, and standardized speed units (`Byte/s`, `KB/s`, `MB/s`, `GB/s`).
+- **Cross-Platform Native UX:** Added cross-platform clipboard support (Windows, macOS, Linux), cross-platform native folder picker with inline save-path editing on the confirm screen, Windows `PerMonitorV2` DPI awareness, and OSC 9;4 terminal taskbar progress.
+- **Visuals, Telemetry & Diagnostics:** Introduced the startup HSL gradient banner (180-color wheel), customizable taskbar colors with luminance-based contrast, unified htop performance bar with `detail`/`simple` telemetry modes, live strategy & mirror health/hedge/cooldown metrics, terminal capability detection in the About screen, dual-layout Summary screen with error details, and compact `HtopBar` overflow layout fixes.
+- **Testing & CI/CD:** Added a comprehensive unit test suite (`SuperDownload.Tests`, 14 test classes with deterministic `TimeProvider` tests) and GitHub Actions CI & multi-platform Release workflows.
 
 ### v1.0.1 — User-Agent & Localization Fixes
 
