@@ -11,11 +11,48 @@ namespace SuperDownload.ConsoleApp.UI
     /// </summary>
     public static class AboutScreen
     {
-        private const string ActionCopy = "copy";
-        private const string ActionToggleDeps = "toggle-deps";
-        private const string ActionOpenLogs = "open-logs";
-        private const string ActionOpenConfig = "open-config";
-        private const string ActionBack = "back";
+        internal const string ActionCopy = "copy";
+        internal const string ActionToggleDeps = "toggle-deps";
+        internal const string ActionOpenLogs = "open-logs";
+        internal const string ActionOpenConfig = "open-config";
+        internal const string ActionOpenDownloads = "open-downloads";
+        internal const string ActionOpenRepo = "open-repo";
+        internal const string ActionOpenIssues = "open-issues";
+        internal const string ActionBack = "back";
+
+        internal const string ActionTabAll = "tab-all";
+        internal const string ActionTabIdentity = "tab-identity";
+        internal const string ActionTabRuntime = "tab-runtime";
+        internal const string ActionTabHardware = "tab-hardware";
+        internal const string ActionTabTerminal = "tab-terminal";
+        internal const string ActionTabDirectories = "tab-directories";
+        internal const string ActionTabOpenSource = "tab-open-source";
+        internal const string ActionTabDependencies = "tab-dependencies";
+
+        private static readonly string[] TabOrder =
+        [
+            ActionTabAll,
+            ActionTabIdentity,
+            ActionTabRuntime,
+            ActionTabHardware,
+            ActionTabTerminal,
+            ActionTabDirectories,
+            ActionTabOpenSource,
+            ActionTabDependencies
+        ];
+
+        internal const string FolderIcon = "[↗]";
+        internal const string RepoIcon = "[↗]";
+        internal const string IssueIcon = "↗";
+
+        internal readonly record struct ContentHitbox(
+            int LineIndex,
+            int StartCol,
+            int EndColExclusive,
+            string ActionId);
+
+        internal delegate bool OpenFolderDelegate(string? path, bool createIfMissing, out string? error);
+        internal delegate bool OpenUrlDelegate(string? url, out string? error);
 
         private static readonly Rgb StatusNoticeBg = new(24, 34, 48);
 
@@ -25,16 +62,22 @@ namespace SuperDownload.ConsoleApp.UI
         private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
-        private sealed class ScreenState
+        internal sealed class ScreenState
         {
+            public string ActiveTab { get; set; } = ActionTabAll;
             public bool ShowTransitiveDeps { get; set; }
             public int ScrollOffset { get; set; }
             public int TotalLines { get; set; }
             public int ViewportRows { get; set; } = 1;
+            public int ContentStartRow { get; set; } = 2;
+            public int LastWindowTop { get; set; }
+            public int TopBarStartRow { get; set; } = 1;
             public string? StatusMessage { get; set; }
             public Rgb StatusColor { get; set; } = UIColors.Cyan;
             public int BottomBarStartRow { get; set; }
+            public IReadOnlyList<HtopHitbox> TopBarHitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
+            public IReadOnlyList<ContentHitbox> ContentHitboxes { get; set; } = Array.Empty<ContentHitbox>();
         }
 
         /// <summary>
@@ -125,7 +168,17 @@ namespace SuperDownload.ConsoleApp.UI
                             continue;
                         }
 
-                        if (TryHitTestBottomBar(mouseEv.Click.X, mouseEv.Click.Y, state, out string actionId))
+                        if (TryHitTestBar(mouseEv.Click.X, mouseEv.Click.Y, state.TopBarStartRow, state.TopBarHitboxes, out string actionId) ||
+                            TryHitTestBottomBar(mouseEv.Click.X, mouseEv.Click.Y, state, out actionId) ||
+                            TryHitTestContent(
+                                mouseEv.Click.X,
+                                mouseEv.Click.Y,
+                                state.LastWindowTop,
+                                state.ContentStartRow,
+                                state.ViewportRows,
+                                state.ScrollOffset,
+                                state.ContentHitboxes,
+                                out actionId))
                         {
                             if (ExecuteAction(actionId, info, state, strings))
                             {
@@ -179,6 +232,50 @@ namespace SuperDownload.ConsoleApp.UI
                 case ConsoleKey.Backspace:
                     return true;
 
+                case ConsoleKey.D0:
+                case ConsoleKey.NumPad0:
+                    return ExecuteAction(ActionTabAll, info, state, strings);
+
+                case ConsoleKey.D1:
+                case ConsoleKey.NumPad1:
+                    return ExecuteAction(ActionTabIdentity, info, state, strings);
+
+                case ConsoleKey.D2:
+                case ConsoleKey.NumPad2:
+                    return ExecuteAction(ActionTabRuntime, info, state, strings);
+
+                case ConsoleKey.D3:
+                case ConsoleKey.NumPad3:
+                    return ExecuteAction(ActionTabHardware, info, state, strings);
+
+                case ConsoleKey.D4:
+                case ConsoleKey.NumPad4:
+                    return ExecuteAction(ActionTabTerminal, info, state, strings);
+
+                case ConsoleKey.D5:
+                case ConsoleKey.NumPad5:
+                    return ExecuteAction(ActionTabDirectories, info, state, strings);
+
+                case ConsoleKey.D6:
+                case ConsoleKey.NumPad6:
+                    return ExecuteAction(ActionTabOpenSource, info, state, strings);
+
+                case ConsoleKey.D7:
+                case ConsoleKey.NumPad7:
+                    return ExecuteAction(ActionTabDependencies, info, state, strings);
+
+                case ConsoleKey.LeftArrow:
+                    SwitchTabByDelta(state, -1);
+                    return false;
+
+                case ConsoleKey.RightArrow:
+                    SwitchTabByDelta(state, 1);
+                    return false;
+
+                case ConsoleKey.Tab:
+                    SwitchTabByDelta(state, key.Shift ? -1 : 1);
+                    return false;
+
                 case ConsoleKey.C:
                     return ExecuteAction(ActionCopy, info, state, strings);
 
@@ -222,12 +319,17 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static bool ExecuteAction(
+        internal static bool ExecuteAction(
             string actionId,
             AboutInfoSnapshot info,
             ScreenState state,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            OpenFolderDelegate? openFolder = null,
+            OpenUrlDelegate? openUrl = null)
         {
+            OpenFolderDelegate folderOpener = openFolder ?? ShellLauncher.OpenFolder;
+            OpenUrlDelegate urlOpener = openUrl ?? ShellLauncher.OpenUrl;
+
             switch (actionId)
             {
                 case ActionBack:
@@ -250,11 +352,34 @@ namespace SuperDownload.ConsoleApp.UI
                     return false;
 
                 case ActionOpenLogs:
-                    OpenDirectoryWithStatus(info.LogsDirectory, state, strings);
+                    OpenDirectoryWithStatus(info.LogsDirectory, state, strings, folderOpener);
                     return false;
 
                 case ActionOpenConfig:
-                    OpenDirectoryWithStatus(info.ConfigDirectory, state, strings);
+                    OpenDirectoryWithStatus(info.ConfigDirectory, state, strings, folderOpener);
+                    return false;
+
+                case ActionOpenDownloads:
+                    OpenDirectoryWithStatus(info.DownloadDirectory, state, strings, folderOpener);
+                    return false;
+
+                case ActionOpenRepo:
+                    OpenUrlWithStatus(AboutInfoProvider.RepositoryUrl, state, strings, urlOpener);
+                    return false;
+
+                case ActionOpenIssues:
+                    OpenUrlWithStatus(AboutInfoProvider.IssuesUrl, state, strings, urlOpener);
+                    return false;
+
+                case ActionTabAll:
+                case ActionTabIdentity:
+                case ActionTabRuntime:
+                case ActionTabHardware:
+                case ActionTabTerminal:
+                case ActionTabDirectories:
+                case ActionTabOpenSource:
+                case ActionTabDependencies:
+                    SelectTab(state, actionId);
                     return false;
 
                 default:
@@ -262,9 +387,47 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static void OpenDirectoryWithStatus(string directoryPath, ScreenState state, ConsoleStrings strings)
+        internal static void SelectTab(ScreenState state, string tabActionId)
         {
-            if (ShellLauncher.OpenFolder(directoryPath, createIfMissing: true, out string? error))
+            // Clicking an already active single-section tab toggles back to All view for convenience.
+            if (!string.Equals(tabActionId, ActionTabAll, StringComparison.Ordinal) &&
+                string.Equals(state.ActiveTab, tabActionId, StringComparison.Ordinal))
+            {
+                state.ActiveTab = ActionTabAll;
+            }
+            else
+            {
+                state.ActiveTab = tabActionId;
+            }
+
+            state.ScrollOffset = 0;
+        }
+
+        internal static void SwitchTabByDelta(ScreenState state, int delta)
+        {
+            int currentIndex = Array.IndexOf(TabOrder, state.ActiveTab);
+            if (currentIndex < 0)
+            {
+                currentIndex = 0;
+            }
+
+            int nextIndex = (currentIndex + delta) % TabOrder.Length;
+            if (nextIndex < 0)
+            {
+                nextIndex += TabOrder.Length;
+            }
+
+            state.ActiveTab = TabOrder[nextIndex];
+            state.ScrollOffset = 0;
+        }
+
+        private static void OpenDirectoryWithStatus(
+            string directoryPath,
+            ScreenState state,
+            ConsoleStrings strings,
+            OpenFolderDelegate openFolder)
+        {
+            if (openFolder(directoryPath, createIfMissing: true, out string? error))
             {
                 state.StatusMessage = strings.AboutOpenedDirNotice(directoryPath);
                 state.StatusColor = UIColors.Green;
@@ -276,11 +439,40 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        private static void OpenUrlWithStatus(
+            string url,
+            ScreenState state,
+            ConsoleStrings strings,
+            OpenUrlDelegate openUrl)
+        {
+            if (openUrl(url, out string? error))
+            {
+                state.StatusMessage = strings.AboutOpenedUrlNotice(url);
+                state.StatusColor = UIColors.Green;
+            }
+            else
+            {
+                state.StatusMessage = strings.AboutOpenUrlFailedNotice(url, error ?? "Unknown error");
+                state.StatusColor = UIColors.Red;
+            }
+        }
+
         private static void Render(AboutInfoSnapshot info, ScreenState state, ConsoleStrings strings)
         {
             int width = Math.Max(40, Console.WindowWidth - 1);
             int height = Math.Max(12, Console.WindowHeight);
             int windowTop = SafeWindowTop();
+
+            HtopItem[] topTabItems = BuildTopTabItems(strings);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> topTabRows = HtopBar.LayoutTabs(
+                topTabItems,
+                state.ActiveTab,
+                width,
+                out IReadOnlyList<HtopHitbox> topHitboxes);
+            state.TopBarStartRow = windowTop + 1;
+            state.TopBarHitboxes = topHitboxes;
+            int topBarRowCount = Math.Max(1, topTabRows.Count);
+            int topGap = height >= 16 ? 1 : 0;
 
             HtopItem[] barItems = BuildBarItems(info, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
@@ -288,17 +480,37 @@ namespace SuperDownload.ConsoleApp.UI
 
             int barRowCount = Math.Max(1, barRows.Count);
             int statusRowCount = string.IsNullOrWhiteSpace(state.StatusMessage) ? 0 : 1;
-            int contentStartRow = 1;
+            int contentStartRow = 1 + topBarRowCount + topGap;
             int contentBottomExclusive = Math.Max(contentStartRow + 1, height - barRowCount - statusRowCount);
             int viewportRows = Math.Max(1, contentBottomExclusive - contentStartRow);
 
-            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(info, state, strings, width, height);
+            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(
+                info,
+                state,
+                strings,
+                width,
+                height,
+                out IReadOnlyList<ContentHitbox> contentHitboxes);
             state.TotalLines = lines.Count;
             state.ViewportRows = viewportRows;
+            state.ContentStartRow = contentStartRow;
+            state.LastWindowTop = windowTop;
+            state.ContentHitboxes = contentHitboxes;
             state.ScrollOffset = ClampScroll(state.ScrollOffset, state.TotalLines, viewportRows);
 
             // Title bar
             AnsiWriter.WriteAt(0, windowTop, HtopBar.Title(strings.AboutScreenTitle, width), width, padRight: true);
+
+            // Top htop section tab bar
+            for (int i = 0; i < topTabRows.Count; i++)
+            {
+                AnsiWriter.WriteAt(0, windowTop + 1 + i, topTabRows[i], width, padRight: true);
+            }
+
+            if (topGap > 0)
+            {
+                AnsiWriter.ClearRow(windowTop + 1 + topBarRowCount, width);
+            }
 
             // Content lines
             for (int row = 0; row < viewportRows; row++)
@@ -337,6 +549,21 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        internal static HtopItem[] BuildTopTabItems(ConsoleStrings strings)
+        {
+            return
+            [
+                new("0", strings.AboutSectionAll, ActionTabAll),
+                new("1", strings.AboutSectionIdentity, ActionTabIdentity),
+                new("2", strings.AboutSectionRuntimeShort, ActionTabRuntime),
+                new("3", strings.AboutSectionHardwareShort, ActionTabHardware),
+                new("4", strings.AboutSectionTerminalShort, ActionTabTerminal),
+                new("5", strings.AboutSectionDirectoriesShort, ActionTabDirectories),
+                new("6", strings.AboutSectionOpenSource, ActionTabOpenSource),
+                new("7", strings.AboutSectionDependenciesShort, ActionTabDependencies)
+            ];
+        }
+
         private static HtopItem[] BuildBarItems(AboutInfoSnapshot info, ScreenState state, ConsoleStrings strings)
         {
             var items = new List<HtopItem>(5)
@@ -355,14 +582,16 @@ namespace SuperDownload.ConsoleApp.UI
             return items.ToArray();
         }
 
-        private static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
+        internal static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
             AboutInfoSnapshot info,
             ScreenState state,
             ConsoleStrings strings,
             int width,
-            int height)
+            int height,
+            out IReadOnlyList<ContentHitbox> contentHitboxes)
         {
-            var lines = new List<IReadOnlyList<ColoredSegment>>(40);
+            var lines = new List<IReadOnlyList<ColoredSegment>>(48);
+            var hitboxes = new List<ContentHitbox>(8);
             int labelWidth = strings.IsZh ? 6 : 10;
 
             void AddBlank() => lines.Add(Array.Empty<ColoredSegment>());
@@ -388,6 +617,29 @@ namespace SuperDownload.ConsoleApp.UI
                     new ColoredSegment(": ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
                     new ColoredSegment(value, valueColor, null, Bold: false, FallbackFg: fallbackFg)
                 ]);
+            }
+
+            void AddWrappedRow(string label, string value, Rgb valueColor, ConsoleColor fallbackFg)
+            {
+                int prefixCols = labelWidth + 5;
+                int maxValueCols = Math.Max(16, width - prefixCols - 1);
+                IReadOnlyList<string> wrapped = TextWidth.Wrap(value, maxValueCols);
+                if (wrapped.Count == 0)
+                {
+                    AddRow(label, string.Empty, valueColor, fallbackFg);
+                    return;
+                }
+
+                AddRow(label, wrapped[0], valueColor, fallbackFg);
+                string continuationIndent = new(' ', prefixCols);
+                for (int i = 1; i < wrapped.Count; i++)
+                {
+                    lines.Add(
+                    [
+                        new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment(wrapped[i], valueColor, null, Bold: false, FallbackFg: fallbackFg)
+                    ]);
+                }
             }
 
             void AddMultiValueRow(string label, IReadOnlyList<string> values, Rgb valueColor, ConsoleColor fallbackFg)
@@ -439,7 +691,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             void AddCapabilityBadgesRow(
                 string label,
-                IReadOnlyList<(string Icon, string Label, TerminalCapabilitySupport Support)> badges)
+                IReadOnlyList<AboutInfoProvider.TerminalCapabilityBadge> badges)
             {
                 string paddedLabel = TextWidth.Fit(label, labelWidth, padRight: true);
                 string continuationIndent = new(' ', labelWidth + 5);
@@ -454,9 +706,9 @@ namespace SuperDownload.ConsoleApp.UI
                 int currentCols = prefixCols;
                 bool isFirstBadgeOnRow = true;
 
-                foreach ((string icon, string badgeLabel, TerminalCapabilitySupport support) in badges)
+                foreach (AboutInfoProvider.TerminalCapabilityBadge badge in badges)
                 {
-                    string text = $"{icon} {badgeLabel}";
+                    string text = $"{badge.Icon} {badge.Label}";
                     int sepCols = isFirstBadgeOnRow ? 0 : 2;
                     int badgeCols = TextWidth.Measure(text);
 
@@ -478,11 +730,11 @@ namespace SuperDownload.ConsoleApp.UI
                         currentCols += 2;
                     }
 
-                    (Rgb rgb, ConsoleColor fallback) = support switch
+                    (Rgb rgb, ConsoleColor fallback) = badge.Support switch
                     {
                         TerminalCapabilitySupport.Supported => (UIColors.Green, ConsoleColor.Green),
                         TerminalCapabilitySupport.Limited => (UIColors.Yellow, ConsoleColor.Yellow),
-                        _ => (UIColors.DarkGray, ConsoleColor.DarkGray)
+                        _ => (UIColors.Red, ConsoleColor.Red)
                     };
 
                     currentRow.Add(new ColoredSegment(text, rgb, null, Bold: false, FallbackFg: fallback));
@@ -491,120 +743,399 @@ namespace SuperDownload.ConsoleApp.UI
                 }
 
                 lines.Add(currentRow);
-            }
 
-            // 1. Identity
-            AddSection(strings.AboutSectionIdentity);
-            AddRow(strings.AboutLabelProject, $"{info.ProjectName} — {strings.AboutTagline}", UIColors.White, ConsoleColor.White);
-            AddRow(strings.AboutLabelVersion, info.Version, UIColors.Green, ConsoleColor.Green);
-            AddRow(strings.AboutLabelAuthor, info.Copyright, UIColors.White, ConsoleColor.White);
-
-            AddBlank();
-
-            // 2. Runtime & Environment
-            AddSection(strings.AboutSectionRuntime);
-            AddRow(strings.AboutLabelDotNet, info.DotNetDescription, UIColors.White, ConsoleColor.White);
-            AddRow(strings.AboutLabelOs, $"{info.OsDescription} ({info.Architecture})", UIColors.White, ConsoleColor.White);
-            AddRow(strings.AboutLabelDeployment, info.DeploymentMode, UIColors.Yellow, ConsoleColor.Yellow);
-
-            AddBlank();
-
-            // 3. Hardware Specs
-            AddSection(strings.AboutSectionHardware);
-            AddMultiValueRow(strings.AboutLabelCpu, info.Hardware.CpuNames, UIColors.Green, ConsoleColor.Green);
-            AddRow(strings.AboutLabelMemory, info.Hardware.Memory.FormatDisplay(strings.AboutHardwareUnknown), UIColors.Blue, ConsoleColor.Blue);
-            AddDeviceRows(strings.AboutLabelGpu, info.Hardware.GpuDevices);
-            AddDeviceRows(strings.AboutLabelNic, info.Hardware.NicDevices);
-
-            AddBlank();
-
-            // 4. Terminal Capabilities
-            AddSection(strings.AboutSectionTerminal);
-            int liveCols = width + 1;
-            string terminalSummary = AboutInfoProvider.FormatTerminalSummary(info.Terminal, strings, liveCols, height);
-            (Rgb termRgb, ConsoleColor termFallback) = info.Terminal.IsInteractive
-                ? (UIColors.White, ConsoleColor.White)
-                : (UIColors.DarkGray, ConsoleColor.DarkGray);
-            AddRow(strings.AboutLabelTerminal, terminalSummary, termRgb, termFallback);
-
-            string colorSummary = AboutInfoProvider.FormatColorSummary(info.Terminal, strings);
-            (Rgb colorRgb, ConsoleColor colorFallback) = info.Terminal.ColorLevel switch
-            {
-                TerminalColorLevel.TrueColor24Bit => (UIColors.Green, ConsoleColor.Green),
-                TerminalColorLevel.Palette256 => (UIColors.Cyan, ConsoleColor.Cyan),
-                TerminalColorLevel.Ansi16 => (UIColors.Yellow, ConsoleColor.Yellow),
-                _ => (UIColors.DarkGray, ConsoleColor.DarkGray)
-            };
-            AddRow(strings.AboutLabelColor, colorSummary, colorRgb, colorFallback);
-            AddCapabilityBadgesRow(strings.AboutLabelFeatures, AboutInfoProvider.BuildCapabilityBadges(info.Terminal, strings));
-
-            AddBlank();
-
-            // 5. Key Directories
-            AddSection(strings.AboutSectionDirectories);
-            AddRow(strings.AboutLabelConfigDir, info.ConfigDirectory, UIColors.White, ConsoleColor.White);
-            AddRow(strings.AboutLabelLogsDir, info.LogsDirectory, UIColors.White, ConsoleColor.White);
-            string downloadText = $"{info.DownloadDirectory} {strings.AboutTempFileHint}";
-            if (TextWidth.Measure(downloadText) + labelWidth + 5 <= width)
-            {
-                AddRow(strings.AboutLabelDownloadDir, downloadText, UIColors.White, ConsoleColor.White);
-            }
-            else
-            {
-                AddRow(strings.AboutLabelDownloadDir, info.DownloadDirectory, UIColors.White, ConsoleColor.White);
-            }
-
-            AddBlank();
-
-            // 4. Open-Source Dependencies
-            AddSection(strings.AboutSectionDependencies);
-            if (!info.DepsManifestFound)
-            {
-                lines.Add([new ColoredSegment($"  {strings.AboutDepsUnavailable}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)]);
-            }
-            else
-            {
-                string summary = state.ShowTransitiveDeps
-                    ? strings.AboutDepsAllSummary(info.DirectDependencies.Count, info.TransitiveDependencies.Count)
-                    : strings.AboutDepsDirectSummary(info.DirectDependencies.Count, info.TransitiveDependencies.Count);
-
-                lines.Add([new ColoredSegment($"  {summary}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)]);
-
-                foreach (PackageDependencyInfo dep in info.DirectDependencies)
+                // Explain any limited (yellow/orange) or unsupported (red) capability right below the badges row.
+                int detailMaxCols = Math.Max(16, maxRowCols - prefixCols);
+                foreach (AboutInfoProvider.TerminalCapabilityBadge badge in badges)
                 {
+                    if (badge.Support == TerminalCapabilitySupport.Supported || string.IsNullOrWhiteSpace(badge.Reason))
+                    {
+                        continue;
+                    }
+
+                    (Rgb badgeRgb, ConsoleColor badgeFallback) = badge.Support == TerminalCapabilitySupport.Limited
+                        ? (UIColors.Yellow, ConsoleColor.Yellow)
+                        : (UIColors.Red, ConsoleColor.Red);
+
+                    string badgePrefix = $"{badge.Icon} {badge.Label}: ";
+                    int badgePrefixCols = TextWidth.Measure(badgePrefix);
+                    int firstLineReasonCols = Math.Max(12, detailMaxCols - badgePrefixCols);
+                    IReadOnlyList<string> wrappedFirst = TextWidth.Wrap(badge.Reason, firstLineReasonCols);
+
+                    if (wrappedFirst.Count == 0)
+                    {
+                        continue;
+                    }
+
                     lines.Add(
                     [
-                        new ColoredSegment("  • ", UIColors.Green, null, Bold: false, FallbackFg: ConsoleColor.Green),
-                        new ColoredSegment(dep.Name, UIColors.White, null, Bold: false, FallbackFg: ConsoleColor.White),
-                        new ColoredSegment($"  {dep.Version}", UIColors.Cyan, null, Bold: false, FallbackFg: ConsoleColor.Cyan)
+                        new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                        new ColoredSegment(badgePrefix, badgeRgb, null, Bold: false, FallbackFg: badgeFallback),
+                        new ColoredSegment(wrappedFirst[0], UIColors.Gray, null, Bold: false, FallbackFg: ConsoleColor.Gray)
                     ]);
-                }
 
-                if (state.ShowTransitiveDeps)
-                {
-                    foreach (PackageDependencyInfo dep in info.TransitiveDependencies)
+                    string wrappedIndent = continuationIndent + new string(' ', Math.Min(badgePrefixCols, 24));
+                    for (int i = 1; i < wrappedFirst.Count; i++)
                     {
                         lines.Add(
                         [
-                            new ColoredSegment("  · ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
-                            new ColoredSegment(dep.Name, UIColors.Gray, null, Bold: false, FallbackFg: ConsoleColor.Gray),
-                            new ColoredSegment($"  {dep.Version} ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
-                            new ColoredSegment(strings.AboutDepsTransitiveTag, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                            new ColoredSegment(wrappedIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                            new ColoredSegment(wrappedFirst[i], UIColors.Gray, null, Bold: false, FallbackFg: ConsoleColor.Gray)
                         ]);
                     }
                 }
             }
 
+            bool ShowSection(string tabActionId) =>
+                string.Equals(state.ActiveTab, ActionTabAll, StringComparison.Ordinal) ||
+                string.Equals(state.ActiveTab, tabActionId, StringComparison.Ordinal);
+
+            void AddSectionGapIfNeeded()
+            {
+                if (lines.Count > 0)
+                {
+                    AddBlank();
+                }
+            }
+
+            // 1. Identity
+            if (ShowSection(ActionTabIdentity))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionIdentity);
+                AddWrappedRow(strings.AboutLabelProject, $"{info.ProjectName} - {strings.AboutTagline}", UIColors.White, ConsoleColor.White);
+                AddWrappedRow(strings.AboutLabelEngine, strings.AboutEngineDescription, UIColors.Cyan, ConsoleColor.Cyan);
+                AddRow(strings.AboutLabelVersion, info.Version, UIColors.Green, ConsoleColor.Green);
+                AddWrappedRow(strings.AboutLabelAuthor, info.Copyright, UIColors.White, ConsoleColor.White);
+            }
+
+            // 2. Runtime & Environment
+            if (ShowSection(ActionTabRuntime))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionRuntime);
+                AddRow(strings.AboutLabelDotNet, info.DotNetDescription, UIColors.White, ConsoleColor.White);
+                AddRow(strings.AboutLabelOs, $"{info.OsDescription} ({info.Architecture})", UIColors.White, ConsoleColor.White);
+                AddRow(strings.AboutLabelDeployment, info.DeploymentMode, UIColors.Yellow, ConsoleColor.Yellow);
+            }
+
+            // 3. Hardware Specs
+            if (ShowSection(ActionTabHardware))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionHardware);
+                AddMultiValueRow(strings.AboutLabelCpu, info.Hardware.CpuNames, UIColors.Green, ConsoleColor.Green);
+                AddRow(strings.AboutLabelMemory, info.Hardware.Memory.FormatDisplay(strings.AboutHardwareUnknown), UIColors.Blue, ConsoleColor.Blue);
+                AddDeviceRows(strings.AboutLabelGpu, info.Hardware.GpuDevices);
+                AddDeviceRows(strings.AboutLabelNic, info.Hardware.NicDevices);
+            }
+
+            // 4. Terminal Capabilities
+            if (ShowSection(ActionTabTerminal))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionTerminal);
+                int liveCols = width + 1;
+                string terminalSummary = AboutInfoProvider.FormatTerminalSummary(info.Terminal, strings, liveCols, height);
+                (Rgb termRgb, ConsoleColor termFallback) = info.Terminal.IsInteractive
+                    ? (UIColors.White, ConsoleColor.White)
+                    : (UIColors.DarkGray, ConsoleColor.DarkGray);
+                AddRow(strings.AboutLabelTerminal, terminalSummary, termRgb, termFallback);
+
+                string colorSummary = AboutInfoProvider.FormatColorSummary(info.Terminal, strings);
+                (Rgb colorRgb, ConsoleColor colorFallback) = info.Terminal.ColorLevel switch
+                {
+                    TerminalColorLevel.TrueColor24Bit => (UIColors.Green, ConsoleColor.Green),
+                    TerminalColorLevel.Palette256 => (UIColors.Cyan, ConsoleColor.Cyan),
+                    TerminalColorLevel.Ansi16 => (UIColors.Yellow, ConsoleColor.Yellow),
+                    _ => (UIColors.DarkGray, ConsoleColor.DarkGray)
+                };
+                AddRow(strings.AboutLabelColor, colorSummary, colorRgb, colorFallback);
+                AddCapabilityBadgesRow(strings.AboutLabelFeatures, AboutInfoProvider.BuildCapabilityBadges(info.Terminal, strings));
+            }
+
+            void AddWrappedPathRow(
+                string label,
+                string path,
+                string actionId,
+                string actionIcon,
+                Rgb valueColor,
+                ConsoleColor fallbackFg,
+                string? suffixHint = null)
+            {
+                int prefixCols = labelWidth + 5;
+                int maxValueCols = Math.Max(16, width - prefixCols - 1);
+                string paddedLabel = TextWidth.Fit(label, labelWidth, padRight: true);
+                string continuationIndent = new(' ', prefixCols);
+                IReadOnlyList<string> wrapped = TextWidth.Wrap(path, maxValueCols);
+                if (wrapped.Count == 0)
+                {
+                    wrapped = [string.Empty];
+                }
+
+                int iconCols = TextWidth.Measure(actionIcon);
+
+                for (int i = 0; i < wrapped.Count; i++)
+                {
+                    bool isFirst = i == 0;
+                    bool isLast = i == wrapped.Count - 1;
+
+                    List<ColoredSegment> row = isFirst
+                        ? [
+                            new ColoredSegment($"  {paddedLabel} ", UIColors.Gray, null, Bold: false, FallbackFg: ConsoleColor.Gray),
+                            new ColoredSegment(": ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                            new ColoredSegment(wrapped[i], valueColor, null, Bold: false, FallbackFg: fallbackFg)
+                          ]
+                        : [
+                            new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                            new ColoredSegment(wrapped[i], valueColor, null, Bold: false, FallbackFg: fallbackFg)
+                          ];
+
+                    if (!isLast)
+                    {
+                        lines.Add(row);
+                        continue;
+                    }
+
+                    int textCols = TextWidth.Measure(wrapped[i]);
+                    int sepCols = textCols > 0 ? 1 : 0;
+
+                    if (textCols + sepCols + iconCols <= maxValueCols)
+                    {
+                        if (sepCols > 0)
+                        {
+                            row.Add(new ColoredSegment(" ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray));
+                        }
+
+                        int iconStartCol = prefixCols + textCols + sepCols;
+                        row.Add(new ColoredSegment(actionIcon, UIColors.Cyan, null, Bold: true, FallbackFg: ConsoleColor.Cyan));
+                        hitboxes.Add(new ContentHitbox(lines.Count, iconStartCol, iconStartCol + iconCols, actionId));
+
+                        int usedCols = textCols + sepCols + iconCols;
+                        if (!string.IsNullOrWhiteSpace(suffixHint))
+                        {
+                            int hintCols = TextWidth.Measure(suffixHint);
+                            if (usedCols + 1 + hintCols <= maxValueCols)
+                            {
+                                row.Add(new ColoredSegment($" {suffixHint}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray));
+                                suffixHint = null;
+                            }
+                        }
+
+                        lines.Add(row);
+                    }
+                    else
+                    {
+                        lines.Add(row);
+                        var iconRow = new List<ColoredSegment>
+                        {
+                            new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                            new ColoredSegment(actionIcon, UIColors.Cyan, null, Bold: true, FallbackFg: ConsoleColor.Cyan)
+                        };
+                        hitboxes.Add(new ContentHitbox(lines.Count, prefixCols, prefixCols + iconCols, actionId));
+
+                        if (!string.IsNullOrWhiteSpace(suffixHint))
+                        {
+                            int hintCols = TextWidth.Measure(suffixHint);
+                            if (iconCols + 1 + hintCols <= maxValueCols)
+                            {
+                                iconRow.Add(new ColoredSegment($" {suffixHint}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray));
+                                suffixHint = null;
+                            }
+                        }
+
+                        lines.Add(iconRow);
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(suffixHint))
+                {
+                    foreach (string hintLine in TextWidth.Wrap(suffixHint, maxValueCols))
+                    {
+                        lines.Add(
+                        [
+                            new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                            new ColoredSegment(hintLine, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                        ]);
+                    }
+                }
+            }
+
+            void AddActionButtonsRow(IReadOnlyList<(string Icon, string Label, string ActionId, Rgb Color, ConsoleColor Fallback)> buttons)
+            {
+                int prefixCols = labelWidth + 5;
+                int maxRowCols = Math.Max(prefixCols + 16, width - 1);
+                string continuationIndent = new(' ', prefixCols);
+
+                List<ColoredSegment> currentRow =
+                [
+                    new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                ];
+                int currentCols = prefixCols;
+                bool isFirstOnRow = true;
+
+                foreach (var btn in buttons)
+                {
+                    string text = $"[{btn.Icon} {btn.Label}]";
+                    int btnCols = TextWidth.Measure(text);
+                    int sepCols = isFirstOnRow ? 0 : 3;
+
+                    if (!isFirstOnRow && currentCols + sepCols + btnCols > maxRowCols)
+                    {
+                        lines.Add(currentRow);
+                        currentRow =
+                        [
+                            new ColoredSegment(continuationIndent, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                        ];
+                        currentCols = prefixCols;
+                        isFirstOnRow = true;
+                        sepCols = 0;
+                    }
+
+                    if (!isFirstOnRow)
+                    {
+                        currentRow.Add(new ColoredSegment("   ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray));
+                        currentCols += 3;
+                    }
+
+                    int startCol = currentCols;
+                    currentRow.Add(new ColoredSegment(text, btn.Color, null, Bold: true, FallbackFg: btn.Fallback));
+                    hitboxes.Add(new ContentHitbox(lines.Count, startCol, startCol + btnCols, btn.ActionId));
+                    currentCols += btnCols;
+                    isFirstOnRow = false;
+                }
+
+                lines.Add(currentRow);
+            }
+
+            // 5. Key Directories
+            if (ShowSection(ActionTabDirectories))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionDirectories);
+                AddWrappedPathRow(strings.AboutLabelConfigDir, info.ConfigDirectory, ActionOpenConfig, FolderIcon, UIColors.White, ConsoleColor.White);
+                AddWrappedPathRow(strings.AboutLabelLogsDir, info.LogsDirectory, ActionOpenLogs, FolderIcon, UIColors.White, ConsoleColor.White);
+                AddWrappedPathRow(strings.AboutLabelDownloadDir, info.DownloadDirectory, ActionOpenDownloads, FolderIcon, UIColors.White, ConsoleColor.White, strings.AboutTempFileHint);
+            }
+
+            // 6. Open Source Project
+            if (ShowSection(ActionTabOpenSource))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionOpenSource);
+                AddWrappedPathRow(strings.AboutLabelRepo, AboutInfoProvider.RepositoryUrl, ActionOpenRepo, RepoIcon, UIColors.Cyan, ConsoleColor.Cyan);
+                AddWrappedRow(strings.AboutLabelFeedback, strings.AboutOpenSourceFeedback, UIColors.White, ConsoleColor.White);
+                AddActionButtonsRow(
+                [
+                    ("↗", strings.AboutOpenRepoAction, ActionOpenRepo, UIColors.Cyan, ConsoleColor.Cyan),
+                    ("↗", strings.AboutOpenIssuesAction, ActionOpenIssues, UIColors.Yellow, ConsoleColor.Yellow)
+                ]);
+            }
+
+            // 7. Open-Source Dependencies
+            if (ShowSection(ActionTabDependencies))
+            {
+                AddSectionGapIfNeeded();
+                AddSection(strings.AboutSectionDependencies);
+                if (!info.DepsManifestFound)
+                {
+                    lines.Add([new ColoredSegment($"  {strings.AboutDepsUnavailable}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)]);
+                }
+                else
+                {
+                    string summary = state.ShowTransitiveDeps
+                        ? strings.AboutDepsAllSummary(info.DirectDependencies.Count, info.TransitiveDependencies.Count)
+                        : strings.AboutDepsDirectSummary(info.DirectDependencies.Count, info.TransitiveDependencies.Count);
+
+                    lines.Add([new ColoredSegment($"  {summary}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)]);
+
+                    foreach (PackageDependencyInfo dep in info.DirectDependencies)
+                    {
+                        lines.Add(
+                        [
+                            new ColoredSegment("  • ", UIColors.Green, null, Bold: false, FallbackFg: ConsoleColor.Green),
+                            new ColoredSegment(dep.Name, UIColors.White, null, Bold: false, FallbackFg: ConsoleColor.White),
+                            new ColoredSegment($"  {dep.Version}", UIColors.Cyan, null, Bold: false, FallbackFg: ConsoleColor.Cyan)
+                        ]);
+                    }
+
+                    if (state.ShowTransitiveDeps)
+                    {
+                        foreach (PackageDependencyInfo dep in info.TransitiveDependencies)
+                        {
+                            lines.Add(
+                            [
+                                new ColoredSegment("  · ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                                new ColoredSegment(dep.Name, UIColors.Gray, null, Bold: false, FallbackFg: ConsoleColor.Gray),
+                                new ColoredSegment($"  {dep.Version} ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray),
+                                new ColoredSegment(strings.AboutDepsTransitiveTag, UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)
+                            ]);
+                        }
+                    }
+                }
+            }
+
+            contentHitboxes = hitboxes;
             return lines;
+        }
+
+        internal static bool TryHitTestContent(
+            int x,
+            int y,
+            int windowTop,
+            int contentStartRow,
+            int viewportRows,
+            int scrollOffset,
+            IReadOnlyList<ContentHitbox> hitboxes,
+            out string actionId)
+        {
+            actionId = string.Empty;
+            if (hitboxes.Count == 0 || viewportRows <= 0)
+            {
+                return false;
+            }
+
+            int rowInViewport = y - (windowTop + contentStartRow);
+            if ((rowInViewport < 0 || rowInViewport >= viewportRows) && windowTop != 0)
+            {
+                rowInViewport = y - contentStartRow;
+            }
+
+            if (rowInViewport < 0 || rowInViewport >= viewportRows)
+            {
+                return false;
+            }
+
+            int lineIndex = scrollOffset + rowInViewport;
+            foreach (ContentHitbox box in hitboxes)
+            {
+                if (box.LineIndex == lineIndex && x >= box.StartCol && x < box.EndColExclusive)
+                {
+                    actionId = box.ActionId;
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool TryHitTestBottomBar(int x, int y, ScreenState state, out string actionId)
         {
+            return TryHitTestBar(x, y, state.BottomBarStartRow, state.Hitboxes, out actionId);
+        }
+
+        internal static bool TryHitTestBar(
+            int x,
+            int y,
+            int barStartRow,
+            IReadOnlyList<HtopHitbox> hitboxes,
+            out string actionId)
+        {
             actionId = string.Empty;
             int windowTop = SafeWindowTop();
-            foreach (HtopHitbox box in state.Hitboxes)
+            foreach (HtopHitbox box in hitboxes)
             {
-                int row = state.BottomBarStartRow + box.RowOffset;
+                int row = barStartRow + box.RowOffset;
                 int viewportRow = row - windowTop;
                 if ((y == row || y == viewportRow) && x >= box.StartCol && x < box.EndColExclusive)
                 {

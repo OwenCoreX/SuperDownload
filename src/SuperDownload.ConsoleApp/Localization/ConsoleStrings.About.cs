@@ -10,18 +10,31 @@ namespace SuperDownload.ConsoleApp.Localization
             "SuperDownload.ConsoleApp | 關於");
 
         public string AboutTagline => T(
-            "High-performance Multi-threaded Download Manager",
-            "高性能命令行多线程下载器",
-            "高效能命令列多執行緒下載器");
+            "A high-performance, multi-threaded download manager built with C# and .NET.",
+            "基于 C# 与 .NET 构建的高性能多线程下载管理器。",
+            "基於 C# 與 .NET 建構的高效能多執行緒下載管理器。");
 
+        public string AboutEngineDescription => T(
+            "SwarmShift™ - Swarm scheduling, dynamic shifting—connections swarm the file, chunks transfer live to idle workers, and aggressiveness adapts automatically to network conditions.",
+            "SwarmShift™ - 蜂群调度，动态换挡——连接如蜂群扑向文件，分块在空闲者之间实时转移，激进程度随网络状况自动升降。",
+            "SwarmShift™ - 蜂群排程，動態換檔——連線如蜂群撲向檔案，分塊在閒置者之間即時轉移，激進程度隨網路狀況自動升降。");
+
+        public string AboutSectionAll => T("All", "全部", "全部");
         public string AboutSectionIdentity => T("Identity", "基础信息", "基本資訊");
         public string AboutSectionRuntime => T("Runtime & Environment", "运行环境", "執行環境");
+        public string AboutSectionRuntimeShort => T("Runtime", "运行环境", "執行環境");
         public string AboutSectionHardware => T("Hardware Specs", "环境配置", "硬體規格");
+        public string AboutSectionHardwareShort => T("Hardware", "环境配置", "硬體規格");
         public string AboutSectionTerminal => T("Terminal Capabilities", "终端能力", "終端能力");
+        public string AboutSectionTerminalShort => T("Terminal", "终端能力", "終端能力");
         public string AboutSectionDirectories => T("Key Directories", "关键路径", "關鍵路徑");
+        public string AboutSectionDirectoriesShort => T("Paths", "关键路径", "關鍵路徑");
+        public string AboutSectionOpenSource => T("Open Source", "开源项目", "開源專案");
         public string AboutSectionDependencies => T("Open-Source Dependencies", "开源依赖", "開源相依性");
+        public string AboutSectionDependenciesShort => T("Deps", "开源依赖", "開源相依性");
 
         public string AboutLabelProject => T("Project", "项目", "專案");
+        public string AboutLabelEngine => T("Engine", "引擎", "引擎");
         public string AboutLabelVersion => T("Version", "版本", "版本");
         public string AboutLabelAuthor => T("Copyright", "版权", "版權");
 
@@ -52,9 +65,72 @@ namespace SuperDownload.ConsoleApp.Localization
         public string AboutTerminalCapUnicode => "Unicode";
         public string AboutTerminalCapClipboard => T("Clipboard", "剪贴板", "剪貼簿");
 
+        public string AboutCapReasonRedirected => T(
+            "Standard input/output is redirected (non-interactive terminal)",
+            "标准输入或输出已重定向（非交互终端）",
+            "標準輸入或輸出已重新導向（非互動終端）");
+
+        public string AboutCapReasonDumbTerm => T(
+            "Disabled because TERM=dumb",
+            "环境变量 TERM=dumb 禁用了终端控制序列",
+            "環境變數 TERM=dumb 停用了終端控制序列");
+
+        public string AboutCapReasonVtUnavailable => T(
+            "Terminal did not enable ANSI/VT virtual terminal processing",
+            "终端未启用或不支持 ANSI/VT 虚拟终端模式",
+            "終端未啟用或不支援 ANSI/VT 虛擬終端模式");
+
+        public string AboutCapReasonRequiresVt => T(
+            "Requires ANSI/VT support, which is currently disabled",
+            "依赖 ANSI/VT 支持，当前终端未启用 VT 模式",
+            "相依於 ANSI/VT 支援，目前終端未啟用 VT 模式");
+
+        public string AboutCapReasonTaskbarOptOut => T(
+            "Disabled by environment variable SUPERDOWNLOAD_NO_TASKBAR_PROGRESS",
+            "已被环境变量 SUPERDOWNLOAD_NO_TASKBAR_PROGRESS 禁用",
+            "已被環境變數 SUPERDOWNLOAD_NO_TASKBAR_PROGRESS 停用");
+
+        public string AboutCapReasonTaskbarDisabledByConfig => T(
+            "Disabled in settings (EnableTaskbarProgress = false)",
+            "已在设置中关闭（EnableTaskbarProgress = false）",
+            "已在設定中關閉（EnableTaskbarProgress = false）");
+
+        public string AboutCapReasonTaskbarLimited => T(
+            "Terminal is not in the known OSC 9;4 list; progress sequences are sent, but display depends on the terminal",
+            "当前终端未在已知 OSC 9;4 支持列表中，已发送进度序列但是否显示取决于终端",
+            "目前終端未在已知 OSC 9;4 支援清單中，已傳送進度序列但是否顯示取決於終端");
+
+        public string AboutCapReasonMouseRedirected => T(
+            "Standard input is redirected, so mouse events cannot be read",
+            "标准输入已重定向，无法接收鼠标事件",
+            "標準輸入已重新導向，無法接收滑鼠事件");
+
+        public string AboutCapReasonMouseNonWindows => T(
+            "Native console mouse input is currently Windows-only; non-Windows uses keyboard navigation",
+            "原生控制台鼠标事件当前仅支持 Windows，当前平台使用键盘交互",
+            "原生主控台滑鼠事件目前僅支援 Windows，目前平台使用鍵盤互動");
+
+        public string AboutCapReasonNonUtf8(string encoding) => T(
+            $"Console output encoding is {encoding} (not UTF-8); some icons or wide characters may not render properly",
+            $"当前终端输出编码为 {encoding}（非 UTF-8），部分图标与宽字符可能显示异常",
+            $"目前終端輸出編碼為 {encoding}（非 UTF-8），部分圖示與寬字元可能顯示異常");
+
+        public string AboutCapReasonClipboardNonWindows => T(
+            "No native Win32 clipboard API on this OS; copying falls back to external tools (pbcopy/wl-copy/xclip/xsel)",
+            "当前非 Windows 平台无原生剪贴板 API，复制时将尝试调用外部工具（pbcopy/wl-copy/xclip/xsel）",
+            "目前非 Windows 平台無原生剪貼簿 API，複製時將嘗試呼叫外部工具（pbcopy/wl-copy/xclip/xsel）");
+
         public string AboutLabelConfigDir => T("Config", "配置", "設定");
         public string AboutLabelLogsDir => T("Logs", "日志", "日誌");
         public string AboutLabelDownloadDir => T("Downloads", "下载", "下載");
+        public string AboutLabelRepo => T("Repo", "仓库", "倉庫");
+        public string AboutLabelFeedback => T("Feedback", "反馈", "回饋");
+        public string AboutOpenSourceFeedback => T(
+            "We look forward to your bug reports, feedback, and suggestions — feel free to submit an Issue.",
+            "很期待大家发现种种问题和错误，或者是提出意见，并提交到 Issue。",
+            "很期待大家發現種種問題和錯誤，或者是提出意見，並提交到 Issue。");
+        public string AboutOpenRepoAction => T("Open Repository", "打开仓库主页", "開啟倉庫首頁");
+        public string AboutOpenIssuesAction => T("Open Issues", "打开 Issue 页面", "開啟 Issue 頁面");
         public string AboutTempFileHint => T(
             "(temp chunks: *.superdownload.downloading)",
             "（临时块: *.superdownload.downloading）",
@@ -95,9 +171,9 @@ namespace SuperDownload.ConsoleApp.Localization
             "✓ 已將環境檢測報告複製到剪貼簿，可直接貼上到 GitHub Issue。");
 
         public string AboutCopyFailedNotice => T(
-            "⚠ Failed to copy to clipboard on this terminal/platform.",
-            "⚠ 复制到剪贴板失败（当前终端或系统不支持剪贴板写入）。",
-            "⚠ 複製到剪貼簿失敗（目前終端或系統不支援剪貼簿寫入）。");
+            "!: Failed to copy to clipboard on this terminal/platform.",
+            "!: 复制到剪贴板失败（当前终端或系统不支持剪贴板写入）。",
+            "!: 複製到剪貼簿失敗（目前終端或系統不支援剪貼簿寫入）。");
 
         public string AboutOpenedDirNotice(string path) => T(
             $"✓ Opened directory: {path}",
@@ -105,8 +181,18 @@ namespace SuperDownload.ConsoleApp.Localization
             $"✓ 已開啟目錄: {path}");
 
         public string AboutOpenDirFailedNotice(string path, string reason) => T(
-            $"⚠ Failed to open directory ({path}): {reason}",
-            $"⚠ 无法打开目录 ({path}): {reason}",
-            $"⚠ 無法開啟目錄 ({path}): {reason}");
+            $"!: Failed to open directory ({path}): {reason}",
+            $"!: 无法打开目录 ({path}): {reason}",
+            $"!: 無法開啟目錄 ({path}): {reason}");
+
+        public string AboutOpenedUrlNotice(string url) => T(
+            $"✓ Opened link: {url}",
+            $"✓ 已打开链接: {url}",
+            $"✓ 已開啟連結: {url}");
+
+        public string AboutOpenUrlFailedNotice(string url, string reason) => T(
+            $"!: Failed to open link ({url}): {reason}",
+            $"!: 无法打开链接 ({url}): {reason}",
+            $"!: 無法開啟連結 ({url}): {reason}");
     }
 }

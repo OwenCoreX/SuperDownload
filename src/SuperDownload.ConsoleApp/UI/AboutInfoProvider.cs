@@ -46,7 +46,9 @@ namespace SuperDownload.ConsoleApp.UI
     public static class AboutInfoProvider
     {
         public const string ProjectName = "SuperDownload.ConsoleApp";
-        public const string CopyrightText = "Copyright (c) 2026 Core";
+        public const string RepositoryUrl = "https://github.com/OwenCoreX/SuperDownload";
+        public const string IssuesUrl = "https://github.com/OwenCoreX/SuperDownload/issues";
+        public static string CopyrightText => ConsoleAppConfigurationData.CopyrightInfo;
 
         /// <summary>
         /// Builds a fresh <see cref="AboutInfoSnapshot"/> for the current running application instance.
@@ -55,7 +57,7 @@ namespace SuperDownload.ConsoleApp.UI
         public static AboutInfoSnapshot Collect(string downloadDirectory)
         {
             Assembly assembly = typeof(AboutInfoProvider).Assembly;
-            string version = ResolveDisplayVersion(assembly);
+            string version = ResolveDisplayVersion();
             string deploymentMode = ResolveDeploymentMode(assembly);
 
             string configFilePath = ConsoleSettingsManager.GetConfigFilePath();
@@ -102,8 +104,14 @@ namespace SuperDownload.ConsoleApp.UI
             var sb = new StringBuilder(1024);
             sb.AppendLine($"### {info.ProjectName} ({info.Version})");
             sb.AppendLine($"- **{strings.AboutLabelProject}**: {info.ProjectName} - {strings.AboutTagline}");
+            sb.AppendLine($"- **{strings.AboutLabelEngine}**: {strings.AboutEngineDescription}");
             sb.AppendLine($"- **{strings.AboutLabelVersion}**: `{info.Version}`");
-            sb.AppendLine($"- **{strings.AboutLabelAuthor}**: {info.Copyright}");
+            string copyrightSingleLine = string.Join(
+                ' ',
+                info.Copyright
+                    .Replace("\r\n", "\n")
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            sb.AppendLine($"- **{strings.AboutLabelAuthor}**: {copyrightSingleLine}");
             sb.AppendLine();
             sb.AppendLine($"#### {strings.AboutSectionRuntime}");
             sb.AppendLine($"- **{strings.AboutLabelDotNet}**: {info.DotNetDescription}");
@@ -119,12 +127,24 @@ namespace SuperDownload.ConsoleApp.UI
             sb.AppendLine($"#### {strings.AboutSectionTerminal}");
             sb.AppendLine($"- **{strings.AboutLabelTerminal}**: {FormatTerminalSummary(info.Terminal, strings)}");
             sb.AppendLine($"- **{strings.AboutLabelColor}**: {FormatColorSummary(info.Terminal, strings)}");
-            sb.AppendLine($"- **{strings.AboutLabelFeatures}**: {string.Join(", ", BuildCapabilityBadges(info.Terminal, strings).Select(b => $"{b.Icon} {b.Label}"))}");
+            IReadOnlyList<TerminalCapabilityBadge> badges = BuildCapabilityBadges(info.Terminal, strings);
+            sb.AppendLine($"- **{strings.AboutLabelFeatures}**: {string.Join(", ", badges.Select(b => $"{b.Icon} {b.Label}"))}");
+            foreach (TerminalCapabilityBadge badge in badges)
+            {
+                if (badge.Support != TerminalCapabilitySupport.Supported && !string.IsNullOrWhiteSpace(badge.Reason))
+                {
+                    sb.AppendLine($"  - {badge.Icon} {badge.Label}: {badge.Reason}");
+                }
+            }
             sb.AppendLine();
             sb.AppendLine($"#### {strings.AboutSectionDirectories}");
             sb.AppendLine($"- **{strings.AboutLabelConfigDir}**: `{info.ConfigDirectory}`");
             sb.AppendLine($"- **{strings.AboutLabelLogsDir}**: `{info.LogsDirectory}`");
             sb.AppendLine($"- **{strings.AboutLabelDownloadDir}**: `{info.DownloadDirectory}`");
+            sb.AppendLine();
+            sb.AppendLine($"#### {strings.AboutSectionOpenSource}");
+            sb.AppendLine($"- **{strings.AboutLabelRepo}**: {RepositoryUrl}");
+            sb.AppendLine($"- **Issues**: {IssuesUrl}");
             sb.AppendLine();
             sb.AppendLine($"#### {strings.AboutSectionDependencies}");
 
@@ -219,13 +239,20 @@ namespace SuperDownload.ConsoleApp.UI
             return colorText;
         }
 
-        internal static IReadOnlyList<(string Icon, string Label, TerminalCapabilitySupport Support)> BuildCapabilityBadges(
+        internal readonly record struct TerminalCapabilityBadge(
+            string Icon,
+            string Label,
+            TerminalCapabilitySupport Support,
+            string? Reason);
+
+        internal static IReadOnlyList<TerminalCapabilityBadge> BuildCapabilityBadges(
             TerminalCapabilitiesSnapshot terminal,
             ConsoleStrings strings)
         {
-            var items = new List<(string Icon, string Label, TerminalCapabilitySupport Support)>(6);
+            var items = new List<TerminalCapabilityBadge>(6);
+            bool isDumbTerm = string.Equals(terminal.TermEnv, "dumb", StringComparison.OrdinalIgnoreCase);
 
-            void Add(string label, TerminalCapabilitySupport support)
+            void Add(string label, TerminalCapabilitySupport support, string? reason = null)
             {
                 string icon = support switch
                 {
@@ -233,17 +260,64 @@ namespace SuperDownload.ConsoleApp.UI
                     TerminalCapabilitySupport.Limited => "~",
                     _ => "✗"
                 };
-                items.Add((icon, label, support));
+                items.Add(new TerminalCapabilityBadge(icon, label, support, support == TerminalCapabilitySupport.Supported ? null : reason));
             }
 
-            Add(strings.AboutTerminalCapAnsiVt, terminal.IsVtEnabled ? TerminalCapabilitySupport.Supported : TerminalCapabilitySupport.Unsupported);
-            Add(strings.AboutTerminalCapAltScreen, terminal.AlternateScreen);
+            TerminalCapabilitySupport ansiSupport = terminal.IsVtEnabled
+                ? TerminalCapabilitySupport.Supported
+                : TerminalCapabilitySupport.Unsupported;
+            string? ansiReason = ansiSupport == TerminalCapabilitySupport.Supported
+                ? null
+                : (!terminal.IsInteractive
+                    ? strings.AboutCapReasonRedirected
+                    : (isDumbTerm ? strings.AboutCapReasonDumbTerm : strings.AboutCapReasonVtUnavailable));
+            Add(strings.AboutTerminalCapAnsiVt, ansiSupport, ansiReason);
+
+            string? altScreenReason = terminal.AlternateScreen == TerminalCapabilitySupport.Supported
+                ? null
+                : (!terminal.IsInteractive
+                    ? strings.AboutCapReasonRedirected
+                    : (isDumbTerm ? strings.AboutCapReasonDumbTerm : strings.AboutCapReasonRequiresVt));
+            Add(strings.AboutTerminalCapAltScreen, terminal.AlternateScreen, altScreenReason);
+
+            string? taskbarReason = terminal.TaskbarProgress switch
+            {
+                TerminalCapabilitySupport.Supported => null,
+                TerminalCapabilitySupport.Limited => strings.AboutCapReasonTaskbarLimited,
+                _ => terminal.TaskbarProgressOptedOut
+                    ? strings.AboutCapReasonTaskbarOptOut
+                    : (!terminal.IsInteractive
+                        ? strings.AboutCapReasonRedirected
+                        : (!terminal.IsVtEnabled
+                            ? strings.AboutCapReasonRequiresVt
+                            : (!terminal.IsTaskbarProgressEnabled
+                                ? strings.AboutCapReasonTaskbarDisabledByConfig
+                                : strings.AboutCapReasonTaskbarLimited)))
+            };
             Add(
                 terminal.TaskbarProgressOptedOut ? strings.AboutTerminalCapTaskbarDisabled : strings.AboutTerminalCapTaskbarProgress,
-                terminal.TaskbarProgress);
-            Add(strings.AboutTerminalCapMouse, terminal.MouseInput);
-            Add(strings.AboutTerminalCapUnicode, terminal.IsUtf8Output ? TerminalCapabilitySupport.Supported : TerminalCapabilitySupport.Unsupported);
-            Add(strings.AboutTerminalCapClipboard, terminal.Clipboard);
+                terminal.TaskbarProgress,
+                taskbarReason);
+
+            string? mouseReason = terminal.MouseInput == TerminalCapabilitySupport.Supported
+                ? null
+                : (terminal.IsInputRedirected || !terminal.IsInteractive
+                    ? strings.AboutCapReasonMouseRedirected
+                    : strings.AboutCapReasonMouseNonWindows);
+            Add(strings.AboutTerminalCapMouse, terminal.MouseInput, mouseReason);
+
+            TerminalCapabilitySupport unicodeSupport = terminal.IsUtf8Output
+                ? TerminalCapabilitySupport.Supported
+                : TerminalCapabilitySupport.Unsupported;
+            string? unicodeReason = unicodeSupport == TerminalCapabilitySupport.Supported
+                ? null
+                : strings.AboutCapReasonNonUtf8(string.IsNullOrWhiteSpace(terminal.OutputEncodingName) ? strings.AboutHardwareUnknown : terminal.OutputEncodingName);
+            Add(strings.AboutTerminalCapUnicode, unicodeSupport, unicodeReason);
+
+            string? clipboardReason = terminal.Clipboard == TerminalCapabilitySupport.Supported
+                ? null
+                : strings.AboutCapReasonClipboardNonWindows;
+            Add(strings.AboutTerminalCapClipboard, terminal.Clipboard, clipboardReason);
 
             return items;
         }
@@ -273,28 +347,18 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static string ResolveDisplayVersion(Assembly assembly)
+        private static string ResolveDisplayVersion()
         {
-            string? infoVersion = assembly
-                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-                ?.InformationalVersion;
+            string? raw = !string.IsNullOrWhiteSpace(ConsoleAppConfigurationData.Version)
+                ? ConsoleAppConfigurationData.Version.Trim()
+                : ConsoleAppConfigurationData.VersionNumber?.Trim();
 
-            if (!string.IsNullOrWhiteSpace(infoVersion))
+            if (string.IsNullOrWhiteSpace(raw))
             {
-                int plusIndex = infoVersion.IndexOf('+');
-                if (plusIndex >= 0 && plusIndex + 1 < infoVersion.Length)
-                {
-                    string prefix = infoVersion[..plusIndex];
-                    string metadata = infoVersion[(plusIndex + 1)..];
-                    string shortMetadata = metadata.Length > 7 ? metadata[..7] : metadata;
-                    return $"v{prefix}+{shortMetadata}";
-                }
-
-                return infoVersion.StartsWith('v') ? infoVersion : $"v{infoVersion}";
+                return "v0.0.0";
             }
 
-            Version? asmVersion = assembly.GetName().Version;
-            return asmVersion != null ? $"v{asmVersion.ToString(3)}" : "v0.0.0";
+            return raw.StartsWith('v') || raw.StartsWith('V') ? raw : $"v{raw}";
         }
 
         private static string ResolveDeploymentMode(Assembly assembly)

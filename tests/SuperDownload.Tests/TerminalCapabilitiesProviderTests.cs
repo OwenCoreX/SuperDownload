@@ -219,5 +219,132 @@ public sealed class TerminalCapabilitiesProviderTests
         StringAssert.Contains(report, $"**{zh.AboutLabelTerminal}**");
         StringAssert.Contains(report, $"**{zh.AboutLabelColor}**");
         StringAssert.Contains(report, $"**{zh.AboutLabelFeatures}**");
+        StringAssert.Contains(report, $"**{zh.AboutLabelEngine}**");
+        StringAssert.Contains(report, "SwarmShift™");
+        Assert.AreEqual($"v{SuperDownload.ConsoleApp.Configuration.ConsoleAppConfigurationData.Version}", info.Version);
+    }
+
+    [TestMethod]
+    public void Detect_WindowsTerminalDefTermWithoutWtSession_ReportsWindowsTerminalAndFullTaskbarSupport()
+    {
+        var probe = new TerminalEnvironmentProbe(
+            GetEnv: Env(),
+            IsWindows: true,
+            WindowsBuild: 26100,
+            IsInputRedirected: false,
+            IsOutputRedirected: false,
+            WindowWidth: 120,
+            WindowHeight: 30,
+            OutputEncodingName: "utf-8",
+            OutputCodePage: 65001,
+            IsVtEnabled: true,
+            IsTaskbarProgressEnabled: true,
+            IsWindowsTerminalHost: true);
+
+        TerminalCapabilitiesSnapshot snap = TerminalCapabilitiesProvider.Detect(probe);
+
+        Assert.AreEqual("Windows Terminal", snap.TerminalName);
+        Assert.AreEqual(TerminalColorLevel.TrueColor24Bit, snap.ColorLevel);
+        Assert.AreEqual(TerminalCapabilitySupport.Supported, snap.TaskbarProgress);
+
+        ConsoleStrings zh = ConsoleStrings.FromLanguage("zh-cn");
+        var badges = AboutInfoProvider.BuildCapabilityBadges(snap, zh);
+        Assert.IsTrue(badges.All(b => b.Support == TerminalCapabilitySupport.Supported && b.Reason == null));
+    }
+
+    [TestMethod]
+    public void Detect_ExplicitTerminalEnv_TakesPrecedenceOverWindowsTerminalHostProbe()
+    {
+        var probe = new TerminalEnvironmentProbe(
+            GetEnv: Env(("TERM_PROGRAM", "vscode")),
+            IsWindows: true,
+            WindowsBuild: 26100,
+            IsInputRedirected: false,
+            IsOutputRedirected: false,
+            WindowWidth: 120,
+            WindowHeight: 30,
+            OutputEncodingName: "utf-8",
+            OutputCodePage: 65001,
+            IsVtEnabled: true,
+            IsTaskbarProgressEnabled: true,
+            IsWindowsTerminalHost: true);
+
+        TerminalCapabilitiesSnapshot snap = TerminalCapabilitiesProvider.Detect(probe);
+
+        Assert.AreEqual("VS Code Terminal", snap.TerminalName);
+        Assert.AreEqual(TerminalCapabilitySupport.Limited, snap.TaskbarProgress);
+    }
+
+    [TestMethod]
+    public void BuildCapabilityBadges_PopulatesReasonsForLimitedAndUnsupportedCapabilities()
+    {
+        var probe = new TerminalEnvironmentProbe(
+            GetEnv: Env(),
+            IsWindows: true,
+            WindowsBuild: 14393,
+            IsInputRedirected: false,
+            IsOutputRedirected: false,
+            WindowWidth: 80,
+            WindowHeight: 25,
+            OutputEncodingName: "gb2312",
+            OutputCodePage: 936,
+            IsVtEnabled: false,
+            IsTaskbarProgressEnabled: true);
+
+        TerminalCapabilitiesSnapshot snap = TerminalCapabilitiesProvider.Detect(probe);
+        ConsoleStrings zh = ConsoleStrings.FromLanguage("zh-cn");
+        var badges = AboutInfoProvider.BuildCapabilityBadges(snap, zh);
+
+        var nonSupported = badges.Where(b => b.Support != TerminalCapabilitySupport.Supported).ToList();
+        Assert.IsTrue(nonSupported.Count >= 4);
+        Assert.IsTrue(nonSupported.All(b => !string.IsNullOrWhiteSpace(b.Reason)));
+        Assert.AreEqual(zh.AboutCapReasonVtUnavailable, badges.First(b => b.Label == zh.AboutTerminalCapAnsiVt).Reason);
+        Assert.AreEqual(zh.AboutCapReasonRequiresVt, badges.First(b => b.Label == zh.AboutTerminalCapAltScreen).Reason);
+        Assert.AreEqual(zh.AboutCapReasonRequiresVt, badges.First(b => b.Label == zh.AboutTerminalCapTaskbarProgress).Reason);
+        StringAssert.Contains(badges.First(b => b.Label == zh.AboutTerminalCapUnicode).Reason!, "GB2312");
+    }
+
+    [TestMethod]
+    public void BuildCapabilityBadges_TaskbarDisabledByConfigAndLimited_ReportsExactReasons()
+    {
+        ConsoleStrings en = ConsoleStrings.FromLanguage("en-us");
+
+        var configDisabledProbe = new TerminalEnvironmentProbe(
+            GetEnv: Env(("WT_SESSION", "abc-123")),
+            IsWindows: true,
+            WindowsBuild: 26100,
+            IsInputRedirected: false,
+            IsOutputRedirected: false,
+            WindowWidth: 120,
+            WindowHeight: 30,
+            OutputEncodingName: "utf-8",
+            OutputCodePage: 65001,
+            IsVtEnabled: true,
+            IsTaskbarProgressEnabled: false);
+
+        var disabledBadges = AboutInfoProvider.BuildCapabilityBadges(
+            TerminalCapabilitiesProvider.Detect(configDisabledProbe), en);
+        Assert.AreEqual(
+            en.AboutCapReasonTaskbarDisabledByConfig,
+            disabledBadges.First(b => b.Label == en.AboutTerminalCapTaskbarProgress).Reason);
+
+        var limitedProbe = new TerminalEnvironmentProbe(
+            GetEnv: Env(),
+            IsWindows: true,
+            WindowsBuild: 26100,
+            IsInputRedirected: false,
+            IsOutputRedirected: false,
+            WindowWidth: 120,
+            WindowHeight: 30,
+            OutputEncodingName: "utf-8",
+            OutputCodePage: 65001,
+            IsVtEnabled: true,
+            IsTaskbarProgressEnabled: true);
+
+        var limitedBadges = AboutInfoProvider.BuildCapabilityBadges(
+            TerminalCapabilitiesProvider.Detect(limitedProbe), en);
+        Assert.AreEqual(
+            en.AboutCapReasonTaskbarLimited,
+            limitedBadges.First(b => b.Label == en.AboutTerminalCapTaskbarProgress).Reason);
     }
 }
