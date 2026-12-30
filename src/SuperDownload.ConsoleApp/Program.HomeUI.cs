@@ -34,7 +34,16 @@ public partial class Program
         @"          /_/                                                                "
     ];
 
+    private static readonly string[] EngineSubtitleBannerLines =
+    [
+        @"   ____                           ____ __    _  ___ __™",
+        @"  / __/_    __ ___ _ ___ __ _    / __// /   (_)/ _// /_",
+        @" _\ \ | |/|/ // _ `// _//  ' \  _\ \ / _ \ / // _// __/",
+        @"/___/ |__,__/ \_,_/ /_/ /_/_/_//___//_//_//_//_/  \__/ "
+    ];
+
     private static readonly BannerGradientPalette StartupBannerPalette = BannerGradientPalette.CreateRandom();
+    private static readonly BannerGradientPalette StartupEngineBannerPalette = BannerGradientPalette.CreateRandom();
 
     private static void RenderDownloadCenter(
         string saveDirectory,
@@ -43,6 +52,7 @@ public partial class Program
     {
         var origFg = Console.ForegroundColor;
         WriteGradientAsciiBanner(strings);
+        Console.WriteLine();
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.WriteLine($"{strings.DownloadCenterSaveDirLabel}: {saveDirectory}");
         Console.WriteLine();
@@ -96,33 +106,151 @@ public partial class Program
 
     private static void WriteGradientAsciiBanner(ConsoleStrings strings)
     {
-        int bannerWidth = AsciiBannerLines.Max(l => l.Length);
+        WriteGradientAsciiBannerBlock(AsciiBannerLines, StartupBannerPalette, strings);
+
+        string prefix = strings.T("Powered by ", "搭载 ", "搭載 ");
+        string suffix = strings.T(string.Empty, " 引擎", " 引擎");
+        WriteGradientAsciiBannerBlock(
+            EngineSubtitleBannerLines,
+            StartupEngineBannerPalette,
+            strings,
+            inlinePrefix: prefix,
+            inlineSuffix: suffix,
+            inlineLabelRow: 2);
+    }
+
+    private static void WriteGradientAsciiBannerBlock(
+        IReadOnlyList<string> lines,
+        BannerGradientPalette palette,
+        ConsoleStrings strings,
+        string inlinePrefix = "",
+        string inlineSuffix = "",
+        int inlineLabelRow = -1)
+    {
+        int bannerWidth = lines.Max(l => l.Length);
+        int prefixWidth = TextWidth.Measure(inlinePrefix);
+        int suffixWidth = TextWidth.Measure(inlineSuffix);
+        string indent = prefixWidth > 0 ? new string(' ', prefixWidth) : string.Empty;
 
         if (Console.IsOutputRedirected)
         {
-            string plain = BannerGradientRenderer.RenderPlainBanner(AsciiBannerLines) +
-                           BannerGradientRenderer.RenderPlainColorEndpointsLine(StartupBannerPalette, bannerWidth, strings);
-            Console.Write(plain);
+            var sb = new StringBuilder();
+            for (int row = 0; row < lines.Count; row++)
+            {
+                if (prefixWidth > 0)
+                {
+                    sb.Append(row == inlineLabelRow ? inlinePrefix : indent);
+                }
+
+                sb.Append(lines[row]);
+                if (row == inlineLabelRow && suffixWidth > 0)
+                {
+                    sb.Append(inlineSuffix);
+                }
+
+                sb.AppendLine();
+            }
+
+            if (prefixWidth > 0)
+            {
+                sb.Append(indent);
+            }
+
+            sb.Append(BannerGradientRenderer.RenderPlainColorEndpointsLine(palette, bannerWidth, strings));
+            Console.Write(sb.ToString());
             return;
         }
 
         int maxCols = GetSafeBannerMaxColumns();
-        int captionWidth = Math.Min(bannerWidth, maxCols);
+        int artMaxCols = Math.Max(0, maxCols - prefixWidth);
+        int captionWidth = Math.Min(bannerWidth, artMaxCols);
         bool vtEnabled = DownloadCenterTaskBar.TryEnableVirtualTerminalOutput();
 
         if (BannerGradientRenderer.CanUseAnsiColor(isOutputRedirected: false, isVtEnabled: vtEnabled))
         {
-            string rendered = BannerGradientRenderer.RenderAnsiBanner(AsciiBannerLines, StartupBannerPalette, maxCols) +
-                              BannerGradientRenderer.RenderAnsiColorEndpointsLine(StartupBannerPalette, captionWidth, strings);
-            Console.Write(rendered);
+            var sb = new StringBuilder();
+            for (int row = 0; row < lines.Count; row++)
+            {
+                if (prefixWidth > 0 && prefixWidth <= maxCols)
+                {
+                    sb.Append(row == inlineLabelRow ? inlinePrefix : indent);
+                }
+
+                string line = lines[row];
+                int len = Math.Min(line.Length, artMaxCols);
+                for (int col = 0; col < len; col++)
+                {
+                    char ch = line[col];
+                    if (ch == ' ')
+                    {
+                        sb.Append(' ');
+                        continue;
+                    }
+
+                    double t = BannerGradientRenderer.CalculateDiagonalProgress(row, col, bannerWidth, lines.Count);
+                    Rgb rgb = BannerGradientRenderer.InterpolateHsl(palette, t);
+                    sb.Append("\x1b[38;2;")
+                        .Append(rgb.R).Append(';')
+                        .Append(rgb.G).Append(';')
+                        .Append(rgb.B).Append('m')
+                        .Append(ch);
+                }
+
+                sb.Append("\x1b[0m");
+                if (row == inlineLabelRow && suffixWidth > 0 && prefixWidth + len + suffixWidth <= maxCols)
+                {
+                    sb.Append(inlineSuffix);
+                }
+
+                sb.AppendLine();
+            }
+
+            if (captionWidth > 0)
+            {
+                if (prefixWidth > 0 && prefixWidth <= maxCols)
+                {
+                    sb.Append(indent);
+                }
+
+                sb.Append(BannerGradientRenderer.RenderAnsiColorEndpointsLine(palette, captionWidth, strings));
+            }
+
+            Console.Write(sb.ToString());
             return;
         }
 
         if (BannerGradientRenderer.IsNoColorOrDumbTerminal())
         {
-            string plain = BannerGradientRenderer.RenderPlainBanner(AsciiBannerLines, maxCols) +
-                           BannerGradientRenderer.RenderPlainColorEndpointsLine(StartupBannerPalette, captionWidth, strings);
-            Console.Write(plain);
+            var sb = new StringBuilder();
+            for (int row = 0; row < lines.Count; row++)
+            {
+                if (prefixWidth > 0 && prefixWidth <= maxCols)
+                {
+                    sb.Append(row == inlineLabelRow ? inlinePrefix : indent);
+                }
+
+                string line = lines[row];
+                int len = Math.Min(line.Length, artMaxCols);
+                sb.Append(line, 0, len);
+                if (row == inlineLabelRow && suffixWidth > 0 && prefixWidth + len + suffixWidth <= maxCols)
+                {
+                    sb.Append(inlineSuffix);
+                }
+
+                sb.AppendLine();
+            }
+
+            if (captionWidth > 0)
+            {
+                if (prefixWidth > 0 && prefixWidth <= maxCols)
+                {
+                    sb.Append(indent);
+                }
+
+                sb.Append(BannerGradientRenderer.RenderPlainColorEndpointsLine(palette, captionWidth, strings));
+            }
+
+            Console.Write(sb.ToString());
             return;
         }
 
@@ -131,31 +259,60 @@ public partial class Program
         var origFg = Console.ForegroundColor;
         try
         {
-            Rgb midColor = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 0.5);
-            Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(midColor);
-            Console.Write(BannerGradientRenderer.RenderPlainBanner(AsciiBannerLines, maxCols));
-
-            (string leftLabel, Rgb leftRgb, int gap, string rightLabel, Rgb rightRgb) =
-                BannerGradientRenderer.BuildColorEndpointsLayout(StartupBannerPalette, captionWidth, strings);
-
-            if (leftLabel.Length > 0)
+            Rgb midColor = BannerGradientRenderer.InterpolateHsl(palette, 0.5);
+            ConsoleColor artColor = AnsiWriter.ApproximateConsoleColor(midColor);
+            for (int row = 0; row < lines.Count; row++)
             {
-                Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(leftRgb);
-                Console.Write(leftLabel);
+                if (prefixWidth > 0 && prefixWidth <= maxCols)
+                {
+                    Console.ForegroundColor = origFg;
+                    Console.Write(row == inlineLabelRow ? inlinePrefix : indent);
+                }
+
+                string line = lines[row];
+                int len = Math.Min(line.Length, artMaxCols);
+                Console.ForegroundColor = artColor;
+                Console.Write(line[..len]);
+
+                if (row == inlineLabelRow && suffixWidth > 0 && prefixWidth + len + suffixWidth <= maxCols)
+                {
+                    Console.ForegroundColor = origFg;
+                    Console.Write(inlineSuffix);
+                }
+
+                Console.WriteLine();
             }
 
-            if (gap > 0)
+            if (captionWidth > 0)
             {
-                Console.Write(new string(' ', gap));
-            }
+                if (prefixWidth > 0 && prefixWidth <= maxCols)
+                {
+                    Console.ForegroundColor = origFg;
+                    Console.Write(indent);
+                }
 
-            if (rightLabel.Length > 0)
-            {
-                Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(rightRgb);
-                Console.Write(rightLabel);
-            }
+                (string leftLabel, Rgb leftRgb, int gap, string rightLabel, Rgb rightRgb) =
+                    BannerGradientRenderer.BuildColorEndpointsLayout(palette, captionWidth, strings);
 
-            Console.WriteLine();
+                if (leftLabel.Length > 0)
+                {
+                    Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(leftRgb);
+                    Console.Write(leftLabel);
+                }
+
+                if (gap > 0)
+                {
+                    Console.Write(new string(' ', gap));
+                }
+
+                if (rightLabel.Length > 0)
+                {
+                    Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(rightRgb);
+                    Console.Write(rightLabel);
+                }
+
+                Console.WriteLine();
+            }
         }
         finally
         {
