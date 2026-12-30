@@ -24,6 +24,7 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly Rgb TitleBarBg = new(30, 58, 95);
         private static readonly Rgb TitleBarGreenBg = new(20, 83, 45);
         private static readonly Rgb TitleBarRedBg = new(127, 29, 29);
+        private static readonly Rgb InactiveTabBg = new(31, 41, 55);
 
         /// <summary>
         /// Lays out <paramref name="items"/> in authentic Linux <c>htop</c> style, automatically wrapping onto
@@ -104,6 +105,127 @@ namespace SuperDownload.ConsoleApp.UI
                                 Bold: false,
                                 FallbackFg: UIColors.TaskbarFallbackFg,
                                 FallbackBg: UIColors.TaskbarFallbackBg));
+                        }
+                        else
+                        {
+                            currentRow.Add(new ColoredSegment(
+                                fittedLabel,
+                                Fg: UIColors.DarkGray,
+                                Bg: null,
+                                Bold: false,
+                                FallbackFg: ConsoleColor.DarkGray,
+                                FallbackBg: null));
+                        }
+
+                        currentCol += labelWidth;
+                    }
+                }
+
+                if (item.Enabled && currentCol > itemStartCol)
+                {
+                    hitboxList.Add(new HtopHitbox(rowOffset, itemStartCol, currentCol, item.ActionId));
+                }
+            }
+
+            if (currentRow.Count > 0)
+            {
+                rows.Add(currentRow);
+            }
+
+            return rows;
+        }
+
+        /// <summary>
+        /// Lays out <paramref name="items"/> as an <c>htop</c>-style top section tab bar with key hints,
+        /// highlighting the item matching <paramref name="activeActionId"/> and wrapping onto multiple rows on narrow terminals.
+        /// 按 <c>htop</c> 风格排版带快捷键的顶部栏目页签栏，高亮当前激活项，并在窄终端下自动折行。
+        /// </summary>
+        public static IReadOnlyList<IReadOnlyList<ColoredSegment>> LayoutTabs(
+            IReadOnlyList<HtopItem> items,
+            string? activeActionId,
+            int width,
+            out IReadOnlyList<HtopHitbox> hitboxes)
+        {
+            var hitboxList = new List<HtopHitbox>();
+            hitboxes = hitboxList;
+
+            if (width <= 0 || items == null || items.Count == 0)
+            {
+                return Array.Empty<IReadOnlyList<ColoredSegment>>();
+            }
+
+            var rows = new List<IReadOnlyList<ColoredSegment>>();
+            var currentRow = new List<ColoredSegment>();
+            int rowOffset = 0;
+            int currentCol = 0;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                HtopItem item = items[i];
+                bool isActive = !string.IsNullOrEmpty(activeActionId) &&
+                                string.Equals(item.ActionId, activeActionId, StringComparison.Ordinal);
+
+                string keyText = item.Key ?? string.Empty;
+                string labelText = $" {item.Label ?? string.Empty} ";
+                int sepWidth = currentCol > 0 ? 1 : 0;
+                int itemTotalWidth = TextWidth.Measure(keyText) + TextWidth.Measure(labelText);
+
+                if (currentCol > 0 && currentCol + sepWidth + itemTotalWidth > width)
+                {
+                    rows.Add(currentRow);
+                    currentRow = new List<ColoredSegment>();
+                    rowOffset++;
+                    currentCol = 0;
+                    sepWidth = 0;
+                }
+
+                if (sepWidth > 0)
+                {
+                    currentRow.Add(new ColoredSegment(" ", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray));
+                    currentCol += 1;
+                }
+
+                int itemStartCol = currentCol;
+
+                string fittedKey = TextWidth.Fit(keyText, width - currentCol, padRight: false);
+                int keyWidth = TextWidth.Measure(fittedKey);
+                if (keyWidth > 0)
+                {
+                    currentRow.Add(new ColoredSegment(
+                        fittedKey,
+                        Fg: isActive ? UIColors.White : (item.Enabled ? UIColors.HtopKeyFg : UIColors.DarkGray),
+                        Bg: null,
+                        Bold: isActive,
+                        FallbackFg: isActive ? ConsoleColor.White : (item.Enabled ? ConsoleColor.Gray : ConsoleColor.DarkGray),
+                        FallbackBg: null));
+                    currentCol += keyWidth;
+                }
+
+                if (currentCol < width)
+                {
+                    string fittedLabel = TextWidth.Fit(labelText, width - currentCol, padRight: false);
+                    int labelWidth = TextWidth.Measure(fittedLabel);
+                    if (labelWidth > 0)
+                    {
+                        if (isActive)
+                        {
+                            currentRow.Add(new ColoredSegment(
+                                fittedLabel,
+                                Fg: UIColors.TaskbarFg,
+                                Bg: UIColors.TaskbarBg,
+                                Bold: true,
+                                FallbackFg: UIColors.TaskbarFallbackFg,
+                                FallbackBg: UIColors.TaskbarFallbackBg));
+                        }
+                        else if (item.Enabled)
+                        {
+                            currentRow.Add(new ColoredSegment(
+                                fittedLabel,
+                                Fg: UIColors.Gray,
+                                Bg: InactiveTabBg,
+                                Bold: false,
+                                FallbackFg: ConsoleColor.Gray,
+                                FallbackBg: ConsoleColor.DarkGray));
                         }
                         else
                         {

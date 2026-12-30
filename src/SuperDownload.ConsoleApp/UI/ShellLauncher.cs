@@ -158,6 +158,60 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        /// <summary>
+        /// Opens an HTTP/HTTPS URL in the system default web browser without leaking GUI process output to the console.
+        /// 使用系统默认浏览器打开 HTTP/HTTPS 链接，同时避免浏览器进程向控制台输出日志。
+        /// </summary>
+        public static bool OpenUrl(string? url, out string? error)
+        {
+            error = null;
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                error = "URL is empty.";
+                return false;
+            }
+
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                error = "Only http:// and https:// URLs are supported.";
+                return false;
+            }
+
+            try
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    StartDetachedWindows("explorer.exe", $"\"{uri.AbsoluteUri}\"");
+                    return true;
+                }
+
+                if (OperatingSystem.IsMacOS())
+                {
+                    StartDetachedUnix("open", uri.AbsoluteUri);
+                    return true;
+                }
+
+                if (OperatingSystem.IsLinux())
+                {
+                    StartDetachedUnix("xdg-open", uri.AbsoluteUri);
+                    return true;
+                }
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = uri.AbsoluteUri,
+                    UseShellExecute = true
+                });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         private static void StartDetachedWindows(string executable, string arguments)
         {
             Process.Start(new ProcessStartInfo
@@ -167,6 +221,20 @@ namespace SuperDownload.ConsoleApp.UI
                 UseShellExecute = false,
                 CreateNoWindow = true
             });
+        }
+
+        private static void StartDetachedUnix(string executable, string argument)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = executable,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add(argument);
+            Process.Start(psi);
         }
     }
 }
