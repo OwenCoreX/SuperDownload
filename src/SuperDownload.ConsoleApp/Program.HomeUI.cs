@@ -185,20 +185,18 @@ public partial class Program
 
         if (vtEnabled)
         {
-            string brand = BannerGradientRenderer.RenderAnsiGradientText("SuperDownload", StartupBannerPalette, bold: true);
-            Rgb endRgb = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 1.0);
-            Console.Write($"{brand} \x1b[1;38;2;{endRgb.R};{endRgb.G};{endRgb.B}m|>\x1b[0m ");
+            Rgb green = UIColors.BrightGreen;
+            Rgb blue = UIColors.Blue;
+            Console.Write($"\x1b[1;38;2;{green.R};{green.G};{green.B}mSuperDownload\x1b[0m \x1b[1;38;2;{blue.R};{blue.G};{blue.B}m|>\x1b[0m ");
             return;
         }
 
         var origFg = Console.ForegroundColor;
         try
         {
-            Rgb startRgb = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 0.0);
-            Rgb endRgb = BannerGradientRenderer.InterpolateHsl(StartupBannerPalette, 1.0);
-            Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(startRgb);
+            Console.ForegroundColor = ConsoleColor.Green;
             Console.Write("SuperDownload");
-            Console.ForegroundColor = AnsiWriter.ApproximateConsoleColor(endRgb);
+            Console.ForegroundColor = ConsoleColor.Blue;
             Console.Write(" |> ");
         }
         finally
