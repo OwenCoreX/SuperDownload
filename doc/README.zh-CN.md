@@ -37,6 +37,12 @@
 <br>
 
 <p align="center">
+  <img src="images/zh-demo-console-home.png" alt="SuperDownload.ConsoleApp 主页 (演示)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp 主页 (演示)</em>
+</p>
+
+<p align="center">
   <img src="images/zh-demo-downloading.png" alt="SuperDownload.ConsoleApp 下载页面 (演示)" width="80%">
   <br>
   <em>SuperDownload.ConsoleApp 下载页面 (演示)</em>

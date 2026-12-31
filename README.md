@@ -37,6 +37,13 @@
 <br>
 
 <p align="center">
+  <img src="doc/images/en-demo-console-home.png" alt="SuperDownload.ConsoleApp Home (Demo)" width="80%">
+  <br>
+  <em>SuperDownload.ConsoleApp Home (Demo)</em>
+</p>
+
+
+<p align="center">
   <img src="doc/images/en-demo-downloading.png" alt="SuperDownload.ConsoleApp Downloading Page (Demo)" width="80%">
   <br>
   <em>SuperDownload.ConsoleApp Downloading Page (Demo)</em>
