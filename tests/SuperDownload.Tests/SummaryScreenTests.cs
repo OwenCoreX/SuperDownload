@@ -65,7 +65,7 @@ public sealed class SummaryScreenTests
     }
 
     [TestMethod]
-    public void BuildTopTabItems_LayoutsFiveTabsAndShowsIssueCountBadge()
+    public void BuildTopTabItems_LayoutsFourTabsAndShowsIssueCountBadge()
     {
         var diagnostics = new[]
         {
@@ -77,13 +77,12 @@ public sealed class SummaryScreenTests
         ConsoleStrings zh = ConsoleStrings.FromLanguage("zh-cn");
 
         HtopItem[] tabs = SummaryScreen.BuildTopTabItems(data, zh);
-        Assert.AreEqual(5, tabs.Length);
+        Assert.AreEqual(4, tabs.Length);
         Assert.AreEqual(SummaryScreen.ActionTabAll, tabs[0].ActionId);
         Assert.AreEqual(SummaryScreen.ActionTabGeneral, tabs[1].ActionId);
-        Assert.AreEqual(SummaryScreen.ActionTabHashes, tabs[2].ActionId);
-        Assert.AreEqual(SummaryScreen.ActionTabWorkers, tabs[3].ActionId);
-        Assert.AreEqual(SummaryScreen.ActionTabDiagnostics, tabs[4].ActionId);
-        StringAssert.Contains(tabs[4].Label, "(1)");
+        Assert.AreEqual(SummaryScreen.ActionTabWorkers, tabs[2].ActionId);
+        Assert.AreEqual(SummaryScreen.ActionTabDiagnostics, tabs[3].ActionId);
+        StringAssert.Contains(tabs[3].Label, "(1)");
 
         IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.LayoutTabs(
             tabs,
@@ -92,7 +91,7 @@ public sealed class SummaryScreenTests
             out IReadOnlyList<HtopHitbox> hitboxes);
 
         Assert.IsTrue(rows.Count >= 1);
-        Assert.AreEqual(5, hitboxes.Count);
+        Assert.AreEqual(4, hitboxes.Count);
     }
 
     [TestMethod]
@@ -107,11 +106,13 @@ public sealed class SummaryScreenTests
         ConsoleStrings zh = ConsoleStrings.FromLanguage("zh-cn");
         var state = new SummaryScreen.RenderState { ScrollOffset = 10 };
 
-        // Default tab points to General Summary.
+        // Default tab points to General Summary (which also includes Hash Checksums).
         Assert.AreEqual(SummaryScreen.ActionTabGeneral, state.ActiveTab);
         string generalText = string.Join('\n', SummaryScreen.BuildContentLines(data, state, zh, width: 100).Select(JoinLineText));
         StringAssert.Contains(generalText, zh.SummarySectionGeneral);
-        Assert.IsFalse(generalText.Contains(zh.SummarySectionHashes, StringComparison.Ordinal));
+        StringAssert.Contains(generalText, zh.SummarySectionHashes);
+        StringAssert.Contains(generalText, "193bbde65ec84e298a1c798959489c8375ed501cf973c6d37fa52bb22ee8d43b");
+        Assert.IsFalse(generalText.Contains(zh.SummarySectionWorkers, StringComparison.Ordinal));
 
         // Select All tab -> includes every section and resets scroll to 0.
         SummaryScreen.SelectTab(state, SummaryScreen.ActionTabAll);
@@ -124,20 +125,19 @@ public sealed class SummaryScreenTests
         StringAssert.Contains(allText, zh.SummarySectionWorkers);
         StringAssert.Contains(allText, zh.SummarySectionDiagnostics);
 
-        // Select Hashes tab -> only Hashes section rendered, scroll reset to 0.
+        // Select Workers tab -> only Workers section rendered, scroll reset to 0.
         state.ScrollOffset = 7;
-        SummaryScreen.SelectTab(state, SummaryScreen.ActionTabHashes);
-        Assert.AreEqual(SummaryScreen.ActionTabHashes, state.ActiveTab);
+        SummaryScreen.SelectTab(state, SummaryScreen.ActionTabWorkers);
+        Assert.AreEqual(SummaryScreen.ActionTabWorkers, state.ActiveTab);
         Assert.AreEqual(0, state.ScrollOffset);
 
-        string hashesText = string.Join('\n', SummaryScreen.BuildContentLines(data, state, zh, width: 100).Select(JoinLineText));
-        StringAssert.Contains(hashesText, zh.SummarySectionHashes);
-        StringAssert.Contains(hashesText, "193bbde65ec84e298a1c798959489c8375ed501cf973c6d37fa52bb22ee8d43b");
-        Assert.IsFalse(hashesText.Contains(zh.SummarySectionGeneral, StringComparison.Ordinal));
-        Assert.IsFalse(hashesText.Contains(zh.SummarySectionWorkers, StringComparison.Ordinal));
+        string workersText = string.Join('\n', SummaryScreen.BuildContentLines(data, state, zh, width: 100).Select(JoinLineText));
+        StringAssert.Contains(workersText, zh.SummarySectionWorkers);
+        Assert.IsFalse(workersText.Contains(zh.SummarySectionGeneral, StringComparison.Ordinal));
+        Assert.IsFalse(workersText.Contains(zh.SummarySectionHashes, StringComparison.Ordinal));
 
         // Clicking active single-section tab toggles back to All.
-        SummaryScreen.SelectTab(state, SummaryScreen.ActionTabHashes);
+        SummaryScreen.SelectTab(state, SummaryScreen.ActionTabWorkers);
         Assert.AreEqual(SummaryScreen.ActionTabAll, state.ActiveTab);
 
         // Delta navigation wraps around cleanly.
@@ -159,15 +159,15 @@ public sealed class SummaryScreenTests
         ConsoleStrings enUs = ConsoleStrings.FromLanguage("en-us");
 
         string cnBanner = zhCn.SummaryDiagnosticsBanner(warnings: 1, errors: 0);
-        StringAssert.Contains(cnBanner, "4");
+        StringAssert.Contains(cnBanner, "3");
         Assert.IsFalse(cnBanner.Contains("右侧", StringComparison.Ordinal));
 
         string twBanner = zhTw.SummaryDiagnosticsBanner(warnings: 1, errors: 2);
-        StringAssert.Contains(twBanner, "4");
+        StringAssert.Contains(twBanner, "3");
         Assert.IsFalse(twBanner.Contains("右側", StringComparison.Ordinal));
 
         string enBanner = enUs.SummaryDiagnosticsBanner(warnings: 0, errors: 1);
-        StringAssert.Contains(enBanner, "press 4");
+        StringAssert.Contains(enBanner, "press 3");
         Assert.IsFalse(enBanner.Contains("on the right", StringComparison.Ordinal));
     }
 }

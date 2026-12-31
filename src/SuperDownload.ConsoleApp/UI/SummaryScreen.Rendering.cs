@@ -195,9 +195,8 @@ namespace SuperDownload.ConsoleApp.UI
             [
                 new("0", strings.SummarySectionAll, ActionTabAll),
                 new("1", strings.SummarySectionGeneralShort, ActionTabGeneral),
-                new("2", strings.SummarySectionHashesShort, ActionTabHashes),
-                new("3", strings.SummarySectionWorkersShort, ActionTabWorkers),
-                new("4", strings.SummarySectionDiagnosticsTab(issueCount), ActionTabDiagnostics)
+                new("2", strings.SummarySectionWorkersShort, ActionTabWorkers),
+                new("3", strings.SummarySectionDiagnosticsTab(issueCount), ActionTabDiagnostics)
             ];
         }
 
@@ -269,10 +268,6 @@ namespace SuperDownload.ConsoleApp.UI
             if (ShowSection(ActionTabGeneral))
             {
                 lines.AddRange(BuildGeneralLines(data, strings, width));
-            }
-
-            if (ShowSection(ActionTabHashes))
-            {
                 AddSectionGapIfNeeded();
                 lines.AddRange(BuildHashLines(data, strings, width, state.CurrentVerification));
             }

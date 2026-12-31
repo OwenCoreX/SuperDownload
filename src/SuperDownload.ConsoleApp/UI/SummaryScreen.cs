@@ -60,7 +60,6 @@ namespace SuperDownload.ConsoleApp.UI
     {
         internal const string ActionTabAll = "tab-all";
         internal const string ActionTabGeneral = "tab-general";
-        internal const string ActionTabHashes = "tab-hashes";
         internal const string ActionTabWorkers = "tab-workers";
         internal const string ActionTabDiagnostics = "tab-diagnostics";
 
@@ -68,7 +67,6 @@ namespace SuperDownload.ConsoleApp.UI
         [
             ActionTabAll,
             ActionTabGeneral,
-            ActionTabHashes,
             ActionTabWorkers,
             ActionTabDiagnostics
         ];
@@ -518,16 +516,11 @@ namespace SuperDownload.ConsoleApp.UI
 
                 case ConsoleKey.D2:
                 case ConsoleKey.NumPad2:
-                    SelectTab(state, ActionTabHashes);
+                    SelectTab(state, ActionTabWorkers);
                     return null;
 
                 case ConsoleKey.D3:
                 case ConsoleKey.NumPad3:
-                    SelectTab(state, ActionTabWorkers);
-                    return null;
-
-                case ConsoleKey.D4:
-                case ConsoleKey.NumPad4:
                     SelectTab(state, ActionTabDiagnostics);
                     return null;
 
@@ -598,7 +591,7 @@ namespace SuperDownload.ConsoleApp.UI
                 "error_details_copy" => CopyErrorDetailsAction(data, strings, state),
                 "error_details_back" => ExitErrorDetailsViewAction(state),
                 "verify_paste" => TriggerVerifyClipboardHash(data, strings, state),
-                ActionTabAll or ActionTabGeneral or ActionTabHashes or ActionTabWorkers or ActionTabDiagnostics => SelectTabAction(state, actionId),
+                ActionTabAll or ActionTabGeneral or ActionTabWorkers or ActionTabDiagnostics => SelectTabAction(state, actionId),
                 "quit" => SummaryAction.Quit,
                 _ => null
             };

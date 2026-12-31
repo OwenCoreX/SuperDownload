@@ -18,7 +18,6 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SummarySectionGeneral => T("General Summary", "常规总结", "一般總結");
         public string SummarySectionGeneralShort => T("General", "常规总结", "一般總結");
         public string SummarySectionHashes => T("Hash Checksums", "哈希校验", "雜湊校驗");
-        public string SummarySectionHashesShort => T("Hashes", "哈希校验", "雜湊校驗");
         public string SummarySectionWorkers => T("Worker Summary", "工人总结", "工人總結");
         public string SummarySectionWorkersShort => T("Workers", "工人总结", "工人總結");
         public string SummarySectionWorkersWithScale(int barScalePercent) => T(
@@ -77,44 +76,44 @@ namespace SuperDownload.ConsoleApp.Localization
             {
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"[!]: 本次下載過程中出現 {warnings} 個警告、{errors} 個錯誤，按 4 切換至「{SummarySectionDiagnosticsShort}」查看詳情";
+                    return $"[!]: 本次下載過程中出現 {warnings} 個警告、{errors} 個錯誤，按 3 切換至「{SummarySectionDiagnosticsShort}」查看詳情";
                 }
 
                 if (errors > 0)
                 {
-                    return $"[!]: 本次下載過程中出現 {errors} 個錯誤，按 4 切換至「{SummarySectionDiagnosticsShort}」查看詳情";
+                    return $"[!]: 本次下載過程中出現 {errors} 個錯誤，按 3 切換至「{SummarySectionDiagnosticsShort}」查看詳情";
                 }
 
-                return $"[i] 已自動恢復：下載途中發生 {warnings} 次輕微警告，檔案已完整下載，按 4 查看「{SummarySectionDiagnosticsShort}」";
+                return $"[i] 已自動恢復：下載途中發生 {warnings} 次輕微警告，檔案已完整下載，按 3 查看「{SummarySectionDiagnosticsShort}」";
             }
 
             if (IsZhCn)
             {
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"[!]: 本次下载过程中出现 {warnings} 个警告、{errors} 个错误，按 4 切换至「{SummarySectionDiagnosticsShort}」查看详情";
+                    return $"[!]: 本次下载过程中出现 {warnings} 个警告、{errors} 个错误，按 3 切换至「{SummarySectionDiagnosticsShort}」查看详情";
                 }
 
                 if (errors > 0)
                 {
-                    return $"[!]: 本次下载过程中出现 {errors} 个错误，按 4 切换至「{SummarySectionDiagnosticsShort}」查看详情";
+                    return $"[!]: 本次下载过程中出现 {errors} 个错误，按 3 切换至「{SummarySectionDiagnosticsShort}」查看详情";
                 }
 
-                return $"[i] 已自动恢复：下载途中发生 {warnings} 次轻微警告，文件已完整下载，按 4 查看「{SummarySectionDiagnosticsShort}」";
+                return $"[i] 已自动恢复：下载途中发生 {warnings} 次轻微警告，文件已完整下载，按 3 查看「{SummarySectionDiagnosticsShort}」";
             }
             else
             {
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"[!]: {warnings} warning(s) and {errors} error(s) occurred during download — press 4 for {SummarySectionDiagnosticsShort}";
+                    return $"[!]: {warnings} warning(s) and {errors} error(s) occurred during download — press 3 for {SummarySectionDiagnosticsShort}";
                 }
 
                 if (errors > 0)
                 {
-                    return $"[!]: {errors} error(s) occurred during download — press 4 for {SummarySectionDiagnosticsShort}";
+                    return $"[!]: {errors} error(s) occurred during download — press 3 for {SummarySectionDiagnosticsShort}";
                 }
 
-                return $"[i] Auto-recovered: {warnings} minor warning(s) during download (0 errors) — file complete, press 4 for {SummarySectionDiagnosticsShort}";
+                return $"[i] Auto-recovered: {warnings} minor warning(s) during download (0 errors) — file complete, press 3 for {SummarySectionDiagnosticsShort}";
             }
         }
 
