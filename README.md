@@ -1,5 +1,6 @@
 <h1 align="center">
-  <span>SuperDownload</span>
+  <span style="display: block;">SuperDownload</span>
+  <span style="display: block; font-size: 0.6em;">Powered by SwarmShift™</span>
 </h1>
 
 <div align="center">
@@ -7,7 +8,7 @@
 </div>
 
 <p align="center">
-  <span align="center">A high-performance, multi-threaded download manager built with C# and .NET.</span>
+  <span align="center">A high-performance, multi-threaded download manager built with C# and .NET, powered by the <b>SwarmShift™</b> engine.</span>
 </p>
 
 <div align="center">
@@ -20,6 +21,8 @@
 </div>
 
 <h3 align="center">
+  <a href="#-swarmshift-engine">SwarmShift™</a>
+  <span> · </span>
   <a href="#-highlights">Highlights</a>
   <span> · </span>
   <a href="#-installation">Installation</a>
@@ -65,9 +68,18 @@
 
 </details>
 
+## 🐝 SwarmShift™ Engine
+
+> **SwarmShift™** — *Swarm scheduling, dynamic shifting: connections swarm the file, chunks transfer live to idle workers, and aggressiveness adapts automatically to network conditions.*
+
+**SwarmShift™** is the core download engine inside `SuperDownload.Core`, built around two interlocking ideas:
+
+- **Swarm (Collaborative Parallelism):** Adaptive micro-chunking splits files into right-sized pieces, idle workers proactively steal remaining ranges from slow peers, hedged requests race stragglers, and RFC 8305 multi-IP striping + mirror scheduling fan connections out across fast edge nodes.
+- **Shift (Dynamic Adaptation):** Slow Start + AIMD concurrency control and runtime strategy tier switching continuously read throughput, RTT, retries, and `429`/`503` backpressure to shift gears automatically—scaling up on clean high-bandwidth links and backing off smoothly under congestion.
+
 ## ✨ Highlights
 
-### 🚀 SuperDownload.Core (Core Download Engine)
+### 🚀 SuperDownload.Core (SwarmShift™ Download Engine)
 
 1. **⚡ Adaptive Micro-Chunking**
    Dynamically scales chunk sizes between **1 MB and 64 MB** based on file size, with customizable bounds from **512 KB to 64 MB**. Small files spin up multi-threading almost instantly, while large files avoid fragmentation and header overhead. When a file size is unknown, it smoothly falls back to a single stream.
@@ -93,7 +105,7 @@
 ### 🖥️ SuperDownload.ConsoleApp (Zero-Dependency TUI)
 
 1. **🎨 Zero-Dependency htop-Style TrueColor TUI**
-   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a startup HSL gradient banner, customizable bottom taskbar colors with luminance-based contrast, OSC 9;4 OS taskbar/tab progress, mouse-click hitbox detection, and full keyboard shortcuts.
+   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a dual HSL gradient startup banner (`SuperDownload` + `SwarmShift™`), customizable bottom taskbar colors with luminance-based contrast, OSC 9;4 OS taskbar/tab progress, mouse-click hitbox detection, and full keyboard shortcuts.
 2. **📊 Live Speed Chart & System Metrics Dashboard**
    Uses a thread-safe ring buffer to render crisp `▁▂▃▄▅▆▇█` real-time speed sparklines, alongside a unified `detail`/`simple` monitoring bar tracking CPU, memory, threads, handles, disk write throughput, GC pause ratio, free disk space, live strategy tier, and mirror health/hedge/cooldown telemetry.
 3. **🩺 Trilingual Error Advisor & HTTP Response Inspector**
@@ -139,19 +151,20 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ## 📚 Documentation
 
 - **Quick Start & CLI Options:** Launch `SuperDownload.ConsoleApp` directly to enter the interactive htop-style TUI, or pass `--help` to inspect supported command-line arguments.
-- **Configuration (`.jsonc`):** Tune adaptive micro-chunk bounds (`512 KB – 64 MB`), rate limits, direct network binding (Windows), and UI language (English / 简体中文) via your local configuration file.
-- **Architecture Deep Dive:** Detailed guides covering `SuperDownload.Core` (AIMD concurrency control, RFC 8305 dual-stack connector, HMAC-SHA256 checkpoints, and RFC 6249 / Metalink mirror discovery) can be found in the `doc/` directory.
+- **Configuration (`.jsonc`):** Tune **SwarmShift™** adaptive micro-chunk bounds (`512 KB – 64 MB`), download strategy presets, rate limits, direct network binding (Windows), and UI language (`English` / `简体中文` / `繁體中文`) via your local configuration file.
+- **Architecture Deep Dive:** Detailed guides covering the **SwarmShift™** engine (`SuperDownload.Core` — AIMD concurrency control, RFC 8305 dual-stack connector, HMAC-SHA256 checkpoints, and RFC 6249 / Metalink mirror discovery) can be found in the `doc/` directory.
 - **Keyboard Shortcuts & Logs:** Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
 
 ## 📰 What's New
 
-### v1.1.0 — Adaptive Strategies, Cross-Platform UX & Telemetry Upgrade
+### v1.1.0 — Introducing SwarmShift™, Adaptive Strategies, Cross-Platform UX & Telemetry Upgrade
 
+- **SwarmShift™ Engine Identity:** Officially named the `SuperDownload.Core` engine **SwarmShift™** (*Swarm scheduling, dynamic shifting*), complete with a dual HSL gradient startup banner and dedicated engine metadata in the About & Diagnostics screen.
 - **Adaptive Download Strategies (`DownloadStrategy`):** Added `Auto`, `UltraConservative`, `Conservative`, `Aggressive`, `UltraAggressive`, and `Custom` presets with pre-flight static selection (`DownloadStrategySelector`), runtime automatic tier switching, strategy-aware chunking, resume strategy persistence, and decoupled fault-free latency handling.
 - **Concurrency Ceiling & Engine Tuning:** Introduced configurable `globalMaxConcurrencyLimit` (default `64`) and `"auto"` support for `autoMaxConcurrencyCap`, alongside tuning for adaptive chunking, work stealing, hedged requests, and worker pool throttling.
 - **HTTP Response Inspector & Robustness:** Captured structured HTTP response headers during probing (and preserved them across resumed downloads) with a new Confirm Screen HTTP Response Details view; added `6xx` status retry handling, improved exception chain formatting, fixed cross-platform invalid filename sanitization, and standardized speed units (`Byte/s`, `KB/s`, `MB/s`, `GB/s`).
-- **Cross-Platform Native UX:** Added cross-platform clipboard support (Windows, macOS, Linux), cross-platform native folder picker with inline save-path editing on the confirm screen, Windows `PerMonitorV2` DPI awareness, and OSC 9;4 terminal taskbar progress.
-- **Visuals, Telemetry & Diagnostics:** Introduced the startup HSL gradient banner (180-color wheel), customizable taskbar colors with luminance-based contrast, unified htop performance bar with `detail`/`simple` telemetry modes, live strategy & mirror health/hedge/cooldown metrics, terminal capability detection in the About screen, dual-layout Summary screen with error details, and compact `HtopBar` overflow layout fixes.
+- **Cross-Platform Native UX:** Added cross-platform clipboard support (Windows, macOS, Linux), cross-platform native folder picker with inline save-path editing on the confirm screen, cross-platform URL launcher, Windows `PerMonitorV2` DPI awareness, and OSC 9;4 terminal taskbar progress.
+- **Visuals, Telemetry & Diagnostics:** Introduced the dual startup HSL gradient banner (180-color wheel), customizable taskbar colors with luminance-based contrast, unified htop performance bar with `detail`/`simple` telemetry modes, live strategy & mirror health/hedge/cooldown metrics, upgraded tabbed About & Diagnostics screen (with wrapped clickable paths, Open Source section, and terminal capability diagnostics including Windows Terminal DefTerm detection), dual-layout Summary screen with error details, and compact `HtopBar` overflow layout fixes.
 - **Testing & CI/CD:** Added a comprehensive unit test suite (`SuperDownload.Tests`, 14 test classes with deterministic `TimeProvider` tests) and GitHub Actions CI & multi-platform Release workflows.
 
 ### v1.0.1 — User-Agent & Localization Fixes

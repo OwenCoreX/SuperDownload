@@ -1,5 +1,6 @@
 <h1 align="center">
-  <span>SuperDownload</span>
+  <span style="display: block;">SuperDownload</span>
+  <span style="display: block; font-size: 0.6em;">搭载 SwarmShift™ 引擎</span>
 </h1>
 
 <div align="center">
@@ -7,12 +8,12 @@
 </div>
 
 <p align="center">
-  <span align="center">基于 C# 与 .NET 构建的高性能多线程下载管理器。</span>
+  <span align="center">基于 C# 与 .NET 构建的高性能多线程下载管理器，搭载 <b>SwarmShift™</b> 核心下载引擎。</span>
 </p>
 
 <div align="center">
 
-[![License](https://img.shields.io/github/license/OwenCoreX/SuperDownload?color=blue)](LICENSE)
+[![License](https://img.shields.io/github/license/OwenCoreX/SuperDownload?color=blue)](../LICENSE)
 [![Release](https://img.shields.io/github/v/release/OwenCoreX/SuperDownload?color=green)](https://github.com/OwenCoreX/SuperDownload/releases/latest)
 [![.NET](https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![Downloads](https://img.shields.io/github/downloads/OwenCoreX/SuperDownload/total?color=brightgreen)](https://github.com/OwenCoreX/SuperDownload/releases)
@@ -20,7 +21,9 @@
 </div>
 
 <h3 align="center">
-  <a href="#-亮点">亮点</a>
+  <a href="#-swarmshift-引擎">SwarmShift™</a>
+  <span> · </span>
+  <a href="#-核心亮点">亮点</a>
   <span> · </span>
   <a href="#-安装">安装</a>
   <span> · </span>
@@ -65,9 +68,18 @@
 
 </details>
 
+## 🐝 SwarmShift™ 引擎
+
+> **SwarmShift™** —— *蜂群调度，动态换挡：连接如蜂群扑向文件，分块在空闲者之间实时转移，激进程度随网络状况自动升降。*
+
+**SwarmShift™** 是 `SuperDownload.Core` 内置的核心下载引擎，由两大核心机制协同驱动：
+
+- **Swarm（蜂群协同并发）：** 自适应微切片将文件拆分为恰到好处的分块，空闲工作线程主动从慢节点窃取剩余区间，尾请求对冲竞速消除长尾拖慢，并结合 RFC 8305 多 IP CDN 条带化与镜像源调度将连接铺开到多个高速边缘节点。
+- **Shift（动态智能换挡）：** 慢启动 + AIMD 并发控制与运行时策略自动升降档持续追踪吞吐量、RTT、重试率与 `429`/`503` 限流信号——带宽充裕时果断升档拉满速度，网络拥塞时平滑降档稳住吞吐。
+
 ## ✨ 核心亮点
 
-### 🚀 SuperDownload.Core（核心下载引擎）
+### 🚀 SuperDownload.Core（SwarmShift™ 核心下载引擎）
 
 1. **⚡ 自适应微切片策略 (Adaptive Micro-Chunking)**
    根据文件大小自动在 **1 MB ~ 64 MB** 之间动态选择分块粒度，并支持 **512 KB ~ 64 MB** 自定义上下界。小文件秒开多线程，大文件避免碎片与请求头开销；面对未知大小的文件时，自动平滑降级为单流下载。
@@ -93,7 +105,7 @@
 ### 🖥️ SuperDownload.ConsoleApp（零依赖终端界面）
 
 1. **🎨 零外部依赖的 htop 风格界面 (TrueColor TUI)**
-   拒绝重型 UI 框架，纯原生 ANSI 搭配行级差异刷新告别闪烁。内置启动 HSL 渐变 Banner、可自定义底部任务栏配色（基于亮度自适应前景色对比度）、OSC 9;4 系统任务栏/终端标签页进度条、鼠标点击命中检测以及完整的键盘快捷键。
+   拒绝重型 UI 框架，纯原生 ANSI 搭配行级差异刷新告别闪烁。内置双段式启动 HSL 渐变 Banner（`SuperDownload` + `SwarmShift™`）、可自定义底部任务栏配色（基于亮度自适应前景色对比度）、OSC 9;4 系统任务栏/终端标签页进度条、鼠标点击命中检测以及完整的键盘快捷键。
 2. **📊 实时速率图与系统仪表盘 (Live Speed Chart & Metrics)**
    内置线程安全环形缓冲区，渲染精致的 `▁▂▃▄▅▆▇█` 实时速率柱形图；同时提供统一的 `detail`/`simple` 双模式监控栏，实时展示 CPU、内存、线程数、句柄数、磁盘写入吞吐、GC 暂停占比、剩余空间、实时策略档位以及镜像健康度、对冲竞速与冷却状态。
 3. **🩺 三语智能错误诊断与 HTTP 响应详情视图 (Error Advisor & Response Inspector)**
@@ -141,21 +153,22 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ## 📚 文档
 
 - **快速上手与命令行参数：** 直接启动 `SuperDownload.ConsoleApp` 即可进入交互式 htop 风格 TUI，或传入 `--help` 查看支持的命令行参数。
-- **配置说明 (`.jsonc`)：** 通过本地配置文件调整自适应微切片上下界 (`512 KB – 64 MB`)、限速值、直连模式（Windows）以及界面语言（English / 简体中文）。
-- **架构深度解析：** 关于 `SuperDownload.Core` 的详细指南（AIMD 并发控制、RFC 8305 双栈连接器、HMAC-SHA256 断点快照、RFC 6249 / Metalink 镜像发现）请参阅 [`doc/`](https://github.com/OwenCoreX/SuperDownload/tree/main/doc) 目录。
+- **配置说明 (`.jsonc`)：** 通过本地配置文件调整 **SwarmShift™** 自适应微切片上下界 (`512 KB – 64 MB`)、下载策略预设、限速值、直连模式（Windows）以及界面语言（`English` / `简体中文` / `繁體中文`）。
+- **架构深度解析：** 关于 **SwarmShift™** 核心引擎（`SuperDownload.Core` —— AIMD 并发控制、RFC 8305 双栈连接器、HMAC-SHA256 断点快照、RFC 6249 / Metalink 镜像发现）的详细指南请参阅 [`doc/`](https://github.com/OwenCoreX/SuperDownload/tree/main/doc) 目录。
 - **快捷键与日志：** 按下 TUI 底部功能栏对应的功能键，即可内联调整限速、浏览下载历史或打开内置日志查看器。
 
 ---
 
 ## 📰 更新日志
 
-### v1.1.0 — 自适应下载策略、跨平台体验与遥测全面升级
+### v1.1.0 — 推出 SwarmShift™ 引擎、自适应下载策略、跨平台体验与遥测全面升级
 
+- **SwarmShift™ 引擎正式亮相：** 为 `SuperDownload.Core` 核心引擎正式定名 **SwarmShift™**（*蜂群调度，动态换挡*），新增双段式 HSL 渐变启动 Banner，并在「关于与环境体检」页面展示专属引擎信息。
 - **自适应下载策略与运行时自动升降档 (`DownloadStrategy`)：** 新增 `Auto`、`UltraConservative`、`Conservative`、`Aggressive`、`UltraAggressive`、`Custom` 六档预设策略，支持起跑前静态预判（`DownloadStrategySelector`）、下载中基于网络反馈动态升降档、策略感知分块与断点续传策略保持，并解耦无故障延迟波动引起的误降档。
 - **并发上限与引擎调优：** 新增可配置的全局并发硬上限 `globalMaxConcurrencyLimit`（默认 `64`），`autoMaxConcurrencyCap` 支持 `"auto"` 自动托管；系统性调优自适应微切片、工作窃取、尾请求对冲与 Worker 池限流。
 - **HTTP 响应详情与健壮性增强：** 探测阶段完整捕获结构化 HTTP 响应头（并修复断点续传时丢失响应头的问题），在任务确认页新增 HTTP 响应详情查看视图；新增非标准 `6xx` 状态码重试处理、优化异常链格式化、修复跨平台非法文件名字符集问题，并统一速率单位为 `Byte/s`、`KB/s`、`MB/s`、`GB/s`。
-- **跨平台原生能力补齐：** 新增 macOS / Linux 跨平台剪贴板支持、跨平台原生文件夹选择器（支持确认页直接编辑保存路径）、Windows `PerMonitorV2` 高 DPI 感知，以及 OSC 9;4 终端任务栏进度条支持。
-- **视觉、遥测与诊断升级：** 新增启动 HSL 渐变 Banner（180 色轮）、可自定义底部任务栏配色（带亮度对比度自适应）、统一的 htop 性能条与 `detail`/`simple` 双遥测模式、实时策略档位与镜像健康度/对冲/冷却指标、关于页终端能力检测、汇总页双栏布局与错误详情视图，并修复 `HtopBar` 间距与折行紧凑排版。
+- **跨平台原生能力补齐：** 新增 macOS / Linux 跨平台剪贴板支持、跨平台原生文件夹选择器（支持确认页直接编辑保存路径）、跨平台默认浏览器链接打开、Windows `PerMonitorV2` 高 DPI 感知，以及 OSC 9;4 终端任务栏进度条支持。
+- **视觉、遥测与诊断升级：** 新增双段式启动 HSL 渐变 Banner（180 色轮）、可自定义底部任务栏配色（带亮度对比度自适应）、统一的 htop 性能条与 `detail`/`simple` 双遥测模式、实时策略档位与镜像健康度/对冲/冷却指标、升级版分标签「关于与环境体检」页面（支持折行可点击路径、开源项目专区与含 Windows Terminal DefTerm 识别的终端能力诊断）、汇总页双栏布局与错误详情视图，并修复 `HtopBar` 间距与折行紧凑排版。
 - **单元测试与 CI/CD：** 新增完整单元测试套件（`SuperDownload.Tests`，共 14 个测试类，含注入 `TimeProvider` 的确定性调度测试）以及 GitHub Actions CI 与多平台自动发布工作流。
 
 ### v1.0.1 — 默认 User-Agent 与三语本地化修复
