@@ -50,16 +50,67 @@ namespace SuperDownload.ConsoleApp.Localization
             _ => "Conservative"
         };
 
-        public string FormatStrategyDisplay(string mode, string effectiveStrategyKey)
+        public string FormatStrategyDisplay(
+            bool isAuto,
+            string effectiveStrategyKey,
+            TimeSpan? elapsed = null,
+            int? configuredWorkers = null,
+            int? maxWorkers = null)
         {
+            string modeLabel = isAuto
+                ? T("SwarmShift Auto", "SwarmShift 自动", "SwarmShift 自動")
+                : T("SwarmShift Manual", "SwarmShift 手动", "SwarmShift 手動");
+
             string enName = ConfirmStrategyEnglishName(effectiveStrategyKey);
-            if (!IsZhCn && !IsZhTw)
+            string tierText = (!IsZhCn && !IsZhTw)
+                ? enName
+                : $"{ConfirmStrategyShortName(effectiveStrategyKey)}, {enName}";
+
+            if (isAuto)
             {
-                return $"{mode}({enName})";
+                if (elapsed.HasValue)
+                {
+                    string durationText = FormatCompactStrategyDuration(elapsed.Value);
+                    return $"{modeLabel} ({tierText} | {durationText})";
+                }
+
+                return $"{modeLabel} ({tierText})";
             }
 
-            string zhName = ConfirmStrategyShortName(effectiveStrategyKey);
-            return $"{mode}({zhName}, {enName})";
+            if (configuredWorkers is int cfg && cfg > 0)
+            {
+                int max = maxWorkers is int mw && mw >= cfg ? mw : cfg;
+                string threadUnit = T("threads", "线程", "執行緒");
+                string threadSpec = max > cfg
+                    ? T($"{cfg}-{max} {threadUnit}", $"{cfg}~{max} {threadUnit}", $"{cfg}~{max} {threadUnit}")
+                    : $"{cfg} {threadUnit}";
+                return $"{modeLabel} ({tierText} | {threadSpec})";
+            }
+
+            return $"{modeLabel} ({tierText})";
+        }
+
+        public static string FormatCompactStrategyDuration(TimeSpan elapsed)
+        {
+            long totalSeconds = elapsed.TotalSeconds <= 0
+                ? 0
+                : (long)Math.Floor(elapsed.TotalSeconds);
+
+            if (totalSeconds < 60)
+            {
+                return $"{totalSeconds}s";
+            }
+
+            if (totalSeconds < 3600)
+            {
+                long minutes = totalSeconds / 60;
+                long seconds = totalSeconds % 60;
+                return $"{minutes}m{seconds:D2}s";
+            }
+
+            long hours = totalSeconds / 3600;
+            long remMinutes = (totalSeconds % 3600) / 60;
+            return $"{hours}h{remMinutes:D2}m";
         }
 
         public string ConfirmStrategyDescription(string strategyKey) => strategyKey switch

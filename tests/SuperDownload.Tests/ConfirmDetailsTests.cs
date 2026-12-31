@@ -268,4 +268,38 @@ public sealed class ConfirmDetailsTests
         Assert.AreEqual(0, lastHitbox.StartCol);
         Assert.AreEqual(TextWidth.Measure("Esc 取消 "), lastHitbox.EndColExclusive);
     }
+
+    [TestMethod]
+    public void FormatStrategyDisplay_AutoAndManual_FormatsSwarmShiftTrilingually()
+    {
+        TimeSpan duration = TimeSpan.FromSeconds(83); // 1m23s
+
+        // Auto with duration (downloading screen)
+        Assert.AreEqual("SwarmShift 自动 (激进, Aggressive | 1m23s)", ZhCn.FormatStrategyDisplay(isAuto: true, "aggressive", duration));
+        Assert.AreEqual("SwarmShift 自動 (激進, Aggressive | 1m23s)", ZhTw.FormatStrategyDisplay(isAuto: true, "aggressive", duration));
+        Assert.AreEqual("SwarmShift Auto (Aggressive | 1m23s)", EnUs.FormatStrategyDisplay(isAuto: true, "aggressive", duration));
+
+        // Auto without duration (confirm screen)
+        Assert.AreEqual("SwarmShift 自动 (激进, Aggressive)", ZhCn.FormatStrategyDisplay(isAuto: true, "aggressive"));
+        Assert.AreEqual("SwarmShift Auto (Aggressive)", EnUs.FormatStrategyDisplay(isAuto: true, "aggressive"));
+
+        // Manual with thread range
+        Assert.AreEqual("SwarmShift 手动 (激进, Aggressive | 12~16 线程)", ZhCn.FormatStrategyDisplay(isAuto: false, "aggressive", configuredWorkers: 12, maxWorkers: 16));
+        Assert.AreEqual("SwarmShift 手動 (激進, Aggressive | 12~16 執行緒)", ZhTw.FormatStrategyDisplay(isAuto: false, "aggressive", configuredWorkers: 12, maxWorkers: 16));
+        Assert.AreEqual("SwarmShift Manual (Aggressive | 12-16 threads)", EnUs.FormatStrategyDisplay(isAuto: false, "aggressive", configuredWorkers: 12, maxWorkers: 16));
+
+        // Manual with fixed thread count (e.g. Custom)
+        Assert.AreEqual("SwarmShift 手动 (自定义, Custom | 8 线程)", ZhCn.FormatStrategyDisplay(isAuto: false, "custom", configuredWorkers: 8, maxWorkers: 8));
+        Assert.AreEqual("SwarmShift Manual (Custom | 8 threads)", EnUs.FormatStrategyDisplay(isAuto: false, "custom", configuredWorkers: 8, maxWorkers: 8));
+    }
+
+    [TestMethod]
+    public void FormatCompactStrategyDuration_HandlesSecondsMinutesAndHours()
+    {
+        Assert.AreEqual("0s", ConsoleStrings.FormatCompactStrategyDuration(TimeSpan.FromSeconds(-5)));
+        Assert.AreEqual("0s", ConsoleStrings.FormatCompactStrategyDuration(TimeSpan.Zero));
+        Assert.AreEqual("42s", ConsoleStrings.FormatCompactStrategyDuration(TimeSpan.FromSeconds(42.9)));
+        Assert.AreEqual("1m23s", ConsoleStrings.FormatCompactStrategyDuration(TimeSpan.FromSeconds(83)));
+        Assert.AreEqual("1h05m", ConsoleStrings.FormatCompactStrategyDuration(TimeSpan.FromMinutes(65)));
+    }
 }

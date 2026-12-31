@@ -777,8 +777,17 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     string effKey = Configuration.ConsoleAppSettings.StrategyToKey(sched.EffectiveStrategy);
                     string stratLabel = _strings.ConfirmBarStrategy;
-                    string mode = sched.RequestedStrategy == Core.Models.DownloadStrategy.Auto ? "Auto" : "Manual";
-                    string stratVal = _strings.FormatStrategyDisplay(mode, effKey);
+                    bool isAuto = sched.RequestedStrategy == Core.Models.DownloadStrategy.Auto;
+                    string stratVal = isAuto
+                        ? _strings.FormatStrategyDisplay(
+                            isAuto: true,
+                            effectiveStrategyKey: effKey,
+                            elapsed: TimeSpan.FromSeconds(sched.StrategyElapsedSeconds))
+                        : _strings.FormatStrategyDisplay(
+                            isAuto: false,
+                            effectiveStrategyKey: effKey,
+                            configuredWorkers: sched.ConfiguredWorkers,
+                            maxWorkers: sched.MaxAdaptiveWorkers);
                     row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                     row4.Add(new ColoredSegment($"{stratLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
                     row4.Add(new ColoredSegment(stratVal, Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow));
