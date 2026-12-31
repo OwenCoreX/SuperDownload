@@ -14,6 +14,12 @@ namespace SuperDownload.ConsoleApp.UI
     public readonly record struct ConsoleMouseClick(int X, int Y, bool IsLeftButton);
 
     /// <summary>
+    /// Represents a mouse pointer hover/move event captured from the console input buffer.
+    /// 表示从控制台输入缓冲区捕获的鼠标悬停/移动事件。
+    /// </summary>
+    public readonly record struct ConsoleMouseMove(int X, int Y);
+
+    /// <summary>
     /// Represents a mouse wheel scroll event captured from the console input buffer.
     /// <c>Delta &gt; 0</c> indicates scrolling up; <c>Delta &lt; 0</c> indicates scrolling down.
     /// 表示从控制台输入缓冲区捕获的鼠标滚轮事件。<c>Delta &gt; 0</c> 为向上滚动，<c>Delta &lt; 0</c> 为向下滚动。
@@ -57,7 +63,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private const uint FromLeft1stButtonPressed = 0x0001;
         private const uint RightmostButtonPressed = 0x0002;
-        private const uint MouseMoved = 0x0001;
+        private const uint MouseMovedFlag = 0x0001;
         private const uint MouseWheeled = 0x0004;
 
         private const uint RightAltPressed = 0x0001;
@@ -75,6 +81,8 @@ namespace SuperDownload.ConsoleApp.UI
         private bool _hasOriginalMode;
         private bool _wasLeftButtonDown;
         private bool _wasRightButtonDown;
+        private int _lastHoverX = -1;
+        private int _lastHoverY = -1;
         private int _lastWindowWidth = -1;
         private int _lastWindowHeight = -1;
         private bool _started;
@@ -85,6 +93,7 @@ namespace SuperDownload.ConsoleApp.UI
         public event Action<ConsoleMouseWheel>? MouseWheelScrolled;
         public event Action<ConsoleMouseClick>? MouseRightClicked;
         public event Action<ConsoleMouseClick>? MouseDragged;
+        public event Action<ConsoleMouseMove>? MouseMoved;
         public event Action<int, int>? Resized;
 
         /// <summary>
@@ -237,7 +246,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             bool isLeftDown = (mouse.dwButtonState & FromLeft1stButtonPressed) != 0;
             bool isRightDown = (mouse.dwButtonState & RightmostButtonPressed) != 0;
-            bool isMoved = (mouse.dwEventFlags & MouseMoved) != 0;
+            bool isMoved = (mouse.dwEventFlags & MouseMovedFlag) != 0;
 
             bool isLeftPress = isLeftDown && !_wasLeftButtonDown && !isMoved;
             bool isRightPress = isRightDown && !_wasRightButtonDown && !isMoved;
@@ -262,6 +271,22 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 MouseDragged?.Invoke(new ConsoleMouseClick(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, IsLeftButton: true));
             }
+            else if (isMoved && !isLeftDown && !isRightDown)
+            {
+                EmitMouseMove(mouse.dwMousePosition.X, mouse.dwMousePosition.Y);
+            }
+        }
+
+        private void EmitMouseMove(int x, int y)
+        {
+            if (x == _lastHoverX && y == _lastHoverY)
+            {
+                return;
+            }
+
+            _lastHoverX = x;
+            _lastHoverY = y;
+            MouseMoved?.Invoke(new ConsoleMouseMove(x, y));
         }
 
         private void HandleWindowsKeyRecord(ref KeyEventRecord key)
@@ -362,6 +387,10 @@ namespace SuperDownload.ConsoleApp.UI
                 case VtMouseEventKind.LeftDrag:
                     MouseDragged?.Invoke(new ConsoleMouseClick(mouseEvt.X, mouseEvt.Y, IsLeftButton: true));
                     break;
+
+                case VtMouseEventKind.Move:
+                    EmitMouseMove(mouseEvt.X, mouseEvt.Y);
+                    break;
             }
         }
 
@@ -371,7 +400,8 @@ namespace SuperDownload.ConsoleApp.UI
             LeftClick = 1,
             RightClick = 2,
             LeftDrag = 3,
-            Wheel = 4
+            Wheel = 4,
+            Move = 5
         }
 
         internal readonly record struct VtMouseEvent(VtMouseEventKind Kind, int X, int Y, int Delta = 0);
@@ -396,7 +426,7 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         try
                         {
-                            Console.Write("\x1b[?1000h\x1b[?1002h\x1b[?1006h");
+                            Console.Write("\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h");
                         }
                         catch
                         {
@@ -427,7 +457,7 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         try
                         {
-                            Console.Write("\x1b[?1006l\x1b[?1002l\x1b[?1000l");
+                            Console.Write("\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
                         }
                         catch
                         {
@@ -560,6 +590,10 @@ namespace SuperDownload.ConsoleApp.UI
             else if (!isRelease && isMotion && baseButton == 0)
             {
                 mouseEvent = new VtMouseEvent(VtMouseEventKind.LeftDrag, x, y);
+            }
+            else if (!isRelease && isMotion && baseButton == 3)
+            {
+                mouseEvent = new VtMouseEvent(VtMouseEventKind.Move, x, y);
             }
 
             return true;
