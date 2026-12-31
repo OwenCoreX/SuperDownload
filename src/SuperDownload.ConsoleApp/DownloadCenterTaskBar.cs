@@ -95,7 +95,7 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkF4 = 0x73;
         private const ushort VkF5 = 0x74;
 
-        private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action);
+        private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action, string ActionId);
         private readonly record struct ContentHitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action, int? TaskIndex);
 
         private readonly HtopTaskBarItem[] _items;
@@ -110,6 +110,7 @@ namespace SuperDownload.ConsoleApp
         private string? _footerNotice;
         private string? _mouseOnboardingHint;
         private bool _hasInputContent;
+        private string? _hoveredActionId;
 
         public bool IsVtEnabled => _vtEnabled;
 
@@ -174,6 +175,7 @@ namespace SuperDownload.ConsoleApp
                 _footerNotice = null;
                 _mouseOnboardingHint = null;
                 _hasInputContent = false;
+                _hoveredActionId = null;
             }
         }
 
@@ -285,6 +287,9 @@ namespace SuperDownload.ConsoleApp
                     bool bufferChanged = false;
                     bool cursorMoved = false;
                     bool resized = false;
+                    bool hasHoverMove = false;
+                    int hoverX = 0;
+                    int hoverY = 0;
 
                     for (int i = 0; i < readCount; i++)
                     {
@@ -362,6 +367,12 @@ namespace SuperDownload.ConsoleApp
                                 {
                                     cursorMoved = true;
                                 }
+                            }
+                            else if (isMoved && !isLeftDown && !isRightDown)
+                            {
+                                hasHoverMove = true;
+                                hoverX = rec.MouseEvent.dwMousePosition.X;
+                                hoverY = rec.MouseEvent.dwMousePosition.Y;
                             }
 
                             continue;
@@ -540,15 +551,23 @@ namespace SuperDownload.ConsoleApp
                                 isProbing ? probingStatusText : null);
                         }
                     }
-                    else if (bufferChanged)
+                    else
                     {
-                        userEditedInput = true;
-                        SyncClearButtonVisibility(buffer.Count);
-                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
-                    }
-                    else if (cursorMoved)
-                    {
-                        PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+                        if (bufferChanged)
+                        {
+                            userEditedInput = true;
+                            SyncClearButtonVisibility(buffer.Count);
+                            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+                        }
+                        else if (cursorMoved)
+                        {
+                            PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+                        }
+
+                        if (hasHoverMove)
+                        {
+                            UpdateTaskBarHover(hoverX, hoverY, inputStartCol, inputStartRow, buffer, cursorIndex, isProbing);
+                        }
                     }
                 }
             }
@@ -701,6 +720,10 @@ namespace SuperDownload.ConsoleApp
                             {
                                 PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
                             }
+                        }
+                        else if (mouseEvt.Kind == ConsoleInput.VtMouseEventKind.Move)
+                        {
+                            UpdateTaskBarHover(mouseEvt.X, mouseEvt.Y, inputStartCol, inputStartRow, buffer, cursorIndex, isProbing);
                         }
 
                         continue;

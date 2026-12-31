@@ -531,7 +531,8 @@ namespace SuperDownload.ConsoleApp
             IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.Layout(
                 BuildHtopItems(),
                 barWidth,
-                out IReadOnlyList<HtopHitbox> layoutHitboxes);
+                out IReadOnlyList<HtopHitbox> layoutHitboxes,
+                hoveredActionId: _hoveredActionId);
 
             int noticeRowCount = noticeLines.Count;
             int htopRowCount = Math.Max(1, rows.Count);
@@ -607,7 +608,8 @@ namespace SuperDownload.ConsoleApp
                             htopStartRow + box.RowOffset,
                             box.StartCol,
                             box.EndColExclusive,
-                            _items[index].Action));
+                            _items[index].Action,
+                            box.ActionId));
                     }
                 }
 
@@ -635,6 +637,72 @@ namespace SuperDownload.ConsoleApp
             }
 
             _hitboxes.Clear();
+            _hoveredActionId = null;
+        }
+
+        private string? TryHitTestTaskBarHover(int consoleX, int consoleY)
+        {
+            if (_lastBarStartRow < 0 || _lastBarRowCount <= 0 || _hitboxes.Count == 0)
+            {
+                return null;
+            }
+
+            int windowTop = 0;
+            try { windowTop = Math.Max(0, Console.WindowTop); } catch { }
+            int viewportY = consoleY - windowTop;
+
+            for (int i = 0; i < _hitboxes.Count; i++)
+            {
+                Hitbox box = _hitboxes[i];
+                int boxViewportRow = box.Row - windowTop;
+                if ((consoleY == box.Row || viewportY == box.Row || consoleY == boxViewportRow) &&
+                    consoleX >= box.StartCol && consoleX < box.EndColExclusive)
+                {
+                    return box.ActionId;
+                }
+            }
+
+            return null;
+        }
+
+        private void UpdateTaskBarHover(
+            int consoleX,
+            int consoleY,
+            int inputStartCol,
+            int inputStartRow,
+            List<char> buffer,
+            int cursorIndex,
+            bool isProbing)
+        {
+            string? nextHover = TryHitTestTaskBarHover(consoleX, consoleY);
+            if (string.Equals(nextHover, _hoveredActionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _hoveredActionId = nextHover;
+            try
+            {
+                if (!isProbing)
+                {
+                    Console.CursorVisible = false;
+                }
+
+                RenderTaskBar();
+
+                if (!isProbing)
+                {
+                    PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+                    Console.CursorVisible = true;
+                }
+            }
+            catch
+            {
+                if (!isProbing)
+                {
+                    try { Console.CursorVisible = true; } catch { }
+                }
+            }
         }
 
         internal bool TryHitTest(int consoleX, int consoleY, out DownloadCenterAction action, out int? taskIndex)
