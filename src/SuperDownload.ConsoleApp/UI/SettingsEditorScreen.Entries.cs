@@ -218,6 +218,22 @@ namespace SuperDownload.ConsoleApp.UI
                     "是否根据当前界面与实时下载进度动态更新终端标签页 / 窗口标题（默认 true）。",
                     s => s.EnableTerminalTitle, (s, v) => s.EnableTerminalTitle = v),
 
+                MakeBoolEntry(
+                    "checkForUpdatesOnStartup", 1, SettingCategory.General,
+                    "Check Updates on Startup", "启动时自动检查更新",
+                    "Silently check GitHub Releases for application updates on interactive startup (default: true).",
+                    "是否在交互模式启动时于后台静默检查应用更新（默认 true）。",
+                    s => s.CheckForUpdatesOnStartup, (s, v) => s.CheckForUpdatesOnStartup = v),
+
+                MakeEnumEntry(
+                    "updateChannel", 1, SettingCategory.General,
+                    "Update Channel", "应用更新通道",
+                    ["stable", "prerelease"],
+                    "Preferred update channel (\"stable\" default, or \"prerelease\").",
+                    "应用更新通道偏好（\"stable\" 稳定版，或 \"prerelease\" 含预发布版）。",
+                    s => ConsoleAppSettings.NormalizeUpdateChannel(s.UpdateChannel),
+                    (s, v) => s.UpdateChannel = ConsoleAppSettings.NormalizeUpdateChannel(v)),
+
                 // Nested download.* settings
                 new SettingEntry
                 {

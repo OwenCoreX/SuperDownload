@@ -4,6 +4,11 @@ namespace SuperDownload.ConsoleApp.Localization
     {
         public string TaskBarAboutLabel => T("About(A)", "关于(A)", "關於(A)");
 
+        public string AboutUpdateKey => T("Check Updates", "检查更新", "檢查更新");
+        public string AboutUpdateBadgeNew(string latestVersion) => T($"New: {latestVersion}", $"发现新版本 {latestVersion}", $"發現新版本 {latestVersion}");
+        public string AboutUpdateBadgeLatest => T("Up to date", "已是最新", "已是最新");
+        public string AboutUpdateBadgeChecking => T("Checking...", "检查中...", "檢查中...");
+
         public string AboutScreenTitle => T(
             "SuperDownload.ConsoleApp | About",
             "SuperDownload.ConsoleApp | 关于",

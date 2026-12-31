@@ -68,7 +68,8 @@ public partial class Program
         ConsoleAppSettings settings,
         ConsoleStrings strings,
         bool isInteractive,
-        IReadOnlyList<string>? initialMirrors = null)
+        IReadOnlyList<string>? initialMirrors = null,
+        ExpectedHashInfo? initialExpectedHash = null)
     {
         string saveDirectory = SaveDirectoryResolver.Resolve(settings.SaveDirectory);
         string? pendingUrl = initialUrl;
@@ -84,8 +85,8 @@ public partial class Program
             ConsoleAppSettings effectiveSettings = settings;
             List<string> activeMirrors = initialMirrors != null ? [.. initialMirrors] : [];
             List<string> compatibleMirrors = [];
-            ExpectedHashInfo? manualExpectedHash = null;
-            ExpectedHashInfo? activeExpectedHash = null;
+            ExpectedHashInfo? manualExpectedHash = initialExpectedHash;
+            ExpectedHashInfo? activeExpectedHash = initialExpectedHash;
 
             if (isInteractive)
             {
