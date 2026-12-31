@@ -152,6 +152,7 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 
 ## 📚 文档
 
+- **下载界面参数与遥测指标说明：** 想了解下载进行中界面上各项指标、阶段徽标与状态标签的含义（如 `CPU`/`Mem`/`GC`/`Alloc`/`DiskW`、`线程(活跃, 原始)`、`SS`/`Probe`/`Lock`/`Throt`、`窃取`、`对冲`、`Conn`、`RTT`、`Retry`、`ChanQ`、`SwarmShift™` 策略标签等）？请参阅 [下载界面参数与遥测指标说明](download-telemetry-guide.zh-CN.md)（[English (US)](download-telemetry-guide.md)）。
 - **快速上手与命令行参数：** 直接启动 `SuperDownload.ConsoleApp` 即可进入交互式 htop 风格 TUI，或传入 `--help` 查看支持的命令行参数。
 - **配置说明 (`.jsonc`)：** 通过本地配置文件调整 **SwarmShift™** 自适应微切片上下界 (`512 KB – 64 MB`)、下载策略预设、限速值、直连模式（Windows）以及界面语言（`English` / `简体中文` / `繁體中文`）。
 - **架构深度解析：** 关于 **SwarmShift™** 核心引擎（`SuperDownload.Core` —— AIMD 并发控制、RFC 8305 双栈连接器、HMAC-SHA256 断点快照、RFC 6249 / Metalink 镜像发现）的详细指南请参阅 [`doc/`](https://github.com/OwenCoreX/SuperDownload/tree/main/doc) 目录。
@@ -168,8 +169,8 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 - **并发上限与引擎调优：** 新增可配置的全局并发硬上限 `globalMaxConcurrencyLimit`（默认 `64`），`autoMaxConcurrencyCap` 支持 `"auto"` 自动托管；系统性调优自适应微切片、工作窃取、尾请求对冲与 Worker 池限流。
 - **HTTP 响应详情与健壮性增强：** 探测阶段完整捕获结构化 HTTP 响应头（并修复断点续传时丢失响应头的问题），在任务确认页新增 HTTP 响应详情查看视图；新增非标准 `6xx` 状态码重试处理、优化异常链格式化、修复跨平台非法文件名字符集问题，并统一速率单位为 `Byte/s`、`KB/s`、`MB/s`、`GB/s`。
 - **跨平台原生能力补齐：** 新增 macOS / Linux 跨平台剪贴板支持、跨平台原生文件夹选择器（支持确认页直接编辑保存路径）、跨平台默认浏览器链接打开、Windows `PerMonitorV2` 高 DPI 感知，以及 OSC 9;4 终端任务栏进度条支持。
-- **视觉、遥测与诊断升级：** 新增双段式启动 HSL 渐变 Banner（180 色轮）、可自定义底部任务栏配色（带亮度对比度自适应）、统一的 htop 性能条与 `detail`/`simple` 双遥测模式、实时策略档位与镜像健康度/对冲/冷却指标、升级版分标签「关于与环境体检」页面（支持折行可点击路径、开源项目专区与含 Windows Terminal DefTerm 识别的终端能力诊断）、汇总页双栏布局与错误详情视图，并修复 `HtopBar` 间距与折行紧凑排版。
-- **单元测试与 CI/CD：** 新增完整单元测试套件（`SuperDownload.Tests`，共 14 个测试类，含注入 `TimeProvider` 的确定性调度测试）以及 GitHub Actions CI 与多平台自动发布工作流。
+- **视觉、遥测与诊断升级：** 新增双段式启动 HSL 渐变 Banner（180 色轮）、可自定义底部任务栏配色（带亮度对比度自适应）、统一的 htop 性能条与 `detail`/`simple` 双遥测模式（并支持窄窗口自动换行，防止底部性能/状态/快捷键信息被截断）、实时 **SwarmShift™** 策略显示（自动模式展示当前档位持续时长，手动模式展示线程范围）与镜像健康度/对冲/冷却指标、升级版分标签「关于与环境体检」页面（支持折行可点击路径、开源项目专区与含 Windows Terminal DefTerm 识别的终端能力诊断）、重构版「下载总结」页面（顶部 `htop` 栏目页签栏，默认定位「常规总结」、移除双栏改为清晰单栏滚动，支持警告/错误数量徽标与错误详情视图）、中英双语《下载界面参数与遥测指标说明》文档（`doc/download-telemetry-guide.zh-CN.md`），并修复 `HtopBar` 间距与折行紧凑排版。
+- **单元测试与 CI/CD：** 新增完整单元测试套件（`SuperDownload.Tests`，共 16 个测试类 / 286 项测试，含注入 `TimeProvider` 的确定性调度测试）以及 GitHub Actions CI 与多平台自动发布工作流。
 
 ### v1.0.1 — 默认 User-Agent 与三语本地化修复
 
