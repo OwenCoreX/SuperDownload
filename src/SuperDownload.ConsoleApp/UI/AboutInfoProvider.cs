@@ -9,6 +9,7 @@ using System.Text.Json;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.Logging;
+using SuperDownload.ConsoleApp.Updates;
 
 namespace SuperDownload.ConsoleApp.UI
 {
@@ -349,16 +350,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static string ResolveDisplayVersion()
         {
-            string? raw = !string.IsNullOrWhiteSpace(ConsoleAppConfigurationData.Version)
-                ? ConsoleAppConfigurationData.Version.Trim()
-                : ConsoleAppConfigurationData.VersionNumber?.Trim();
-
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                return "v0.0.0";
-            }
-
-            return raw.StartsWith('v') || raw.StartsWith('V') ? raw : $"v{raw}";
+            return AppVersionResolver.ResolveDisplayVersion(typeof(AboutInfoProvider).Assembly);
         }
 
         private static string ResolveDeploymentMode(Assembly assembly)

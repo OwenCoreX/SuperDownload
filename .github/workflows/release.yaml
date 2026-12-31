@@ -42,6 +42,14 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
+      - name: Resolve Release Version
+        id: version
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#[vV]}"
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Publish
         run: >
           dotnet publish src/SuperDownload.ConsoleApp/SuperDownload.ConsoleApp.csproj
@@ -49,6 +57,7 @@ jobs:
           -r ${{ matrix.rid }}
           --self-contained true
           -p:PublishSingleFile=true
+          -p:InformationalVersion=${{ steps.version.outputs.value }}
           -o ./publish/${{ matrix.rid }}
 
       - name: Archive (Windows)
