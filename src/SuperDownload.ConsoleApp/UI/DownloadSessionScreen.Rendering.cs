@@ -107,7 +107,7 @@ namespace SuperDownload.ConsoleApp.UI
             return rows;
         }
 
-        private IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildStatusRows(SessionStatusInfo? status, int width)
+        internal IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildStatusRows(SessionStatusInfo? status, int width)
         {
             if (status == null)
             {
@@ -199,7 +199,8 @@ namespace SuperDownload.ConsoleApp.UI
                 ]);
             }
 
-            List<ColoredSegment> rightSegments = BuildRightHealthAndHttpSegments(status);
+            List<IReadOnlyList<ColoredSegment>> rightGroups = BuildRightHealthAndHttpGroups(status);
+            List<ColoredSegment> rightSegments = JoinSegmentGroups(rightGroups, new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
             int rightWidth = MeasureSegments(rightSegments);
 
             var sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
@@ -232,68 +233,24 @@ namespace SuperDownload.ConsoleApp.UI
                 return [singleRow];
             }
 
-            // Wrap cleanly into 2 rows, placing right-aligned health + HTTP status on row 2
-            var row1 = new List<ColoredSegment>();
-            var row2 = new List<ColoredSegment>();
-            int row1Width = 0;
-            int row2Width = 0;
-            bool onRow2 = false;
-
-            for (int i = 0; i < leftGroups.Count; i++)
-            {
-                IReadOnlyList<ColoredSegment> group = leftGroups[i];
-                int groupWidth = MeasureSegments(group);
-
-                if (!onRow2)
-                {
-                    int needed = row1Width > 0 ? sepWidth + groupWidth : groupWidth;
-                    if (row1Width > 0 && row1Width + needed > width)
-                    {
-                        onRow2 = true;
-                    }
-                }
-
-                if (!onRow2)
-                {
-                    if (row1Width > 0)
-                    {
-                        row1.Add(sep);
-                        row1Width += sepWidth;
-                    }
-
-                    row1.AddRange(group);
-                    row1Width += groupWidth;
-                }
-                else
-                {
-                    if (row2Width > 0)
-                    {
-                        row2.Add(sep);
-                        row2Width += sepWidth;
-                    }
-
-                    row2.AddRange(group);
-                    row2Width += groupWidth;
-                }
-            }
-
-            if (row2Width > 0)
-            {
-                row2.Add(sep);
-            }
-
-            row2.AddRange(rightSegments);
-
-            return [row1, row2];
+            // Wrap cleanly across as many rows as needed so no status metrics or HTTP/TLS info are ever dropped.
+            var rows = new List<IReadOnlyList<ColoredSegment>>(3);
+            rows.AddRange(WrapGroupsToRows(leftGroups, width, sep));
+            rows.AddRange(WrapGroupsToRows(
+                rightGroups,
+                width,
+                new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)));
+            return rows;
         }
 
-        private List<ColoredSegment> BuildRightHealthAndHttpSegments(SessionStatusInfo status)
+        private List<IReadOnlyList<ColoredSegment>> BuildRightHealthAndHttpGroups(SessionStatusInfo status)
         {
-            var segs = new List<ColoredSegment>(6);
+            var groups = new List<IReadOnlyList<ColoredSegment>>(4);
 
+            var healthSegs = new List<ColoredSegment>(3);
             if (status.WarningCount <= 0 && status.ErrorCount <= 0)
             {
-                segs.Add(new ColoredSegment(
+                healthSegs.Add(new ColoredSegment(
                     _strings.StatusHealthy,
                     Fg: UIColors.Green,
                     Bold: true,
@@ -303,7 +260,7 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 if (status.WarningCount > 0)
                 {
-                    segs.Add(new ColoredSegment(
+                    healthSegs.Add(new ColoredSegment(
                         _strings.StatusWarningsCount(status.WarningCount),
                         Fg: UIColors.Orange,
                         Bold: true,
@@ -314,10 +271,10 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (status.WarningCount > 0)
                     {
-                        segs.Add(new ColoredSegment(" ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+                        healthSegs.Add(new ColoredSegment(" ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
                     }
 
-                    segs.Add(new ColoredSegment(
+                    healthSegs.Add(new ColoredSegment(
                         _strings.StatusErrorsCount(status.ErrorCount),
                         Fg: UIColors.Red,
                         Bold: true,
@@ -325,49 +282,77 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            segs.Add(new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
+            groups.Add(healthSegs);
 
             if (status.LastHttpStatusCode.HasValue)
             {
                 int code = status.LastHttpStatusCode.Value;
                 (Rgb fg, ConsoleColor fallback) = ResolveHttpStatusColor(code);
-                segs.Add(new ColoredSegment(
-                    FormatHttpStatus(code),
-                    Fg: fg,
-                    Bold: true,
-                    FallbackFg: fallback));
+                groups.Add(
+                [
+                    new ColoredSegment(
+                        FormatHttpStatus(code),
+                        Fg: fg,
+                        Bold: true,
+                        FallbackFg: fallback)
+                ]);
             }
             else
             {
-                segs.Add(new ColoredSegment(
-                    "HTTP ---",
-                    Fg: UIColors.DarkGray,
-                    Bold: false,
-                    FallbackFg: ConsoleColor.DarkGray));
+                groups.Add(
+                [
+                    new ColoredSegment(
+                        "HTTP ---",
+                        Fg: UIColors.DarkGray,
+                        Bold: false,
+                        FallbackFg: ConsoleColor.DarkGray)
+                ]);
             }
 
             if (status.HttpVersion != null)
             {
-                segs.Add(new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
-                segs.Add(new ColoredSegment(
-                    FormatHttpVersion(status.HttpVersion),
-                    Fg: UIColors.HtopCyan,
-                    Bold: true,
-                    FallbackFg: ConsoleColor.Cyan));
+                groups.Add(
+                [
+                    new ColoredSegment(
+                        FormatHttpVersion(status.HttpVersion),
+                        Fg: UIColors.HtopCyan,
+                        Bold: true,
+                        FallbackFg: ConsoleColor.Cyan)
+                ]);
             }
 
             string? tlsLabel = FormatTlsInfo(status.TlsInfo, status.HttpVersion, out Rgb tlsColor, out ConsoleColor tlsFallback);
             if (!string.IsNullOrEmpty(tlsLabel))
             {
-                segs.Add(new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
-                segs.Add(new ColoredSegment(
-                    tlsLabel,
-                    Fg: tlsColor,
-                    Bold: false,
-                    FallbackFg: tlsFallback));
+                groups.Add(
+                [
+                    new ColoredSegment(
+                        tlsLabel,
+                        Fg: tlsColor,
+                        Bold: false,
+                        FallbackFg: tlsFallback)
+                ]);
             }
 
-            return segs;
+            return groups;
+        }
+
+        private static List<ColoredSegment> JoinSegmentGroups(
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> groups,
+            ColoredSegment separator)
+        {
+            var result = new List<ColoredSegment>(groups.Count * 2);
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (i > 0)
+                {
+                    result.Add(separator);
+                }
+
+                result.AddRange(groups[i]);
+            }
+
+            return result;
         }
 
         internal static string FormatHttpVersion(Version version)
@@ -538,7 +523,7 @@ namespace SuperDownload.ConsoleApp.UI
             return segments;
         }
 
-        private IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildDetailStatusRows(SessionStatusInfo? status, int width)
+        internal IReadOnlyList<IReadOnlyList<ColoredSegment>> BuildDetailStatusRows(SessionStatusInfo? status, int width)
         {
             if (status == null)
             {
@@ -738,19 +723,18 @@ namespace SuperDownload.ConsoleApp.UI
 
             var row1Sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
             var row2Sep = new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+            var row4Sep = new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
+            var leadingSpace = new ColoredSegment(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White);
 
-            var row3 = new List<ColoredSegment>(12)
+            var rows = new List<IReadOnlyList<ColoredSegment>>(6);
+            rows.AddRange(WrapGroupsToRows(row1Groups, width, row1Sep));
+            if (row2Groups.Count > 0)
             {
-                new(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White)
-            };
-            row3.AddRange(BuildRightHealthAndHttpSegments(status));
+                rows.AddRange(WrapGroupsToRows(row2Groups, width, row2Sep));
+            }
 
-            var rows = new List<IReadOnlyList<ColoredSegment>>(4)
-            {
-                FitGroupsToSingleRow(row1Groups, width, row1Sep),
-                FitGroupsToSingleRow(row2Groups, width, row2Sep),
-                row3
-            };
+            List<IReadOnlyList<ColoredSegment>> row3Groups = BuildRightHealthAndHttpGroups(status);
+            rows.AddRange(WrapGroupsToRows(row3Groups, width, row2Sep, leadingSpace));
 
             // Row 4: Dedicated Server Physical Location + Live Strategy line directly under the health/HTTP/TLS row.
             if (dt != null)
@@ -766,11 +750,13 @@ namespace SuperDownload.ConsoleApp.UI
                     ? ConsoleColor.White
                     : ConsoleColor.Gray;
 
-                var row4 = new List<ColoredSegment>(8)
+                var row4Groups = new List<IReadOnlyList<ColoredSegment>>(3)
                 {
-                    new(" ", Fg: UIColors.White, FallbackFg: ConsoleColor.White),
-                    new($"{_strings.StatusLocationLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
-                    new(locText, Fg: locFg, FallbackFg: locFallback)
+                    new ColoredSegment[]
+                    {
+                        new($"{_strings.StatusLocationLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                        new(locText, Fg: locFg, FallbackFg: locFallback)
+                    }
                 };
 
                 if (sched != null)
@@ -788,14 +774,17 @@ namespace SuperDownload.ConsoleApp.UI
                             effectiveStrategyKey: effKey,
                             configuredWorkers: sched.ConfiguredWorkers,
                             maxWorkers: sched.MaxAdaptiveWorkers);
-                    row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
-                    row4.Add(new ColoredSegment($"{stratLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
-                    row4.Add(new ColoredSegment(stratVal, Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow));
+
+                    var stratGroup = new List<ColoredSegment>(4)
+                    {
+                        new($"{stratLabel}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                        new(stratVal, Fg: UIColors.Yellow, Bold: false, FallbackFg: ConsoleColor.Yellow)
+                    };
 
                     if (sched.RateLimitCooldownRemainingSeconds > 0.05)
                     {
                         int remainSec = Math.Max(1, (int)Math.Ceiling(sched.RateLimitCooldownRemainingSeconds));
-                        row4.Add(new ColoredSegment(
+                        stratGroup.Add(new ColoredSegment(
                             _strings.StatusThrottleCooldownTag(remainSec),
                             Fg: UIColors.Red,
                             Bold: true,
@@ -803,7 +792,7 @@ namespace SuperDownload.ConsoleApp.UI
                     }
                     else if (sched.AdaptivePhase == AdaptiveScalingPhase.Throttled)
                     {
-                        row4.Add(new ColoredSegment(
+                        stratGroup.Add(new ColoredSegment(
                             _strings.StatusThrottledTag,
                             Fg: UIColors.Orange,
                             Bold: true,
@@ -811,27 +800,31 @@ namespace SuperDownload.ConsoleApp.UI
                     }
                     else if (sched.StrategyDowngradeCount > 0)
                     {
-                        row4.Add(new ColoredSegment(
+                        stratGroup.Add(new ColoredSegment(
                             _strings.StatusDowngradedTag(sched.StrategyDowngradeCount),
                             Fg: UIColors.Orange,
                             Bold: false,
                             FallbackFg: ConsoleColor.DarkYellow));
                     }
 
+                    row4Groups.Add(stratGroup);
+
                     if (sched.TotalMirrors > 1)
                     {
                         (Rgb mirrorFg, ConsoleColor mirrorFallback) = ResolveMirrorHealthColor(sched.AvailableMirrors, sched.TotalMirrors);
-                        row4.Add(new ColoredSegment("  │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray));
-                        row4.Add(new ColoredSegment($"{_strings.StatusMirrorsShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan));
-                        row4.Add(new ColoredSegment(
-                            _strings.StatusMirrorsSummary(sched.AvailableMirrors, sched.TotalMirrors),
-                            Fg: mirrorFg,
-                            Bold: false,
-                            FallbackFg: mirrorFallback));
+                        row4Groups.Add(
+                        [
+                            new ColoredSegment($"{_strings.StatusMirrorsShort}: ", Fg: UIColors.HtopCyan, Bold: false, FallbackFg: ConsoleColor.Cyan),
+                            new ColoredSegment(
+                                _strings.StatusMirrorsSummary(sched.AvailableMirrors, sched.TotalMirrors),
+                                Fg: mirrorFg,
+                                Bold: false,
+                                FallbackFg: mirrorFallback)
+                        ]);
                     }
                 }
 
-                rows.Add(row4);
+                rows.AddRange(WrapGroupsToRows(row4Groups, width, row4Sep, leadingSpace));
             }
 
             return rows;
@@ -1030,41 +1023,71 @@ namespace SuperDownload.ConsoleApp.UI
                 : (text, UIColors.Yellow, ConsoleColor.Yellow);
         }
 
-        private static IReadOnlyList<ColoredSegment> FitGroupsToSingleRow(
+        internal static IReadOnlyList<IReadOnlyList<ColoredSegment>> WrapGroupsToRows(
             IReadOnlyList<IReadOnlyList<ColoredSegment>> groups,
             int width,
-            ColoredSegment separator)
+            ColoredSegment separator,
+            ColoredSegment? leadingSegment = null)
         {
-            var row = new List<ColoredSegment>(24);
-            int currentWidth = 0;
+            var rows = new List<IReadOnlyList<ColoredSegment>>(2);
+            if (groups == null || groups.Count == 0)
+            {
+                return rows;
+            }
+
             int sepWidth = TextWidth.Measure(separator.Text);
+            int leadWidth = leadingSegment.HasValue ? TextWidth.Measure(leadingSegment.Value.Text) : 0;
+
+            var currentRow = new List<ColoredSegment>(24);
+            int currentWidth = 0;
+
+            void StartRow()
+            {
+                currentRow = new List<ColoredSegment>(24);
+                currentWidth = 0;
+                if (leadingSegment.HasValue && leadWidth < width)
+                {
+                    currentRow.Add(leadingSegment.Value);
+                    currentWidth = leadWidth;
+                }
+            }
+
+            StartRow();
 
             for (int i = 0; i < groups.Count; i++)
             {
                 IReadOnlyList<ColoredSegment> group = groups[i];
                 int groupWidth = MeasureSegments(group);
-                int needed = currentWidth > 0 ? sepWidth + groupWidth : groupWidth;
+                bool hasItems = currentWidth > leadWidth;
+                int needed = hasItems ? sepWidth + groupWidth : groupWidth;
 
-                if (currentWidth > 0 && currentWidth + needed > width)
+                if (hasItems && currentWidth + needed > width)
                 {
-                    break;
+                    rows.Add(currentRow);
+                    StartRow();
+                    hasItems = false;
                 }
 
-                if (currentWidth > 0)
+                if (hasItems)
                 {
-                    row.Add(separator);
+                    currentRow.Add(separator);
                     currentWidth += sepWidth;
                 }
 
                 for (int s = 0; s < group.Count; s++)
                 {
-                    row.Add(group[s]);
+                    currentRow.Add(group[s]);
                 }
 
                 currentWidth += groupWidth;
             }
 
-            return row;
+            if (currentRow.Count > 0)
+            {
+                rows.Add(currentRow);
+            }
+
+            return rows;
         }
 
         private static IReadOnlyList<ColoredSegment> BuildTransferStatsWithPercentSegments(

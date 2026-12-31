@@ -671,13 +671,12 @@ namespace SuperDownload.ConsoleApp.UI
                     actionRows = HtopBar.Layout(actions, safeBottomWidth, out hitboxes);
                 }
 
-                int actionRowCount = Math.Min(Math.Max(1, actionRows.Count), 2);
+                int actionRowCount = Math.Max(1, actionRows.Count);
 
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> statusRows = detailMode
                     ? BuildDetailStatusRows(status, width)
                     : BuildStatusRows(status, width);
-                int maxStatusRows = detailMode ? 4 : 3;
-                int statusRowCount = Math.Min(Math.Max(1, statusRows.Count), maxStatusRows);
+                int statusRowCount = Math.Max(1, statusRows.Count);
 
                 IReadOnlyList<IReadOnlyList<ColoredSegment>> perfRows;
                 if (detailMode)
@@ -704,25 +703,37 @@ namespace SuperDownload.ConsoleApp.UI
                         _strings);
                 }
 
-                int perfRowCount = Math.Min(Math.Max(1, perfRows.Count), 2);
+                int perfRowCount = Math.Max(1, perfRows.Count);
 
                 bool showTransferStatsRow = useIdmProgressBar && idmTransferStats is { Count: > 0 };
                 int progressRowCount = showTransferStatsRow ? 2 : 1;
                 int footerTotalWithoutProgSep = actionRowCount + statusRowCount + perfRowCount + progressRowCount;
 
-                // Shrink footer gracefully on tiny terminals (< 12 rows)
-                if (logStartRow + footerTotalWithoutProgSep >= height)
+                // Shrink footer gracefully only when terminal height is too short to fit all wrapped rows.
+                int maxFooterRows = Math.Max(1, height - logStartRow - 1);
+                while (footerTotalWithoutProgSep > maxFooterRows && statusRowCount > 1)
                 {
-                    perfRowCount = Math.Min(perfRowCount, 1);
-                    statusRowCount = Math.Min(statusRowCount, 1);
-                    actionRowCount = Math.Min(actionRowCount, 1);
-                    footerTotalWithoutProgSep = actionRowCount + statusRowCount + perfRowCount + progressRowCount;
-                    if (logStartRow + footerTotalWithoutProgSep >= height && showTransferStatsRow)
-                    {
-                        showTransferStatsRow = false;
-                        progressRowCount = 1;
-                        footerTotalWithoutProgSep = actionRowCount + statusRowCount + perfRowCount + progressRowCount;
-                    }
+                    statusRowCount--;
+                    footerTotalWithoutProgSep--;
+                }
+
+                while (footerTotalWithoutProgSep > maxFooterRows && perfRowCount > 1)
+                {
+                    perfRowCount--;
+                    footerTotalWithoutProgSep--;
+                }
+
+                while (footerTotalWithoutProgSep > maxFooterRows && actionRowCount > 1)
+                {
+                    actionRowCount--;
+                    footerTotalWithoutProgSep--;
+                }
+
+                if (footerTotalWithoutProgSep > maxFooterRows && showTransferStatsRow)
+                {
+                    showTransferStatsRow = false;
+                    progressRowCount = 1;
+                    footerTotalWithoutProgSep--;
                 }
 
                 bool showProgressSep = (height - footerTotalWithoutProgSep - logStartRow) >= 2;

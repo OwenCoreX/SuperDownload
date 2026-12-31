@@ -257,75 +257,10 @@ namespace SuperDownload.ConsoleApp.UI
             var row1Sep = new ColoredSegment("  ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
             var row2Sep = new ColoredSegment(" │ ", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray);
 
-            var result = new List<IReadOnlyList<ColoredSegment>>(2)
-            {
-                BuildSingleFittedRow(row1Groups, width, row1Sep, padBg: null, leadingSegment: null),
-                BuildSingleFittedRow(row2Groups, width, row2Sep, padBg: null, leadingSegment: null)
-            };
+            var result = new List<IReadOnlyList<ColoredSegment>>(4);
+            result.AddRange(WrapSegmentGroups(row1Groups, width, row1Sep, padBg: null));
+            result.AddRange(WrapSegmentGroups(row2Groups, width, row2Sep, padBg: null));
             return result;
-        }
-
-        private static IReadOnlyList<ColoredSegment> BuildSingleFittedRow(
-            IReadOnlyList<IReadOnlyList<ColoredSegment>> groups,
-            int width,
-            ColoredSegment separator,
-            Rgb? padBg,
-            ColoredSegment? leadingSegment)
-        {
-            var row = new List<ColoredSegment>(24);
-            int currentWidth = 0;
-            int sepWidth = TextWidth.Measure(separator.Text);
-
-            if (leadingSegment.HasValue)
-            {
-                int leadWidth = TextWidth.Measure(leadingSegment.Value.Text);
-                if (leadWidth < width)
-                {
-                    row.Add(leadingSegment.Value);
-                    currentWidth = leadWidth;
-                }
-            }
-
-            bool hasItems = false;
-            for (int i = 0; i < groups.Count; i++)
-            {
-                IReadOnlyList<ColoredSegment> group = groups[i];
-                int groupWidth = MeasureSegments(group);
-                int needed = hasItems ? sepWidth + groupWidth : groupWidth;
-
-                // Gracefully drop lower-priority trailing groups when terminal width is narrow.
-                if (hasItems && currentWidth + needed > width)
-                {
-                    break;
-                }
-
-                if (hasItems)
-                {
-                    row.Add(separator);
-                    currentWidth += sepWidth;
-                }
-
-                for (int s = 0; s < group.Count; s++)
-                {
-                    row.Add(group[s]);
-                }
-
-                currentWidth += groupWidth;
-                hasItems = true;
-            }
-
-            if (padBg.HasValue && currentWidth < width)
-            {
-                row.Add(new ColoredSegment(
-                    new string(' ', width - currentWidth),
-                    Fg: UIColors.White,
-                    Bg: padBg.Value,
-                    Bold: false,
-                    FallbackFg: ConsoleColor.White,
-                    FallbackBg: ConsoleColor.DarkMagenta));
-            }
-
-            return row;
         }
 
         private static IReadOnlyList<IReadOnlyList<ColoredSegment>> RenderHtopStyle(
@@ -424,7 +359,7 @@ namespace SuperDownload.ConsoleApp.UI
                 bool rowHasItems = currentWidth > leadWidth;
                 int needed = rowHasItems ? sepWidth + groupWidth : groupWidth;
 
-                if (rowHasItems && currentWidth + needed > width && rows.Count == 0)
+                if (rowHasItems && currentWidth + needed > width)
                 {
                     FinalizeRow(rows, currentRow, currentWidth, width, padBg);
                     StartRow();
