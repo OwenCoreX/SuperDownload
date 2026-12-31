@@ -15,6 +15,7 @@ using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.Logging;
 using SuperDownload.ConsoleApp.Persistence;
 using SuperDownload.ConsoleApp.UI;
+using SuperDownload.ConsoleApp.Updates;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
@@ -49,13 +50,21 @@ public partial class Program
         string saveDirectory,
         IReadOnlyList<IncompleteDownloadInfo> incompleteTasks,
         ConsoleStrings strings,
-        Action<int, int, int, int>? registerResumeHitbox = null)
+        Action<int, int, int, int>? registerResumeHitbox = null,
+        UpdateCheckResult? updateResult = null)
     {
         var origFg = Console.ForegroundColor;
         WriteGradientAsciiBanner(strings);
         Console.WriteLine();
         Console.ForegroundColor = ConsoleColor.DarkGray;
         Console.WriteLine($"{strings.DownloadCenterSaveDirLabel}: {saveDirectory}");
+
+        if (updateResult is { IsUpdateAvailable: true, IsSkipped: false, LatestVersion: { } latestVer })
+        {
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine(strings.UpdateHomeBannerNotice(latestVer.ToDisplayString(), updateResult.CurrentDisplayVersion));
+        }
+
         Console.WriteLine();
 
         if (incompleteTasks.Count > 0)

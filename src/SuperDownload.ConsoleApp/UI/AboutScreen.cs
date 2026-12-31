@@ -1,10 +1,22 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.ConsoleApp.Updates;
 
 namespace SuperDownload.ConsoleApp.UI
 {
+    public enum AboutScreenAction
+    {
+        Back = 0,
+        DownloadUpdate = 1
+    }
+
+    public sealed record AboutScreenResult(
+        AboutScreenAction Action,
+        UpdateScreenResult? UpdateResult = null);
+
     /// <summary>
     /// Full-screen interactive <c>htop</c>-style About &amp; Diagnostics screen for SuperDownload.ConsoleApp.
     /// SuperDownload.ConsoleApp 独有的全屏交互式 <c>htop</c> 风格「关于与环境体检」页面。
@@ -18,6 +30,7 @@ namespace SuperDownload.ConsoleApp.UI
         internal const string ActionOpenDownloads = "open-downloads";
         internal const string ActionOpenRepo = "open-repo";
         internal const string ActionOpenIssues = "open-issues";
+        internal const string ActionCheckUpdates = "check-updates";
         internal const string ActionBack = "back";
 
         internal const string ActionTabAll = "tab-all";
@@ -81,13 +94,21 @@ namespace SuperDownload.ConsoleApp.UI
             public IReadOnlyList<HtopHitbox> TopBarHitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<ContentHitbox> ContentHitboxes { get; set; } = Array.Empty<ContentHitbox>();
+            public UpdateCheckResult? UpdateResult { get; set; }
+            public bool OpenUpdatesRequested { get; set; }
         }
 
         /// <summary>
-        /// Displays the About &amp; Diagnostics screen until the user exits back to the Download Center.
-        /// 显示「关于与环境体检」页面，直到用户返回下载中心主页。
+        /// Displays the About &amp; Diagnostics screen until the user exits back to the Download Center
+        /// or requests downloading an application update.
+        /// 显示「关于与环境体检」页面，直到用户返回下载中心主页或选择下载应用更新。
         /// </summary>
-        public static void Show(string downloadDirectory, ConsoleStrings strings)
+        public static AboutScreenResult Show(
+            string downloadDirectory,
+            ConsoleStrings strings,
+            ConsoleAppSettings? settings = null,
+            UpdateCheckResult? initialUpdateResult = null,
+            Action<UpdateCheckResult>? onUpdateResultUpdated = null)
         {
             ArgumentNullException.ThrowIfNull(strings);
 
@@ -96,10 +117,47 @@ namespace SuperDownload.ConsoleApp.UI
             if (Console.IsInputRedirected || Console.IsOutputRedirected)
             {
                 Console.WriteLine(AboutInfoProvider.FormatDiagnosticReport(info, strings, includeTransitive: false));
-                return;
+                return new AboutScreenResult(AboutScreenAction.Back);
             }
 
-            var state = new ScreenState();
+            ConsoleAppSettings effectiveSettings = settings ?? ConsoleSettingsManager.LoadOrCreate().Settings;
+            var state = new ScreenState
+            {
+                UpdateResult = initialUpdateResult
+            };
+
+            while (true)
+            {
+                state.OpenUpdatesRequested = false;
+                RunInteractiveSession(info, state, strings);
+
+                if (state.OpenUpdatesRequested)
+                {
+                    state.OpenUpdatesRequested = false;
+                    UpdateScreenResult updateResult = UpdateScreen.Show(
+                        effectiveSettings,
+                        strings,
+                        state.UpdateResult,
+                        onResultUpdated: r =>
+                        {
+                            state.UpdateResult = r;
+                            onUpdateResultUpdated?.Invoke(r);
+                        });
+
+                    if (updateResult.Action == UpdateScreenAction.DownloadAsset)
+                    {
+                        return new AboutScreenResult(AboutScreenAction.DownloadUpdate, updateResult);
+                    }
+
+                    continue;
+                }
+
+                return new AboutScreenResult(AboutScreenAction.Back);
+            }
+        }
+
+        private static void RunInteractiveSession(AboutInfoSnapshot info, ScreenState state, ConsoleStrings strings)
+        {
 
             using var events = new BlockingCollection<ScreenEvent>();
             using var input = new ConsoleInput();
@@ -320,6 +378,9 @@ namespace SuperDownload.ConsoleApp.UI
                 case ConsoleKey.O:
                     return ExecuteAction(ActionOpenConfig, info, state, strings);
 
+                case ConsoleKey.U:
+                    return ExecuteAction(ActionCheckUpdates, info, state, strings);
+
                 case ConsoleKey.UpArrow:
                 case ConsoleKey.K:
                     state.ScrollOffset = ClampScroll(state.ScrollOffset - 1, state.TotalLines, state.ViewportRows);
@@ -402,6 +463,10 @@ namespace SuperDownload.ConsoleApp.UI
                 case ActionOpenIssues:
                     OpenUrlWithStatus(AboutInfoProvider.IssuesUrl, state, strings, urlOpener);
                     return false;
+
+                case ActionCheckUpdates:
+                    state.OpenUpdatesRequested = true;
+                    return true;
 
                 case ActionTabAll:
                 case ActionTabIdentity:
@@ -615,6 +680,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             items.Add(new("L", strings.AboutBarOpenLogs, ActionOpenLogs));
             items.Add(new("O", strings.AboutBarOpenConfig, ActionOpenConfig));
+            items.Add(new("U", strings.AboutUpdateKey, ActionCheckUpdates));
             items.Add(new("Esc", strings.AboutBarBack, ActionBack));
             return items.ToArray();
         }
@@ -842,7 +908,20 @@ namespace SuperDownload.ConsoleApp.UI
                 AddSection(strings.AboutSectionIdentity);
                 AddWrappedRow(strings.AboutLabelProject, $"{info.ProjectName} - {strings.AboutTagline}", UIColors.White, ConsoleColor.White);
                 AddWrappedRow(strings.AboutLabelEngine, strings.AboutEngineDescription, UIColors.Cyan, ConsoleColor.Cyan);
-                AddRow(strings.AboutLabelVersion, info.Version, UIColors.Green, ConsoleColor.Green);
+                string versionDisplay = info.Version;
+                Rgb versionColor = UIColors.Green;
+                ConsoleColor versionFallback = ConsoleColor.Green;
+                if (state.UpdateResult is { IsUpdateAvailable: true, LatestVersion: { } latestVer })
+                {
+                    versionDisplay = $"{info.Version}  ({strings.AboutUpdateBadgeNew(latestVer.ToDisplayString())})";
+                    versionColor = UIColors.Yellow;
+                    versionFallback = ConsoleColor.Yellow;
+                }
+                else if (state.UpdateResult is { Status: UpdateCheckStatus.UpToDate })
+                {
+                    versionDisplay = $"{info.Version}  ({strings.AboutUpdateBadgeLatest})";
+                }
+                AddRow(strings.AboutLabelVersion, versionDisplay, versionColor, versionFallback);
                 AddWrappedRow(strings.AboutLabelAuthor, info.Copyright, UIColors.White, ConsoleColor.White);
             }
 

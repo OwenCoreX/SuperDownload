@@ -15,6 +15,7 @@ using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.Logging;
 using SuperDownload.ConsoleApp.Persistence;
 using SuperDownload.ConsoleApp.UI;
+using SuperDownload.ConsoleApp.Updates;
 using SuperDownload.Core.Chunking;
 using SuperDownload.Core.Engine;
 using SuperDownload.Core.Helpers;
@@ -89,9 +90,16 @@ public partial class Program
         bool showStartupClipboardPrivacyNotice = false;
         CancellationTokenSource? startupClipboardProbeCts = null;
         Task<string?>? startupPrefillUrlTask = null;
+        Task<UpdateCheckResult?>? startupUpdateTask = null;
+        UpdateCheckResult? latestUpdateResult = null;
 
         if (isInteractive)
         {
+            if (configResult.Settings.CheckForUpdatesOnStartup)
+            {
+                startupUpdateTask = CheckForUpdatesInBackgroundAsync(configResult.Settings);
+            }
+
             string? startupClipboardText = ClipboardHelper.TryGetText();
             showStartupClipboardPrivacyNotice = true;
 
@@ -116,6 +124,12 @@ public partial class Program
             TerminalTitle.SetEnabled(configResult.Settings.EnableTerminalTitle);
             TerminalTitle.Set(TerminalTitle.FormatAppTitle());
             string saveDirectory = SaveDirectoryResolver.Resolve(configResult.Settings.SaveDirectory);
+
+            if (startupUpdateTask != null && startupUpdateTask.IsCompleted)
+            {
+                latestUpdateResult = await startupUpdateTask;
+                startupUpdateTask = null;
+            }
 
             IReadOnlyList<IncompleteDownloadInfo> incompleteTasks =
                 DownloadCheckpointManager.ScanIncompleteTasks(saveDirectory);
@@ -148,7 +162,8 @@ public partial class Program
                     incompleteTasks,
                     strings,
                     (row, startCol, endCol, taskIndex) =>
-                        taskBar.RegisterContentHitbox(row, startCol, endCol, DownloadCenterAction.ResumeTask, taskIndex));
+                        taskBar.RegisterContentHitbox(row, startCol, endCol, DownloadCenterAction.ResumeTask, taskIndex),
+                    latestUpdateResult);
 
                 if (!string.IsNullOrWhiteSpace(currentStatusNotice))
                 {
@@ -252,8 +267,27 @@ public partial class Program
             if (promptResult.Action == DownloadCenterAction.OpenAbout)
             {
                 TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleAbout));
-                AboutScreen.Show(saveDirectory, strings);
+                AboutScreenResult aboutResult = AboutScreen.Show(
+                    saveDirectory,
+                    strings,
+                    configResult.Settings,
+                    latestUpdateResult,
+                    r => latestUpdateResult = r);
                 ClearConsoleSafe();
+                if (aboutResult.Action == AboutScreenAction.DownloadUpdate &&
+                    aboutResult.UpdateResult is { Action: UpdateScreenAction.DownloadAsset, DownloadUrl: { } dlUrl })
+                {
+                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                        dlUrl,
+                        configResult.Settings,
+                        strings,
+                        isInteractive,
+                        initialExpectedHash: aboutResult.UpdateResult.ExpectedHash);
+                    if (outcome == SessionFlowOutcome.QuitApp)
+                    {
+                        return;
+                    }
+                }
                 continue;
             }
 
@@ -317,8 +351,54 @@ public partial class Program
             if (input.Equals("about", StringComparison.OrdinalIgnoreCase))
             {
                 TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleAbout));
-                AboutScreen.Show(saveDirectory, strings);
+                AboutScreenResult aboutResult = AboutScreen.Show(
+                    saveDirectory,
+                    strings,
+                    configResult.Settings,
+                    latestUpdateResult,
+                    r => latestUpdateResult = r);
                 ClearConsoleSafe();
+                if (aboutResult.Action == AboutScreenAction.DownloadUpdate &&
+                    aboutResult.UpdateResult is { Action: UpdateScreenAction.DownloadAsset, DownloadUrl: { } dlUrl })
+                {
+                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                        dlUrl,
+                        configResult.Settings,
+                        strings,
+                        isInteractive,
+                        initialExpectedHash: aboutResult.UpdateResult.ExpectedHash);
+                    if (outcome == SessionFlowOutcome.QuitApp)
+                    {
+                        return;
+                    }
+                }
+                continue;
+            }
+
+            if (input.Equals("update", StringComparison.OrdinalIgnoreCase) ||
+                input.Equals("check-update", StringComparison.OrdinalIgnoreCase))
+            {
+                TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleUpdate));
+                UpdateScreenResult updateResult = UpdateScreen.Show(
+                    configResult.Settings,
+                    strings,
+                    latestUpdateResult,
+                    onResultUpdated: r => latestUpdateResult = r);
+                ClearConsoleSafe();
+                if (updateResult.Action == UpdateScreenAction.DownloadAsset &&
+                    !string.IsNullOrWhiteSpace(updateResult.DownloadUrl))
+                {
+                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                        updateResult.DownloadUrl,
+                        configResult.Settings,
+                        strings,
+                        isInteractive,
+                        initialExpectedHash: updateResult.ExpectedHash);
+                    if (outcome == SessionFlowOutcome.QuitApp)
+                    {
+                        return;
+                    }
+                }
                 continue;
             }
 
@@ -395,6 +475,22 @@ public partial class Program
         }
 
         TerminalTitle.Restore();
+    }
+
+    private static async Task<UpdateCheckResult?> CheckForUpdatesInBackgroundAsync(ConsoleAppSettings settings)
+    {
+        try
+        {
+            var checker = new GitHubUpdateChecker();
+            return await checker.CheckAsync(
+                settings,
+                forceRefresh: false,
+                timeout: GitHubUpdateChecker.StartupTimeout).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<string?> ProbeDownloadableClipboardUrlAsync(
