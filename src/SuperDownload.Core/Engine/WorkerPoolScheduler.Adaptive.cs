@@ -1290,6 +1290,11 @@ namespace SuperDownload.Core.Engine
                 }
             }
 
+            long strategyActiveSince = Volatile.Read(ref _strategyActiveSinceTimestamp);
+            double strategyElapsedSec = strategyActiveSince != 0
+                ? Math.Max(0.0, _timeProvider.GetElapsedTime(strategyActiveSince).TotalSeconds)
+                : 0.0;
+
             return new SchedulerTelemetrySnapshot(
                 QueuedChunkCount: _channel.Reader.Count,
                 ActiveBufferBytes: (long)activeWorkers * _bufferSize,
@@ -1309,7 +1314,8 @@ namespace SuperDownload.Core.Engine
                 RateLimitCooldownRemainingSeconds: cooldownRemainingSec,
                 StrategyDowngradeCount: Volatile.Read(ref _strategyDowngradeCount),
                 AvailableMirrors: availableMirrors,
-                TotalMirrors: totalMirrors);
+                TotalMirrors: totalMirrors,
+                StrategyElapsedSeconds: strategyElapsedSec);
         }
 
         /// <summary>

@@ -53,6 +53,7 @@ namespace SuperDownload.Core.Engine
                 long now = _timeProvider.GetTimestamp();
                 _strategyLastEvalTimestamp = now;
                 _strategyLastSwitchTimestamp = now;
+                Volatile.Write(ref _strategyActiveSinceTimestamp, now);
                 _strategyPreviousWindowBps = 0;
                 _strategyWindowStartBytes = 0;
                 _strategyDowngradeCount = 0;
@@ -432,6 +433,7 @@ namespace SuperDownload.Core.Engine
             {
                 ApplyStrategyProfileLocked(nextStrategy.Value, resetPoolLimits: true, transitionMode: transitionMode);
                 _strategyLastSwitchTimestamp = now;
+                Volatile.Write(ref _strategyActiveSinceTimestamp, now);
                 newWorkerTarget = _effectiveMaxWorkers;
                 slotToRelease = _slotSignal;
                 _slotSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

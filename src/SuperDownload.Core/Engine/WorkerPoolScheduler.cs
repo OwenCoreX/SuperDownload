@@ -40,7 +40,8 @@ namespace SuperDownload.Core.Engine
         double RateLimitCooldownRemainingSeconds = 0.0,
         int StrategyDowngradeCount = 0,
         int AvailableMirrors = 0,
-        int TotalMirrors = 0);
+        int TotalMirrors = 0,
+        double StrategyElapsedSeconds = 0.0);
 
     public partial class WorkerPoolScheduler : IAsyncDisposable
     {
@@ -139,6 +140,7 @@ namespace SuperDownload.Core.Engine
         private int _runtimeThrottleRollbackCount;
         private long _strategyLastEvalTimestamp;
         private long _strategyLastSwitchTimestamp;
+        private long _strategyActiveSinceTimestamp;
         private int _strategyWindowStartRateLimitCount;
         private int _strategyWindowStartTimeoutResetCount;
         private int _strategyWindowStartTotalRetries;
@@ -312,6 +314,7 @@ namespace SuperDownload.Core.Engine
                 : _maxPoolCapacity;
 
             ApplyStrategyProfileLocked(initialEffective, resetPoolLimits: false);
+            Volatile.Write(ref _strategyActiveSinceTimestamp, _timeProvider.GetTimestamp());
 
             _channel = Channel.CreateUnbounded<DownloadChunkTask>(new UnboundedChannelOptions
             {

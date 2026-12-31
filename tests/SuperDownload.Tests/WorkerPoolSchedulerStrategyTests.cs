@@ -596,4 +596,36 @@ public sealed class WorkerPoolSchedulerStrategyTests
         scheduler.EvaluateAutoStrategy(fakeTime.GetTimestamp(), 60_000_000, totalBytes, CleanTelemetry(rttMs: 30.0), 12, true);
         Assert.AreEqual(DownloadStrategy.Conservative, scheduler.EffectiveStrategy);
     }
+
+    [TestMethod]
+    public async Task StrategyElapsedSeconds_TracksDurationAndResetsOnTierSwitch()
+    {
+        var fakeTime = new FakeTimeProvider();
+        await using var scheduler = new WorkerPoolScheduler(
+            downloadOption: new DownloadOption { Strategy = DownloadStrategy.Auto },
+            timeProvider: fakeTime);
+
+        scheduler.ConfigureInitialStrategy(new StrategySelectionResult(
+            DownloadStrategy.Aggressive,
+            StrategySelectionRule.LowLatencyLargeFile,
+            EffectiveLatencyMs: 25));
+
+        Assert.AreEqual(0.0, scheduler.GetSchedulerTelemetrySnapshot().StrategyElapsedSeconds, 0.01);
+
+        fakeTime.Advance(TimeSpan.FromSeconds(25));
+        Assert.AreEqual(25.0, scheduler.GetSchedulerTelemetrySnapshot().StrategyElapsedSeconds, 0.01);
+
+        // Trigger downgrade (429 rate limit) -> Aggressive to Conservative; elapsed duration must reset to 0.
+        scheduler.RecordStrategyFault(429, null, isLowSpeedReconnect: false);
+        scheduler.EvaluateAutoStrategy(
+            fakeTime.GetTimestamp(),
+            currentSmoothedBps: 5_000_000,
+            totalDownloadedBytes: 100_000_000,
+            CleanTelemetry());
+        Assert.AreEqual(DownloadStrategy.Conservative, scheduler.EffectiveStrategy);
+        Assert.AreEqual(0.0, scheduler.GetSchedulerTelemetrySnapshot().StrategyElapsedSeconds, 0.01);
+
+        fakeTime.Advance(TimeSpan.FromSeconds(83));
+        Assert.AreEqual(83.0, scheduler.GetSchedulerTelemetrySnapshot().StrategyElapsedSeconds, 0.01);
+    }
 }
