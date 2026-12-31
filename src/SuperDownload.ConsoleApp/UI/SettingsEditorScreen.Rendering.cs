@@ -11,6 +11,11 @@ namespace SuperDownload.ConsoleApp.UI
 {
     public static partial class SettingsEditorScreen
     {
+        private static readonly Rgb ActiveItemBg = new(33, 47, 68);
+        private static readonly Rgb HoverItemBg = new(24, 34, 49);
+        private static readonly Rgb MutedGray = new(128, 128, 128);
+        private static readonly Rgb CardTitleFg = new(226, 232, 240);
+
         private static void Render(List<SettingEntry> entries, EditorState state, ConsoleStrings strings)
         {
             GetWindowSize(out int width, out int height);
@@ -18,20 +23,37 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 1. Top title bar
             string baseTitle = state.InDeveloperView
-                ? strings.SettingsEditorDeveloperTitle
-                : strings.SettingsEditorTitle;
+                ? strings.SettingsEditorCardDeveloperTitle
+                : strings.SettingsEditorCardTitle;
             string title = state.IsDirty
                 ? $"{baseTitle} {strings.SettingsEditorModifiedTag}"
                 : baseTitle;
             AnsiWriter.WriteAt(0, 0, HtopBar.Title(title, width), width, padRight: true);
 
-            // 2. Bottom htop bar
+            // 2. Top htop category tab bar
+            HtopItem[] topTabItems = BuildTopTabItems(state, strings);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> topTabRows = HtopBar.LayoutTabs(
+                topTabItems,
+                GetCategoryActionId(state.ActiveCategory),
+                width,
+                out IReadOnlyList<HtopHitbox> topHitboxes);
+            int topBarRowCount = Math.Max(1, topTabRows.Count);
+            state.TopBarStartRow = 1;
+            state.TopBarRowCount = topBarRowCount;
+            state.TopBarHitboxes = topHitboxes;
+
+            for (int i = 0; i < topTabRows.Count; i++)
+            {
+                AnsiWriter.WriteAt(0, 1 + i, topTabRows[i], width, padRight: true);
+            }
+
+            // 3. Bottom htop bar
             List<HtopItem> barItems = BuildBarItems(entries, state, strings);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
             int barHeight = Math.Max(1, barRows.Count);
-            int bottomBarStartRow = Math.Max(3, height - barHeight);
-            int statusRow = Math.Max(2, bottomBarStartRow - 1);
-            int contentStartRow = 1;
+            int bottomBarStartRow = Math.Max(4 + topBarRowCount, height - barHeight);
+            int statusRow = Math.Max(3 + topBarRowCount, bottomBarStartRow - 1);
+            int contentStartRow = 1 + topBarRowCount;
             int contentViewportRows = Math.Max(1, statusRow - contentStartRow);
 
             state.ContentStartRow = contentStartRow;
@@ -40,15 +62,15 @@ namespace SuperDownload.ConsoleApp.UI
             state.BottomBarStartRow = bottomBarStartRow;
             state.Hitboxes = hitboxes;
 
-            // 3. Build JSONC visual lines
+            // 4. Build visual lines for Settings form view
             int contentWidth = Math.Max(24, width - 1); // reserve 1 col for scrollbar
-            state.VisualLines = BuildJsoncVisualLines(entries, state, strings, contentWidth);
+            state.VisualLines = BuildCardVisualLines(entries, state, strings, contentWidth);
             state.TotalVisualLines = state.VisualLines.Count;
 
             int maxScroll = GetMaxScroll(state);
             state.ScrollOffset = Math.Clamp(state.ScrollOffset, 0, maxScroll);
 
-            // 4. Render viewport with VS Code gutter and scrollbar
+            // 5. Render viewport with scrollbar and bottom-clipping protection
             bool showScrollbar = state.TotalVisualLines > contentViewportRows;
             int thumbSize = contentViewportRows;
             int thumbStart = 0;
@@ -60,24 +82,38 @@ namespace SuperDownload.ConsoleApp.UI
                     : 0;
             }
 
+            // Prevent cutting a multi-line Card item in half at the bottom edge of the viewport.
+            int visibleLineLimit = state.ScrollOffset + contentViewportRows;
+            if (visibleLineLimit < state.VisualLines.Count)
+            {
+                int lastVisibleEntry = state.VisualLines[visibleLineLimit - 1].EntryIndex;
+                if (lastVisibleEntry >= 0 && state.VisualLines[visibleLineLimit].EntryIndex == lastVisibleEntry)
+                {
+                    while (visibleLineLimit > state.ScrollOffset &&
+                           state.VisualLines[visibleLineLimit - 1].EntryIndex == lastVisibleEntry)
+                    {
+                        visibleLineLimit--;
+                    }
+                }
+            }
+
+            state.VisibleLineLimit = visibleLineLimit;
+
             for (int r = 0; r < contentViewportRows; r++)
             {
                 int screenRow = contentStartRow + r;
                 int lineIdx = state.ScrollOffset + r;
 
-                if (lineIdx < state.VisualLines.Count)
+                if (lineIdx < state.VisualLines.Count && lineIdx < visibleLineLimit)
                 {
                     VisualLine vline = state.VisualLines[lineIdx];
-                    bool isSelectedValueRow = vline.EntryIndex == state.SelectedEntryIndex && !vline.IsCommentLine;
-                    Rgb? rowBg = isSelectedValueRow ? (state.IsEditing ? VsEditBg : VsSelectedBg) : null;
-
                     AnsiWriter.WriteAt(
                         0,
                         screenRow,
                         vline.Segments,
                         contentWidth,
                         padRight: true,
-                        padBg: rowBg);
+                        padBg: vline.RowBg);
                 }
                 else
                 {
@@ -197,217 +233,175 @@ namespace SuperDownload.ConsoleApp.UI
             return items;
         }
 
-        private static List<VisualLine> BuildJsoncVisualLines(
+        private static HtopItem[] BuildTopTabItems(EditorState state, ConsoleStrings strings)
+        {
+            List<SettingEntry> baseEntries = GetBaseEntries(state);
+            bool HasCat(SettingCategory cat) => baseEntries.Any(e => e.Category == cat);
+
+            return
+            [
+                new("0", strings.SettingsTabAll, "tab_all", Enabled: true),
+                new("1", strings.SettingsTabGeneral, "tab_general", Enabled: HasCat(SettingCategory.General)),
+                new("2", strings.SettingsTabConcurrency, "tab_concurrency", Enabled: HasCat(SettingCategory.Concurrency)),
+                new("3", strings.SettingsTabNetwork, "tab_network", Enabled: HasCat(SettingCategory.Network)),
+                new("4", strings.SettingsTabStorage, "tab_storage", Enabled: HasCat(SettingCategory.Storage)),
+                new("5", strings.SettingsTabVerification, "tab_verify", Enabled: HasCat(SettingCategory.Verification))
+            ];
+        }
+
+        private static string GetCategoryActionId(SettingCategory category) => category switch
+        {
+            SettingCategory.General => "tab_general",
+            SettingCategory.Concurrency => "tab_concurrency",
+            SettingCategory.Network => "tab_network",
+            SettingCategory.Storage => "tab_storage",
+            SettingCategory.Verification => "tab_verify",
+            _ => "tab_all"
+        };
+
+        private static List<VisualLine> BuildCardVisualLines(
             List<SettingEntry> entries,
             EditorState state,
             ConsoleStrings strings,
             int contentWidth)
         {
-            var lines = new List<VisualLine>(entries.Count * 3 + 6);
+            var lines = new List<VisualLine>(entries.Count * 3 + 2);
             int lineNum = 1;
-            const int gutterWidth = 6; // e.g. "  12 │"
+            int nameColWidth = Math.Min(24, Math.Max(16, contentWidth / 2 - 4));
 
-            void AddRawLine(int entryIdx, bool isComment, IReadOnlyList<ColoredSegment> body, Rgb? rowBg = null, bool activeNum = false)
-            {
-                var segs = new List<ColoredSegment>(body.Count + 2)
-                {
-                    new(
-                        $"{lineNum,4} ",
-                        Fg: activeNum ? VsLineNumActive : VsLineNum,
-                        Bg: rowBg,
-                        Bold: activeNum,
-                        FallbackFg: activeNum ? ConsoleColor.White : ConsoleColor.DarkGray),
-                    new(
-                        "│ ",
-                        Fg: UIColors.DarkGray,
-                        Bg: rowBg,
-                        FallbackFg: ConsoleColor.DarkGray)
-                };
-                segs.AddRange(body);
-                lines.Add(new VisualLine(lineNum, entryIdx, isComment, segs));
-                lineNum++;
-            }
+            // 1-row top breathing space below the htop tab bar
+            lines.Add(new VisualLine(lineNum++, -1, true, Array.Empty<ColoredSegment>(), null));
 
-            // Opening brace "{"
-            AddRawLine(-1, false, [new ColoredSegment("{", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)]);
-
-            string? currentSection = null;
             for (int i = 0; i < entries.Count; i++)
             {
                 SettingEntry entry = entries[i];
-                string? entrySection = entry.SectionName ?? (entry.IndentLevel == 2 ? "download" : null);
-                string? nextSection = i + 1 < entries.Count
-                    ? (entries[i + 1].SectionName ?? (entries[i + 1].IndentLevel == 2 ? "download" : null))
-                    : null;
-
-                if (!string.Equals(entrySection, currentSection, StringComparison.Ordinal))
-                {
-                    if (currentSection != null)
-                    {
-                        bool hasFollowingSection = entrySection != null;
-                        AddRawLine(-1, false,
-                        [
-                            new ColoredSegment("  "),
-                            new ColoredSegment("}", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow),
-                            new ColoredSegment(hasFollowingSection ? "," : string.Empty, Fg: VsPunctuation, FallbackFg: ConsoleColor.Gray)
-                        ]);
-                    }
-
-                    if (entrySection != null)
-                    {
-                        if (i > 0)
-                        {
-                            AddRawLine(-1, false, Array.Empty<ColoredSegment>());
-                        }
-
-                        string sectionComment = entrySection == "developer"
-                            ? (strings.IsZh
-                                ? "  // 开发者选项（高级调试与手动引擎参数控制）"
-                                : "  // Developer options (advanced diagnostics and manual engine overrides)")
-                            : (strings.IsZh
-                                ? "  // 映射到 DownloadOption 的下载引擎选项"
-                                : "  // Download engine options mapped to DownloadOption");
-                        AddRawLine(-1, true, [new ColoredSegment(sectionComment, Fg: VsComment, FallbackFg: ConsoleColor.DarkGreen)]);
-
-                        AddRawLine(-1, false,
-                        [
-                            new ColoredSegment("  "),
-                            new ColoredSegment($"\"{entrySection}\"", Fg: VsKey, FallbackFg: ConsoleColor.Cyan),
-                            new ColoredSegment(": ", Fg: VsPunctuation, FallbackFg: ConsoleColor.Gray),
-                            new ColoredSegment("{", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)
-                        ]);
-                    }
-
-                    currentSection = entrySection;
-                }
-
-                string indent = entrySection == null ? "  " : "    ";
                 bool isSelected = i == state.SelectedEntryIndex;
-                Rgb? rowBg = isSelected ? (state.IsEditing ? VsEditBg : VsSelectedBg) : null;
+                bool isHovered = !isSelected && i == state.HoveredEntryIndex;
+                Rgb? itemBg = isSelected
+                    ? (state.IsEditing ? VsEditBg : ActiveItemBg)
+                    : (isHovered ? HoverItemBg : null);
+                ConsoleColor? fallbackBg = isSelected
+                    ? ConsoleColor.DarkBlue
+                    : (isHovered ? ConsoleColor.DarkGray : null);
 
-                // Single-language comment line strictly following strings.IsZh!
-                string commentText = strings.IsZh ? entry.ZhComment : entry.EnComment;
-                int commentBudget = Math.Max(16, contentWidth - gutterWidth - indent.Length - 4);
-                foreach (string wrapped in TextWidth.Wrap(commentText, commentBudget))
+                // Fixed-width CJK-aware name column for crisp vertical alignment of values
+                string rawName = strings.IsZh ? entry.ZhName : entry.EnName;
+                string fittedName = TextWidth.Fit(TextWidth.Ellipsize(rawName, nameColWidth), nameColWidth, padRight: true);
+                string prefix = isSelected ? "▌ " : (isHovered ? "▎ " : "  ");
+
+                var headerSegs = new List<ColoredSegment>
                 {
-                    AddRawLine(i, true,
-                    [
-                        new ColoredSegment($"{indent}// {wrapped}", Fg: VsComment, FallbackFg: ConsoleColor.DarkGreen)
-                    ]);
-                }
-
-                // Key-Value line
-                bool isLastInSection = !string.Equals(nextSection, entrySection, StringComparison.Ordinal);
-                bool hasTrailingComma = entrySection == null
-                    ? i + 1 < entries.Count
-                    : !isLastInSection;
-
-                var kvSegs = new List<ColoredSegment>
-                {
-                    new(indent, Bg: rowBg),
-                    new($"\"{entry.Key}\"", Fg: VsKey, Bg: rowBg, Bold: isSelected, FallbackFg: ConsoleColor.Cyan),
-                    new(": ", Fg: VsPunctuation, Bg: rowBg, FallbackFg: ConsoleColor.Gray)
+                    new(
+                        prefix,
+                        Fg: isSelected ? UIColors.HtopCyan : (isHovered ? UIColors.Gray : MutedGray),
+                        Bg: itemBg,
+                        Bold: isSelected,
+                        FallbackFg: isSelected ? ConsoleColor.Cyan : (isHovered ? ConsoleColor.Gray : ConsoleColor.DarkGray),
+                        FallbackBg: fallbackBg),
+                    new(
+                        fittedName,
+                        Fg: isSelected || isHovered ? UIColors.White : CardTitleFg,
+                        Bg: itemBg,
+                        Bold: isSelected,
+                        FallbackFg: isSelected || isHovered ? ConsoleColor.White : ConsoleColor.Gray,
+                        FallbackBg: fallbackBg),
+                    new("  ", Bg: itemBg, FallbackBg: fallbackBg)
                 };
 
                 if (isSelected && state.IsEditing)
                 {
-                    AppendInlineEditorSegments(kvSegs, state.EditBuffer, state.EditCursor, Math.Max(16, contentWidth - gutterWidth - indent.Length - entry.Key.Length - 8));
+                    int editBudget = Math.Max(16, contentWidth - nameColWidth - 6);
+                    AppendInlineEditorSegments(headerSegs, state.EditBuffer, state.EditCursor, editBudget);
                     if (entry.Key == "taskbarColor" && UIColors.TryParseHexRgb(state.EditBuffer, out Rgb liveRgb))
                     {
-                        kvSegs.Add(new ColoredSegment(" ", Bg: rowBg));
-                        kvSegs.Add(new ColoredSegment("■", Fg: liveRgb, Bg: rowBg, FallbackFg: AnsiWriter.ApproximateConsoleColor(liveRgb)));
+                        headerSegs.Add(new ColoredSegment(" ", Bg: itemBg, FallbackBg: fallbackBg));
+                        headerSegs.Add(new ColoredSegment("■", Fg: liveRgb, Bg: itemBg, FallbackFg: AnsiWriter.ApproximateConsoleColor(liveRgb), FallbackBg: fallbackBg));
                     }
                 }
                 else
                 {
-                    AppendFormattedValueSegments(kvSegs, entry, state.Edited, rowBg);
+                    string valueText = GetCardValueText(entry, state.Edited, strings);
+                    headerSegs.Add(new ColoredSegment(
+                        valueText,
+                        Fg: VsString,
+                        Bg: itemBg,
+                        Bold: isSelected,
+                        FallbackFg: ConsoleColor.DarkYellow,
+                        FallbackBg: fallbackBg));
 
-                    if (hasTrailingComma)
+                    if (entry.Key == "taskbarColor" && UIColors.TryParseHexRgb(entry.GetEditText(state.Edited), out Rgb previewRgb))
                     {
-                        kvSegs.Add(new ColoredSegment(",", Fg: VsPunctuation, Bg: rowBg, FallbackFg: ConsoleColor.Gray));
+                        headerSegs.Add(new ColoredSegment(" ", Bg: itemBg, FallbackBg: fallbackBg));
+                        headerSegs.Add(new ColoredSegment("■", Fg: previewRgb, Bg: itemBg, FallbackFg: AnsiWriter.ApproximateConsoleColor(previewRgb), FallbackBg: fallbackBg));
                     }
 
                     if (isSelected)
                     {
-                        string hint = entry.Kind is SettingKind.Bool or SettingKind.Enum
-                            ? "  " + strings.SettingsEditorToggleHint
-                            : entry.SupportsFolderPicker
-                                ? "  " + strings.SettingsEditorBrowseHint
-                                : "  " + strings.SettingsEditorEditHint;
-                        kvSegs.Add(new ColoredSegment(hint, Fg: UIColors.Yellow, Bg: rowBg, FallbackFg: ConsoleColor.Yellow));
+                        string badge = entry.SupportsFolderPicker ? "  [↗ F2]" : "  [↗]";
+                        headerSegs.Add(new ColoredSegment(
+                            badge,
+                            Fg: UIColors.HtopCyan,
+                            Bg: itemBg,
+                            FallbackFg: ConsoleColor.Cyan,
+                            FallbackBg: fallbackBg));
                     }
                 }
 
-                AddRawLine(i, false, kvSegs, rowBg, activeNum: isSelected);
+                lines.Add(new VisualLine(lineNum++, i, false, headerSegs, itemBg));
 
-                if (!isLastInSection)
+                // Muted gray explanation row(s), indented 2 cols under the title (2-col left margin + 2-col indent)
+                string commentText = strings.IsZh ? entry.ZhComment : entry.EnComment;
+                int commentBudget = Math.Max(16, contentWidth - 6);
+                foreach (string wrapped in TextWidth.Wrap(commentText, commentBudget))
                 {
-                    AddRawLine(-1, false, Array.Empty<ColoredSegment>());
+                    lines.Add(new VisualLine(
+                        lineNum++,
+                        i,
+                        true,
+                        [
+                            new ColoredSegment("    ", Bg: itemBg, FallbackBg: fallbackBg),
+                            new ColoredSegment(
+                                wrapped,
+                                Fg: MutedGray,
+                                Bg: itemBg,
+                                FallbackFg: ConsoleColor.DarkGray,
+                                FallbackBg: fallbackBg)
+                        ],
+                        itemBg));
+                }
+
+                // Clean 1-row blank gap between items (default dark background)
+                if (i + 1 < entries.Count)
+                {
+                    lines.Add(new VisualLine(lineNum++, -1, true, Array.Empty<ColoredSegment>(), null));
                 }
             }
-
-            if (currentSection != null)
-            {
-                AddRawLine(-1, false,
-                [
-                    new ColoredSegment("  "),
-                    new ColoredSegment("}", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)
-                ]);
-            }
-
-            AddRawLine(-1, false, [new ColoredSegment("}", Fg: VsBrace, Bold: true, FallbackFg: ConsoleColor.Yellow)]);
 
             return lines;
         }
 
-        private static void AppendFormattedValueSegments(
-            List<ColoredSegment> segs,
-            SettingEntry entry,
-            ConsoleAppSettings settings,
-            Rgb? rowBg)
+        private static string GetCardValueText(SettingEntry entry, ConsoleAppSettings settings, ConsoleStrings strings)
         {
-            string token = entry.GetDisplayToken(settings);
-
             if (entry.Kind == SettingKind.StringArray)
             {
                 List<string> list = settings.HashAlgorithms ?? [];
-                segs.Add(new ColoredSegment("[", Fg: VsBrace, Bg: rowBg, FallbackFg: ConsoleColor.Yellow));
-                for (int i = 0; i < list.Count; i++)
-                {
-                    if (i > 0)
-                    {
-                        segs.Add(new ColoredSegment(", ", Fg: VsPunctuation, Bg: rowBg, FallbackFg: ConsoleColor.Gray));
-                    }
+                return list.Count == 0 ? strings.SettingsCardNone : string.Join(", ", list);
+            }
 
-                    segs.Add(new ColoredSegment(JsonSerializer.Serialize(list[i]), Fg: VsString, Bg: rowBg, FallbackFg: ConsoleColor.DarkYellow));
-                }
-
-                segs.Add(new ColoredSegment("]", Fg: VsBrace, Bg: rowBg, FallbackFg: ConsoleColor.Yellow));
-                return;
+            if (entry.Kind == SettingKind.Bool)
+            {
+                return entry.GetEditText(settings) == "true"
+                    ? strings.SettingsCardBoolOn
+                    : strings.SettingsCardBoolOff;
             }
 
             if (entry.IsNullValue(settings))
             {
-                segs.Add(new ColoredSegment("null", Fg: VsBoolNull, Bg: rowBg, FallbackFg: ConsoleColor.Blue));
-                return;
+                return strings.SettingsCardUnset;
             }
 
-            (Rgb fg, ConsoleColor fallback) = token.StartsWith('"')
-                ? (VsString, ConsoleColor.DarkYellow)
-                : entry.Kind switch
-                {
-                    SettingKind.Bool => (VsBoolNull, ConsoleColor.Blue),
-                    SettingKind.Int or SettingKind.Long or SettingKind.Double => (VsNumber, ConsoleColor.Green),
-                    _ => (VsString, ConsoleColor.DarkYellow)
-                };
-
-            segs.Add(new ColoredSegment(token, Fg: fg, Bg: rowBg, FallbackFg: fallback));
-
-            if (entry.Key == "taskbarColor" && UIColors.TryParseHexRgb(entry.GetEditText(settings), out Rgb previewRgb))
-            {
-                segs.Add(new ColoredSegment(" ", Bg: rowBg));
-                segs.Add(new ColoredSegment("■", Fg: previewRgb, Bg: rowBg, FallbackFg: AnsiWriter.ApproximateConsoleColor(previewRgb)));
-            }
+            string raw = entry.GetEditText(settings);
+            return string.IsNullOrEmpty(raw) ? strings.SettingsCardUnset : raw;
         }
 
         private static void AppendInlineEditorSegments(

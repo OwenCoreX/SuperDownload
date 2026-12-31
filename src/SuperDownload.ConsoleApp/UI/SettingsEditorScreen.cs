@@ -25,17 +25,8 @@ namespace SuperDownload.ConsoleApp.UI
     /// </summary>
     public static partial class SettingsEditorScreen
     {
-        // VS Code Dark+ JSONC syntax highlighting palette
-        private static readonly Rgb VsComment = new(106, 153, 85);       // #6A9955
-        private static readonly Rgb VsKey = new(156, 220, 254);          // #9CDCFE
+        // Settings form UI palette
         private static readonly Rgb VsString = new(206, 145, 120);       // #CE9178
-        private static readonly Rgb VsNumber = new(181, 206, 168);       // #B5CEA8
-        private static readonly Rgb VsBoolNull = new(86, 156, 214);      // #569CD6
-        private static readonly Rgb VsBrace = new(255, 215, 0);          // #FFD700
-        private static readonly Rgb VsPunctuation = new(212, 212, 212);  // #D4D4D4
-        private static readonly Rgb VsLineNum = new(133, 133, 133);      // #858585
-        private static readonly Rgb VsLineNumActive = new(220, 220, 220);
-        private static readonly Rgb VsSelectedBg = new(38, 79, 120);     // #264F78
         private static readonly Rgb VsEditBg = new(30, 58, 95);          // #1E3A5F
         private static readonly Rgb VsCursorBg = new(243, 244, 246);
         private static readonly Rgb VsCursorFg = new(15, 23, 42);
@@ -59,9 +50,22 @@ namespace SuperDownload.ConsoleApp.UI
             StringArray
         }
 
+        private enum SettingCategory
+        {
+            All,
+            General,
+            Concurrency,
+            Network,
+            Storage,
+            Verification
+        }
+
         private sealed class SettingEntry
         {
             public required string Key { get; init; }
+            public required SettingCategory Category { get; init; }
+            public required string EnName { get; init; }
+            public required string ZhName { get; init; }
             public required int IndentLevel { get; init; }
             public string? SectionName { get; init; }
             public required SettingKind Kind { get; init; }
@@ -82,7 +86,8 @@ namespace SuperDownload.ConsoleApp.UI
             int LineNumber,
             int EntryIndex,
             bool IsCommentLine,
-            IReadOnlyList<ColoredSegment> Segments);
+            IReadOnlyList<ColoredSegment> Segments,
+            Rgb? RowBg = null);
 
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
@@ -90,6 +95,7 @@ namespace SuperDownload.ConsoleApp.UI
         private sealed record MouseRightClickEvent(ConsoleMouseClick Click) : ScreenEvent;
         private sealed record MouseWheelEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record MouseDragEvent(ConsoleMouseClick Drag) : ScreenEvent;
+        private sealed record MouseMoveEvent(ConsoleMouseMove Move) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
         private sealed class EditorState
@@ -98,7 +104,9 @@ namespace SuperDownload.ConsoleApp.UI
             public required ConsoleAppSettings Edited { get; set; }
             public required string ConfigFilePath { get; init; }
             public bool InDeveloperView { get; set; }
+            public SettingCategory ActiveCategory { get; set; } = SettingCategory.All;
             public int SelectedEntryIndex { get; set; }
+            public int HoveredEntryIndex { get; set; } = -1;
             public int ScrollOffset { get; set; }
             public bool IsEditing { get; set; }
             public string EditBuffer { get; set; } = string.Empty;
@@ -109,14 +117,18 @@ namespace SuperDownload.ConsoleApp.UI
             public bool DraggingScrollbar { get; set; }
 
             // Layout metrics updated during Render
-            public int ContentStartRow { get; set; } = 1;
+            public int TopBarStartRow { get; set; } = 1;
+            public int TopBarRowCount { get; set; } = 1;
+            public int ContentStartRow { get; set; } = 2;
             public int ContentViewportRows { get; set; } = 10;
             public int TotalVisualLines { get; set; }
+            public int VisibleLineLimit { get; set; } = int.MaxValue;
             public int StatusRow { get; set; }
             public int BottomBarStartRow { get; set; }
             public int WindowWidth { get; set; } = 80;
             public List<VisualLine> VisualLines { get; set; } = [];
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
+            public IReadOnlyList<HtopHitbox> TopBarHitboxes { get; set; } = Array.Empty<HtopHitbox>();
         }
 
         /// <summary>
@@ -152,6 +164,7 @@ namespace SuperDownload.ConsoleApp.UI
             input.MouseRightClicked += m => TryAddEvent(events, new MouseRightClickEvent(m));
             input.MouseWheelScrolled += w => TryAddEvent(events, new MouseWheelEvent(w));
             input.MouseDragged += d => TryAddEvent(events, new MouseDragEvent(d));
+            input.MouseMoved += m => TryAddEvent(events, new MouseMoveEvent(m));
             input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
 
             bool previousCursorVisible = true;
@@ -207,6 +220,31 @@ namespace SuperDownload.ConsoleApp.UI
                         int step = wheelEv.Wheel.Delta > 0 ? -3 : 3;
                         state.ScrollOffset = Math.Clamp(state.ScrollOffset + step, 0, GetMaxScroll(state));
                         Render(entries, state, activeStrings);
+                        continue;
+                    }
+
+                    if (ev is MouseMoveEvent moveEv)
+                    {
+                        ConsoleMouseMove latestMove = moveEv.Move;
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is MouseMoveEvent nextMove)
+                            {
+                                latestMove = nextMove.Move;
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
+                        int newHovered = ResolveHoveredEntry(latestMove.X, latestMove.Y, entries, state);
+                        if (newHovered != state.HoveredEntryIndex)
+                        {
+                            state.HoveredEntryIndex = newHovered;
+                            Render(entries, state, activeStrings);
+                        }
+
                         continue;
                     }
 
@@ -296,7 +334,22 @@ namespace SuperDownload.ConsoleApp.UI
                 return null;
             }
 
-            // 1. Check bottom htop bar hitboxes
+            // 1. Check top htop tab bar hitboxes
+            int topBarRowOffset = click.Y - state.TopBarStartRow;
+            if (topBarRowOffset >= 0 && topBarRowOffset < state.TopBarRowCount)
+            {
+                foreach (HtopHitbox hb in state.TopBarHitboxes)
+                {
+                    if (hb.RowOffset == topBarRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
+                    {
+                        return ExecuteBarAction(hb.ActionId, entries, state, strings, events);
+                    }
+                }
+
+                return null;
+            }
+
+            // 2. Check bottom htop bar hitboxes
             int barRowOffset = click.Y - state.BottomBarStartRow;
             if (barRowOffset >= 0)
             {
@@ -326,7 +379,7 @@ namespace SuperDownload.ConsoleApp.UI
             if (click.Y >= state.ContentStartRow && click.Y < state.ContentStartRow + state.ContentViewportRows)
             {
                 int visualIdx = state.ScrollOffset + (click.Y - state.ContentStartRow);
-                if (visualIdx >= 0 && visualIdx < state.VisualLines.Count)
+                if (visualIdx >= 0 && visualIdx < state.VisualLines.Count && visualIdx < state.VisibleLineLimit)
                 {
                     int clickedEntry = state.VisualLines[visualIdx].EntryIndex;
                     if (clickedEntry >= 0 && clickedEntry < entries.Count)
@@ -342,17 +395,11 @@ namespace SuperDownload.ConsoleApp.UI
                         }
                         else
                         {
+                            // First click only focuses/enters the setting without changing its value.
+                            // 首次点击仅选中进入该设置项，不直接修改选项值。
                             state.SelectedEntryIndex = clickedEntry;
                             state.StatusMessage = null;
                             EnsureSelectedVisible(state);
-
-                            // Single-click on a bool/enum value row toggles immediately without needing a second click or Enter.
-                            // 单击布尔/枚举值行直接切换，无需二次点击或按 Enter。
-                            if (!state.VisualLines[visualIdx].IsCommentLine &&
-                                entries[clickedEntry].Kind is SettingKind.Bool or SettingKind.Enum)
-                            {
-                                ActivateSelectedEntry(entries, state);
-                            }
                         }
                     }
                 }
@@ -495,6 +542,40 @@ namespace SuperDownload.ConsoleApp.UI
 
                     return null;
 
+                case ConsoleKey.Tab:
+                    CycleCategory(state, reverse: key.Shift);
+                    return null;
+
+                case ConsoleKey.D0:
+                case ConsoleKey.NumPad0:
+                    SwitchCategory(state, SettingCategory.All);
+                    return null;
+
+                case ConsoleKey.D1:
+                case ConsoleKey.NumPad1:
+                    SwitchCategory(state, SettingCategory.General);
+                    return null;
+
+                case ConsoleKey.D2:
+                case ConsoleKey.NumPad2:
+                    SwitchCategory(state, SettingCategory.Concurrency);
+                    return null;
+
+                case ConsoleKey.D3:
+                case ConsoleKey.NumPad3:
+                    SwitchCategory(state, SettingCategory.Network);
+                    return null;
+
+                case ConsoleKey.D4:
+                case ConsoleKey.NumPad4:
+                    SwitchCategory(state, SettingCategory.Storage);
+                    return null;
+
+                case ConsoleKey.D5:
+                case ConsoleKey.NumPad5:
+                    SwitchCategory(state, SettingCategory.Verification);
+                    return null;
+
                 default:
                     return null;
             }
@@ -531,6 +612,30 @@ namespace SuperDownload.ConsoleApp.UI
 
                 case "toggle_developer":
                     ToggleDeveloperView(state);
+                    return null;
+
+                case "tab_all":
+                    SwitchCategory(state, SettingCategory.All);
+                    return null;
+
+                case "tab_general":
+                    SwitchCategory(state, SettingCategory.General);
+                    return null;
+
+                case "tab_concurrency":
+                    SwitchCategory(state, SettingCategory.Concurrency);
+                    return null;
+
+                case "tab_network":
+                    SwitchCategory(state, SettingCategory.Network);
+                    return null;
+
+                case "tab_storage":
+                    SwitchCategory(state, SettingCategory.Storage);
+                    return null;
+
+                case "tab_verify":
+                    SwitchCategory(state, SettingCategory.Verification);
                     return null;
 
                 case "reset":
@@ -783,7 +888,7 @@ namespace SuperDownload.ConsoleApp.UI
             state.StatusColor = UIColors.Yellow;
         }
 
-        private static List<SettingEntry> GetActiveEntries(EditorState state)
+        private static List<SettingEntry> GetBaseEntries(EditorState state)
         {
             if (state.InDeveloperView)
             {
@@ -792,6 +897,24 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             return BuildStandardEntries();
+        }
+
+        private static List<SettingEntry> GetActiveEntries(EditorState state)
+        {
+            List<SettingEntry> all = GetBaseEntries(state);
+            if (state.ActiveCategory == SettingCategory.All)
+            {
+                return all;
+            }
+
+            List<SettingEntry> filtered = all.Where(e => e.Category == state.ActiveCategory).ToList();
+            if (filtered.Count == 0)
+            {
+                state.ActiveCategory = SettingCategory.All;
+                return all;
+            }
+
+            return filtered;
         }
 
         private static List<SettingEntry> RefreshActiveEntries(EditorState state)
@@ -803,11 +926,84 @@ namespace SuperDownload.ConsoleApp.UI
             return entries;
         }
 
+        private static int ResolveHoveredEntry(int x, int y, List<SettingEntry> entries, EditorState state)
+        {
+            if (x < 0 || x >= state.WindowWidth - 1)
+            {
+                return -1;
+            }
+
+            if (y < state.ContentStartRow || y >= state.ContentStartRow + state.ContentViewportRows)
+            {
+                return -1;
+            }
+
+            int visualIdx = state.ScrollOffset + (y - state.ContentStartRow);
+            if (visualIdx < 0 || visualIdx >= state.VisualLines.Count || visualIdx >= state.VisibleLineLimit)
+            {
+                return -1;
+            }
+
+            int entryIdx = state.VisualLines[visualIdx].EntryIndex;
+            return entryIdx >= 0 && entryIdx < entries.Count ? entryIdx : -1;
+        }
+
+        private static void SwitchCategory(EditorState state, SettingCategory category)
+        {
+            if (state.ActiveCategory == category)
+            {
+                return;
+            }
+
+            List<SettingEntry> baseEntries = GetBaseEntries(state);
+            if (category != SettingCategory.All && !baseEntries.Any(e => e.Category == category))
+            {
+                return;
+            }
+
+            state.IsEditing = false;
+            state.ActiveCategory = category;
+            state.SelectedEntryIndex = 0;
+            state.HoveredEntryIndex = -1;
+            state.ScrollOffset = 0;
+            state.StatusMessage = null;
+        }
+
+        private static void CycleCategory(EditorState state, bool reverse)
+        {
+            List<SettingEntry> baseEntries = GetBaseEntries(state);
+            SettingCategory[] allCategories =
+            [
+                SettingCategory.All,
+                SettingCategory.General,
+                SettingCategory.Concurrency,
+                SettingCategory.Network,
+                SettingCategory.Storage,
+                SettingCategory.Verification
+            ];
+
+            List<SettingCategory> enabled = allCategories
+                .Where(c => c == SettingCategory.All || baseEntries.Any(e => e.Category == c))
+                .ToList();
+            if (enabled.Count <= 1)
+            {
+                return;
+            }
+
+            int idx = enabled.IndexOf(state.ActiveCategory);
+            int nextIdx = idx < 0
+                ? 0
+                : (reverse ? (idx - 1 + enabled.Count) % enabled.Count : (idx + 1) % enabled.Count);
+            SwitchCategory(state, enabled[nextIdx]);
+        }
+
         private static void ToggleDeveloperView(EditorState state)
         {
             state.IsEditing = false;
             state.InDeveloperView = !state.InDeveloperView;
+            state.ActiveCategory = SettingCategory.All;
             state.SelectedEntryIndex = 0;
+            state.HoveredEntryIndex = -1;
             state.ScrollOffset = 0;
             state.StatusMessage = null;
         }

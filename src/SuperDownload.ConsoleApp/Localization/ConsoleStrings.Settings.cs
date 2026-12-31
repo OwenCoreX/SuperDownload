@@ -15,6 +15,28 @@ namespace SuperDownload.ConsoleApp.Localization
             "SuperDownload 开发者选项 (settings.superdownload.jsonc)",
             "SuperDownload 開發者選項 (settings.superdownload.jsonc)");
 
+        public string SettingsEditorCardTitle => T(
+            "SuperDownload Settings",
+            "SuperDownload 设置",
+            "SuperDownload 設定");
+
+        public string SettingsEditorCardDeveloperTitle => T(
+            "SuperDownload Developer Options",
+            "SuperDownload 开发者选项",
+            "SuperDownload 開發者選項");
+
+        public string SettingsTabAll => T("All", "全部", "全部");
+        public string SettingsTabGeneral => T("General", "常规界面", "一般介面");
+        public string SettingsTabConcurrency => T("Concurrency", "并发调度", "並行排程");
+        public string SettingsTabNetwork => T("Network", "网络代理", "網路代理");
+        public string SettingsTabStorage => T("Storage", "存储分块", "儲存分塊");
+        public string SettingsTabVerification => T("Verify", "校验安全", "校驗安全");
+
+        public string SettingsCardBoolOn => T("Enabled", "开启", "開啟");
+        public string SettingsCardBoolOff => T("Disabled", "关闭", "關閉");
+        public string SettingsCardUnset => T("(Unset)", "(未设置)", "(未設定)");
+        public string SettingsCardNone => T("(None)", "(无)", "(無)");
+
         public string SettingsEditorModifiedTag => T("[Modified]", "[已修改]", "[已修改]");
         public string SettingsEditorBarEditToggle => T("Edit/Toggle", "编辑/切换", "編輯/切換");
         public string SettingsEditorBarBrowseFolder => T("Browse Folder", "选择文件夹", "選擇資料夾");
