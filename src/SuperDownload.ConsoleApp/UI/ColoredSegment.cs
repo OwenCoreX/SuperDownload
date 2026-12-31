@@ -39,6 +39,10 @@ namespace SuperDownload.ConsoleApp.UI
         public static Rgb TaskbarFg { get; private set; } = HtopBlack;
         public static ConsoleColor TaskbarFallbackBg { get; private set; } = ConsoleColor.Cyan;
         public static ConsoleColor TaskbarFallbackFg { get; private set; } = ConsoleColor.Black;
+        public static Rgb TaskbarHoverBg { get; private set; } = ComputeTaskbarHoverBg(HtopCyan);
+        public static Rgb TaskbarHoverFg { get; private set; } = HtopBlack;
+        public static ConsoleColor TaskbarHoverFallbackBg { get; private set; } = ConsoleColor.White;
+        public static ConsoleColor TaskbarHoverFallbackFg { get; private set; } = ConsoleColor.Black;
         public static readonly Rgb Green = new(34, 197, 94);
         public static readonly Rgb DarkGreen = new(21, 128, 61);
         public static readonly Rgb BrightGreen = new(0, 230, 118);
@@ -92,21 +96,48 @@ namespace SuperDownload.ConsoleApp.UI
 
         public static void ApplyTaskbarColor(string? hex)
         {
-            if (TryParseHexRgb(hex, out Rgb bg))
+            Rgb bg = TryParseHexRgb(hex, out Rgb parsed) ? parsed : HtopCyan;
+            TaskbarBg = bg;
+            TaskbarFallbackBg = AnsiWriter.ApproximateConsoleColor(bg);
+            bool useBlackFg = ComputeLuminance(bg) > 0.42;
+            TaskbarFg = useBlackFg ? HtopBlack : White;
+            TaskbarFallbackFg = useBlackFg ? ConsoleColor.Black : ConsoleColor.White;
+
+            Rgb hoverBg = ComputeTaskbarHoverBg(bg);
+            TaskbarHoverBg = hoverBg;
+            bool useBlackHoverFg = ComputeLuminance(hoverBg) > 0.42;
+            TaskbarHoverFg = useBlackHoverFg ? HtopBlack : White;
+            TaskbarHoverFallbackBg = TaskbarFallbackBg == ConsoleColor.White
+                ? ConsoleColor.Yellow
+                : ConsoleColor.White;
+            TaskbarHoverFallbackFg = ConsoleColor.Black;
+        }
+
+        private static double ComputeLuminance(Rgb color)
+        {
+            return (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255.0;
+        }
+
+        private static Rgb ComputeTaskbarHoverBg(Rgb baseBg)
+        {
+            double luminance = ComputeLuminance(baseBg);
+            if (luminance < 0.72)
             {
-                TaskbarBg = bg;
-                TaskbarFallbackBg = AnsiWriter.ApproximateConsoleColor(bg);
-                double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
-                bool useBlackFg = luminance > 0.42;
-                TaskbarFg = useBlackFg ? HtopBlack : White;
-                TaskbarFallbackFg = useBlackFg ? ConsoleColor.Black : ConsoleColor.White;
+                // Lighten toward white for a crisp, high-contrast hover highlight.
+                const double blend = 0.42;
+                byte r = (byte)Math.Clamp((int)Math.Round(baseBg.R + (255 - baseBg.R) * blend), 0, 255);
+                byte g = (byte)Math.Clamp((int)Math.Round(baseBg.G + (255 - baseBg.G) * blend), 0, 255);
+                byte b = (byte)Math.Clamp((int)Math.Round(baseBg.B + (255 - baseBg.B) * blend), 0, 255);
+                return new Rgb(r, g, b);
             }
             else
             {
-                TaskbarBg = HtopCyan;
-                TaskbarFallbackBg = ConsoleColor.Cyan;
-                TaskbarFg = HtopBlack;
-                TaskbarFallbackFg = ConsoleColor.Black;
+                // Darken very light custom taskbar colors so hover contrast remains unmistakable.
+                const double factor = 0.72;
+                byte r = (byte)Math.Clamp((int)Math.Round(baseBg.R * factor), 0, 255);
+                byte g = (byte)Math.Clamp((int)Math.Round(baseBg.G * factor), 0, 255);
+                byte b = (byte)Math.Clamp((int)Math.Round(baseBg.B * factor), 0, 255);
+                return new Rgb(r, g, b);
             }
         }
     }

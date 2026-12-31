@@ -25,6 +25,40 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly Rgb TitleBarGreenBg = new(20, 83, 45);
         private static readonly Rgb TitleBarRedBg = new(127, 29, 29);
         private static readonly Rgb InactiveTabBg = new(31, 41, 55);
+        private static readonly Rgb HoverTabBg = new(55, 72, 98);
+
+        /// <summary>
+        /// Resolves which <see cref="HtopHitbox"/> (if any) contains the mouse coordinates <paramref name="x"/>, <paramref name="y"/>.
+        /// 解析鼠标坐标 <paramref name="x"/>、<paramref name="y"/> 命中的 <see cref="HtopHitbox"/> 动作标识；未命中则返回 <c>null</c>。
+        /// </summary>
+        public static string? HitTest(
+            IReadOnlyList<HtopHitbox>? hitboxes,
+            int barStartRow,
+            int x,
+            int y,
+            int windowTop = 0)
+        {
+            if (hitboxes == null || hitboxes.Count == 0 || barStartRow < 0)
+            {
+                return null;
+            }
+
+            int viewportY = y - windowTop;
+            for (int i = 0; i < hitboxes.Count; i++)
+            {
+                HtopHitbox hb = hitboxes[i];
+                int targetRow = barStartRow + hb.RowOffset;
+                int targetViewportRow = targetRow - windowTop;
+                if ((y == targetRow || viewportY == targetRow || y == targetViewportRow) &&
+                    x >= hb.StartCol &&
+                    x < hb.EndColExclusive)
+                {
+                    return hb.ActionId;
+                }
+            }
+
+            return null;
+        }
 
         /// <summary>
         /// Lays out <paramref name="items"/> in authentic Linux <c>htop</c> style, automatically wrapping onto
@@ -34,7 +68,8 @@ namespace SuperDownload.ConsoleApp.UI
         public static IReadOnlyList<IReadOnlyList<ColoredSegment>> Layout(
             IReadOnlyList<HtopItem> items,
             int width,
-            out IReadOnlyList<HtopHitbox> hitboxes)
+            out IReadOnlyList<HtopHitbox> hitboxes,
+            string? hoveredActionId = null)
         {
             var hitboxList = new List<HtopHitbox>();
             hitboxes = hitboxList;
@@ -53,6 +88,9 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 HtopItem item = items[i];
                 bool isLastItem = i == items.Count - 1;
+                bool isHovered = item.Enabled &&
+                                 !string.IsNullOrEmpty(hoveredActionId) &&
+                                 string.Equals(item.ActionId, hoveredActionId, StringComparison.Ordinal);
 
                 string keyText = item.Key ?? string.Empty;
                 string labelText = isLastItem
@@ -78,10 +116,10 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     currentRow.Add(new ColoredSegment(
                         fittedKey,
-                        Fg: item.Enabled ? UIColors.HtopKeyFg : UIColors.DarkGray,
+                        Fg: isHovered ? UIColors.White : (item.Enabled ? UIColors.HtopKeyFg : UIColors.DarkGray),
                         Bg: null,
-                        Bold: false,
-                        FallbackFg: item.Enabled ? ConsoleColor.Gray : ConsoleColor.DarkGray,
+                        Bold: isHovered,
+                        FallbackFg: isHovered ? ConsoleColor.White : (item.Enabled ? ConsoleColor.Gray : ConsoleColor.DarkGray),
                         FallbackBg: null));
                     currentCol += keyWidth;
                 }
@@ -100,11 +138,11 @@ namespace SuperDownload.ConsoleApp.UI
                         {
                             currentRow.Add(new ColoredSegment(
                                 fittedLabel,
-                                Fg: UIColors.TaskbarFg,
-                                Bg: UIColors.TaskbarBg,
-                                Bold: false,
-                                FallbackFg: UIColors.TaskbarFallbackFg,
-                                FallbackBg: UIColors.TaskbarFallbackBg));
+                                Fg: isHovered ? UIColors.TaskbarHoverFg : UIColors.TaskbarFg,
+                                Bg: isHovered ? UIColors.TaskbarHoverBg : UIColors.TaskbarBg,
+                                Bold: isHovered,
+                                FallbackFg: isHovered ? UIColors.TaskbarHoverFallbackFg : UIColors.TaskbarFallbackFg,
+                                FallbackBg: isHovered ? UIColors.TaskbarHoverFallbackBg : UIColors.TaskbarFallbackBg));
                         }
                         else
                         {
@@ -144,7 +182,8 @@ namespace SuperDownload.ConsoleApp.UI
             IReadOnlyList<HtopItem> items,
             string? activeActionId,
             int width,
-            out IReadOnlyList<HtopHitbox> hitboxes)
+            out IReadOnlyList<HtopHitbox> hitboxes,
+            string? hoveredActionId = null)
         {
             var hitboxList = new List<HtopHitbox>();
             hitboxes = hitboxList;
@@ -164,6 +203,9 @@ namespace SuperDownload.ConsoleApp.UI
                 HtopItem item = items[i];
                 bool isActive = !string.IsNullOrEmpty(activeActionId) &&
                                 string.Equals(item.ActionId, activeActionId, StringComparison.Ordinal);
+                bool isHovered = item.Enabled &&
+                                 !string.IsNullOrEmpty(hoveredActionId) &&
+                                 string.Equals(item.ActionId, hoveredActionId, StringComparison.Ordinal);
 
                 string keyText = item.Key ?? string.Empty;
                 string labelText = $" {item.Label ?? string.Empty} ";
@@ -193,10 +235,10 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     currentRow.Add(new ColoredSegment(
                         fittedKey,
-                        Fg: isActive ? UIColors.White : (item.Enabled ? UIColors.HtopKeyFg : UIColors.DarkGray),
+                        Fg: isActive || isHovered ? UIColors.White : (item.Enabled ? UIColors.HtopKeyFg : UIColors.DarkGray),
                         Bg: null,
-                        Bold: isActive,
-                        FallbackFg: isActive ? ConsoleColor.White : (item.Enabled ? ConsoleColor.Gray : ConsoleColor.DarkGray),
+                        Bold: isActive || isHovered,
+                        FallbackFg: isActive || isHovered ? ConsoleColor.White : (item.Enabled ? ConsoleColor.Gray : ConsoleColor.DarkGray),
                         FallbackBg: null));
                     currentCol += keyWidth;
                 }
@@ -211,11 +253,21 @@ namespace SuperDownload.ConsoleApp.UI
                         {
                             currentRow.Add(new ColoredSegment(
                                 fittedLabel,
-                                Fg: UIColors.TaskbarFg,
-                                Bg: UIColors.TaskbarBg,
+                                Fg: isHovered ? UIColors.TaskbarHoverFg : UIColors.TaskbarFg,
+                                Bg: isHovered ? UIColors.TaskbarHoverBg : UIColors.TaskbarBg,
                                 Bold: true,
-                                FallbackFg: UIColors.TaskbarFallbackFg,
-                                FallbackBg: UIColors.TaskbarFallbackBg));
+                                FallbackFg: isHovered ? UIColors.TaskbarHoverFallbackFg : UIColors.TaskbarFallbackFg,
+                                FallbackBg: isHovered ? UIColors.TaskbarHoverFallbackBg : UIColors.TaskbarFallbackBg));
+                        }
+                        else if (isHovered)
+                        {
+                            currentRow.Add(new ColoredSegment(
+                                fittedLabel,
+                                Fg: UIColors.White,
+                                Bg: HoverTabBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.White,
+                                FallbackBg: ConsoleColor.Blue));
                         }
                         else if (item.Enabled)
                         {
