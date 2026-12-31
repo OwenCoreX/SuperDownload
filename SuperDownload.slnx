@@ -1,0 +1,13 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/src/" />
+  <Folder Name="/tests/">
+    <Project Path="tests/SuperDownload.Tests/SuperDownload.Tests.csproj" />
+  </Folder>
+  <Project Path="src/SuperDownload.ConsoleApp/SuperDownload.ConsoleApp.csproj" />
+  <Project Path="src/SuperDownload.Core/SuperDownload.Core.csproj" />
+</Solution>

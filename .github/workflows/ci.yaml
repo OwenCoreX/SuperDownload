@@ -34,10 +34,10 @@ jobs:
           # dotnet-quality: preview
 
       - name: Restore
-        run: dotnet restore SuperDownload.sln
+        run: dotnet restore SuperDownload.slnx
 
       - name: Build (Release)
-        run: dotnet build SuperDownload.sln -c Release --no-restore
+        run: dotnet build SuperDownload.slnx -c Release --no-restore
 
       - name: Test
-        run: dotnet test SuperDownload.sln -c Release --no-build
+        run: dotnet test SuperDownload.slnx -c Release --no-build
