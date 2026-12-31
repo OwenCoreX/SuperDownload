@@ -98,7 +98,7 @@
 5. **🌐 RFC 8305 双栈竞速与多 IP CDN 条带化 (Happy Eyeballs & Multi-IP Striping)**
    自研 IPv4/IPv6 双栈连接器，按域名维护边缘 IP 健康池，实时追踪握手延迟与故障冷却，让并发任务自动分散到多个高速边缘节点，轻松突破单 IP 限速。
 6. **🛰️ 直连模式物理网卡绑定 (Direct Network Binding)**
-   在 Windows 上通过 Winsock `IP_UNICAST_IF` 将套接字直接绑定到物理网卡，并在检测到 Fake-IP (`198.18.0.0/15`) 时直连 DNS 解析真实公网 IP，利落地绕过 Clash、Mihomo、sing-box 等系统代理与 TUN 虚拟网卡。
+   在 Windows 上通过 Winsock `IP_UNICAST_IF`、在 macOS 上通过 `IP_BOUND_IF` 将套接字直接绑定到物理网卡，并在检测到 Fake-IP (`198.18.0.0/15`) 时直连 DNS 解析真实公网 IP，利落地绕过 Clash、Mihomo、sing-box 等系统代理与 TUN 虚拟网卡。在 Linux 上，由于 `SO_BINDTODEVICE` 需要 `root` 权限（或 `CAP_NET_RAW`），暂不实现物理网卡绑定，使用 `Direct` 模式时将禁用系统代理并静默降级为普通连接。
 7. **🌍 开放标准镜像发现与多源调度 (Mirror Discovery & Scheduling)**
    自动解析 RFC 6249 响应头与 Metalink (`.meta4` / `.metalink`) 伴随文件来发现镜像源，由管理器基于实时速度与在途并发数动态选优，遇错或限流自动冷却切换。
 8. **🔐 HMAC-SHA256 防篡改断点续传 (Tamper-Proof Resume)**
@@ -129,7 +129,7 @@
 
 - **.NET 11 SDK**（仅从源码构建时需要）
 - **支持平台：** **Windows** (x64)、**macOS** (arm64 / x64) 与 **Linux** (x64 / arm64)。
-  > *注：Winsock `IP_UNICAST_IF` 物理网卡直连绑定仅在 Windows 平台生效；核心下载功能、跨平台剪贴板与原生文件夹选择器以及 TrueColor TUI 终端界面完整支持 Windows、macOS 与 Linux。*
+  > *注：直连模式（`Direct`）物理网卡绑定绕过 TUN 支持 Windows（`IP_UNICAST_IF`）与 macOS（`IP_BOUND_IF`）；在 Linux 上因 `SO_BINDTODEVICE` 需要 `root` 权限暂不实现，使用 `Direct` 模式时将禁用系统代理并静默降级为普通连接。核心下载功能、跨平台剪贴板与原生文件夹选择器以及 TrueColor TUI 终端界面完整支持 Windows、macOS 与 Linux。*
 
 ### 方式一：下载预编译二进制文件（推荐）
 
@@ -160,7 +160,7 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 
 - **下载界面参数与遥测指标说明：** 想了解下载进行中界面上各项指标、阶段徽标与状态标签的含义（如 `CPU`/`Mem`/`GC`/`Alloc`/`DiskW`、`线程(活跃, 原始)`、`SS`/`Probe`/`Lock`/`Throt`、`窃取`、`对冲`、`Conn`、`RTT`、`Retry`、`ChanQ`、`SwarmShift™` 策略标签等）？请参阅 [下载界面参数与遥测指标说明](download-telemetry-guide.zh-CN.md)（[English (US)](download-telemetry-guide.md)）。
 - **快速上手与命令行参数：** 直接启动 `SuperDownload.ConsoleApp` 即可进入交互式 htop 风格 TUI，或传入 `--help` 查看支持的命令行参数。
-- **配置说明 (`.jsonc`)：** 通过本地配置文件调整 **SwarmShift™** 自适应微切片上下界 (`512 KB – 64 MB`)、下载策略预设、限速值、直连模式（Windows）以及界面语言（`English` / `简体中文` / `繁體中文`）。
+- **配置说明 (`.jsonc`)：** 通过本地配置文件调整 **SwarmShift™** 自适应微切片上下界 (`512 KB – 64 MB`)、下载策略预设、限速值、直连模式（Windows / macOS）以及界面语言（`English` / `简体中文` / `繁體中文`）。
 - **架构深度解析：** 关于 **SwarmShift™** 核心引擎（`SuperDownload.Core` —— AIMD 并发控制、RFC 8305 双栈连接器、HMAC-SHA256 断点快照、RFC 6249 / Metalink 镜像发现）的详细指南请参阅 [`doc/`](https://github.com/OwenCoreX/SuperDownload/tree/main/doc) 目录。
 - **快捷键与日志：** 按下 TUI 底部功能栏对应的功能键，即可内联调整限速、浏览下载历史或打开内置日志查看器。
 

@@ -99,7 +99,7 @@
 5. **🌐 RFC 8305 Happy Eyeballs & Multi-IP CDN Striping**
    Features a custom IPv4/IPv6 dual-stack connector that maintains a per-domain edge IP health pool, tracking handshake latency and failure cooldowns in real time. Concurrent tasks are spread across multiple fast edge nodes to easily bypass single-IP throttling.
 6. **🛰️ Direct Network Binding**
-   On Windows, sockets bind directly to the physical network adapter via Winsock `IP_UNICAST_IF`. When a Fake-IP (`198.18.0.0/15`) is detected, it resolves the real public IP directly over DNS—cleanly bypassing system proxies and TUN virtual adapters like Clash, Mihomo, and sing-box.
+   On Windows (via Winsock `IP_UNICAST_IF`) and macOS (via `IP_BOUND_IF`), sockets bind directly to the physical network adapter. When a Fake-IP (`198.18.0.0/15`) is detected, it resolves the real public IP directly over DNS—cleanly bypassing system proxies and TUN virtual adapters like Clash, Mihomo, and sing-box. On Linux, `SO_BINDTODEVICE` requires `root` privileges (`CAP_NET_RAW`), so physical NIC binding is not implemented and `Direct` mode disables the system proxy while silently falling back to a standard connection.
 7. **🌍 Open-Standard Mirror Discovery & Scheduling**
    Automatically parses RFC 6249 response headers and Metalink (`.meta4` / `.metalink`) sidecar files to discover mirrors. The manager dynamically picks the best source based on real-time speed and in-flight concurrency, putting failing or throttled mirrors on cooldown automatically.
 8. **🔐 Tamper-Proof Resume with HMAC-SHA256**
@@ -128,7 +128,7 @@
 
 * **.NET 11 SDK** (required if building from source)
 * **Supported Platforms:** **Windows** (x64), **macOS** (arm64 / x64), and **Linux** (x64 / arm64).
-  > *Note: Winsock `IP_UNICAST_IF` direct physical adapter binding is Windows-specific; core downloading features, cross-platform clipboard & folder picking, and the TrueColor TUI run across Windows, macOS, and Linux.*
+  > *Note: Direct physical adapter binding (`Direct` mode TUN bypass) supports Windows (`IP_UNICAST_IF`) and macOS (`IP_BOUND_IF`). On Linux, `SO_BINDTODEVICE` requires `root` privileges and is not currently implemented—`Direct` mode disables the system proxy and silently falls back to a standard connection. Core downloading features, cross-platform clipboard & folder picking, and the TrueColor TUI run across Windows, macOS, and Linux.*
 
 ### Option 1: Download Pre-built Binaries (Recommended)
 
@@ -159,7 +159,7 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 
 - **Live Download Telemetry & Parameters Guide:** Want to know what every metric, badge, and status indicator on the live download screen means (`CPU`/`Mem`/`GC`/`Alloc`/`DiskW`, `Thr(Act, Init)`, `SS`/`Probe`/`Lock`/`Throt`, `Steals`, `Hedge`, `Conn`, `RTT`, `Retry`, `ChanQ`, `SwarmShift™` strategy tags, and more)? Read the full reference in [Live Download Telemetry & Parameters Guide](doc/download-telemetry-guide.md) ([简体中文](doc/download-telemetry-guide.zh-CN.md)).
 - **Quick Start & CLI Options:** Launch `SuperDownload.ConsoleApp` directly to enter the interactive htop-style TUI, or pass `--help` to inspect supported command-line arguments.
-- **Configuration (`.jsonc`):** Tune **SwarmShift™** adaptive micro-chunk bounds (`512 KB – 64 MB`), download strategy presets, rate limits, direct network binding (Windows), and UI language (`English` / `简体中文` / `繁體中文`) via your local configuration file.
+- **Configuration (`.jsonc`):** Tune **SwarmShift™** adaptive micro-chunk bounds (`512 KB – 64 MB`), download strategy presets, rate limits, direct network binding (Windows / macOS), and UI language (`English` / `简体中文` / `繁體中文`) via your local configuration file.
 - **Architecture Deep Dive:** Detailed guides covering the **SwarmShift™** engine (`SuperDownload.Core` — AIMD concurrency control, RFC 8305 dual-stack connector, HMAC-SHA256 checkpoints, and RFC 6249 / Metalink mirror discovery) can be found in the `doc/` directory.
 - **Keyboard Shortcuts & Logs:** Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
 
