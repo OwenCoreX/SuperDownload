@@ -402,8 +402,8 @@ namespace SuperDownload.ConsoleApp.UI
                     "proxyMode", 2, SettingCategory.Network,
                     "Proxy Mode", "网络代理模式",
                     ["system", "direct", "custom"],
-                    "Proxy mode: \"system\" (OS default), \"direct\" (bypass proxy/TUN), or \"custom\".",
-                    "代理模式：\"system\"（跟随系统）、\"direct\"（强制直连）、\"custom\"（自定义代理）。",
+                    "Proxy mode: \"system\" (OS default), \"direct\" (bypass proxy/TUN on Win/macOS; standard fallback on Linux), or \"custom\".",
+                    "代理模式：\"system\"（跟随系统）、\"direct\"（强制直连，Win/macOS 绑定物理网卡绕过 TUN，Linux 静默降级）、\"custom\"（自定义代理）。",
                     s => s.Download.ProxyMode, (s, v) => s.Download.ProxyMode = v),
 
                 MakeNullableStringEntry(

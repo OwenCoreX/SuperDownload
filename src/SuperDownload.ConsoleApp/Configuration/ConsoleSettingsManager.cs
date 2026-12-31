@@ -353,8 +353,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("    // 自定义请求头中的 User-Agent 字符串。");
             sb.AppendLine($"    \"userAgent\": {SerializeString(d.UserAgent)},");
             sb.AppendLine();
-            sb.AppendLine("    // Proxy mode: \"system\" (use OS/Clash default proxy), \"direct\" (bypass Clash & TUN via physical NIC), or \"custom\" (use proxyUrl).");
-            sb.AppendLine("    // 代理模式：\"system\"（跟随系统代理）、\"direct\"（强制直连并绕过 Clash 与 TUN 虚拟网卡）、\"custom\"（使用下方 proxyUrl 自定义代理）。");
+            sb.AppendLine("    // Proxy mode: \"system\" (use OS/Clash default proxy), \"direct\" (bypass Clash & TUN via physical NIC on Windows/macOS; silent standard-connection fallback on Linux), or \"custom\" (use proxyUrl).");
+            sb.AppendLine("    // 代理模式：\"system\"（跟随系统代理）、\"direct\"（强制直连并在 Windows/macOS 绑定物理网卡绕过 Clash 与 TUN 虚拟网卡；Linux 静默降级为普通连接）、\"custom\"（使用下方 proxyUrl 自定义代理）。");
             sb.AppendLine($"    \"proxyMode\": {SerializeString(d.ProxyMode)},");
             sb.AppendLine();
             sb.AppendLine("    // Custom proxy URL when proxyMode is \"custom\" (e.g. \"http://127.0.0.1:7890\" or \"socks5://127.0.0.1:7891\"), or \"direct\" / null.");
