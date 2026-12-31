@@ -63,6 +63,7 @@ namespace SuperDownload.ConsoleApp.UI
         private readonly ConsoleStrings _strings;
         private readonly bool _isRedirected;
         private readonly bool _enableTaskbarProgress;
+        private readonly bool _enableTerminalTitle;
         private readonly SpeedChartRenderer _speedChart = new();
 
         private readonly object _dataLock = new();
@@ -86,6 +87,7 @@ namespace SuperDownload.ConsoleApp.UI
         private bool _detailTelemetryMode;
         private TaskbarProgressState _taskbarState = TaskbarProgressState.None;
         private double _taskbarPercent;
+        private string? _terminalTitle;
 
         // Inline speed limit prompt state (rendered on the bottom action bar without clearing the screen).
         private bool _speedLimitPromptActive;
@@ -119,13 +121,15 @@ namespace SuperDownload.ConsoleApp.UI
         public DownloadSessionScreen(
             ConsoleStrings strings,
             string telemetryMode = "detail",
-            bool enableTaskbarProgress = true)
+            bool enableTaskbarProgress = true,
+            bool enableTerminalTitle = true)
         {
             _strings = strings ?? throw new ArgumentNullException(nameof(strings));
             string normalizedTelemetry = Configuration.ConsoleAppSettings.NormalizeTelemetryMode(telemetryMode);
             _detailTelemetryMode = !string.Equals(normalizedTelemetry, "simple", StringComparison.OrdinalIgnoreCase);
             _isRedirected = Console.IsOutputRedirected;
             _enableTaskbarProgress = enableTaskbarProgress;
+            _enableTerminalTitle = enableTerminalTitle;
 
             _actions =
             [
@@ -469,6 +473,28 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        /// <summary>
+        /// Sets the terminal tab / window title (OSC 0). Emitted from the render thread to avoid interleaving with frames.
+        /// 设置终端标签页 / 窗口标题（OSC 0），由渲染线程统一输出以避免与画面交错。
+        /// </summary>
+        public void SetTerminalTitle(string title)
+        {
+            if (!_enableTerminalTitle || string.IsNullOrWhiteSpace(title))
+            {
+                return;
+            }
+
+            lock (_dataLock)
+            {
+                _terminalTitle = title;
+            }
+
+            if (!_isRedirected)
+            {
+                MarkDirty();
+            }
+        }
+
         public void UpdatePerformance(PerformanceSnapshot snapshot)
         {
             lock (_dataLock)
@@ -589,6 +615,20 @@ namespace SuperDownload.ConsoleApp.UI
                     }
 
                     TerminalTaskbarProgress.Update(tbState, tbPercent);
+                }
+
+                if (_enableTerminalTitle)
+                {
+                    string? termTitle;
+                    lock (_dataLock)
+                    {
+                        termTitle = _terminalTitle;
+                    }
+
+                    if (!string.IsNullOrEmpty(termTitle))
+                    {
+                        TerminalTitle.Set(termTitle);
+                    }
                 }
 
                 if (Volatile.Read(ref _inLogViewer) != 0)

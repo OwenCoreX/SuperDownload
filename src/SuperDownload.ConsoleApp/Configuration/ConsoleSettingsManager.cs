@@ -95,6 +95,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                 loaded.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(loaded.TelemetryMode);
                 loaded.TaskbarColor = UI.UIColors.NormalizeHexRgb(loaded.TaskbarColor);
                 UI.UIColors.ApplyTaskbarColor(loaded.TaskbarColor);
+                UI.TerminalTitle.SetEnabled(loaded.EnableTerminalTitle);
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -126,6 +127,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             settings.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(settings.TelemetryMode);
             settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
             UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
+            UI.TerminalTitle.SetEnabled(settings.EnableTerminalTitle);
 
             string targetPath = string.IsNullOrWhiteSpace(filePath)
                 ? GetConfigFilePath()
@@ -267,6 +269,10 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Whether to mirror download progress onto the OS taskbar icon / terminal tab via OSC 9;4 (default: true).");
             sb.AppendLine("  // 是否通过 OSC 9;4 转义序列将下载进度实时显示在系统任务栏图标 / 终端标签页上（默认 true）。");
             sb.AppendLine($"  \"enableTaskbarProgress\": {SerializeBool(settings.EnableTaskbarProgress)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Whether to dynamically update the terminal tab / window title with app view and live download status (default: true).");
+            sb.AppendLine("  // 是否根据当前界面与实时下载状态动态更新终端标签页 / 窗口标题（默认 true）。");
+            sb.AppendLine($"  \"enableTerminalTitle\": {SerializeBool(settings.EnableTerminalTitle)},");
             sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");

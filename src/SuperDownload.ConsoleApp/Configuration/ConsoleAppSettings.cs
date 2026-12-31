@@ -66,6 +66,12 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// </summary>
         public bool EnableTaskbarProgress { get; set; } = true;
 
+        /// <summary>
+        /// Whether to dynamically update the terminal tab / window title with current view and live download status (default true).
+        /// 是否根据当前界面与实时下载状态动态更新终端标签页 / 窗口标题（默认 true）。
+        /// </summary>
+        public bool EnableTerminalTitle { get; set; } = true;
+
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
@@ -90,6 +96,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             RedownloadConflict = RedownloadConflict,
             TaskbarColor = TaskbarColor,
             EnableTaskbarProgress = EnableTaskbarProgress,
+            EnableTerminalTitle = EnableTerminalTitle,
             Download = (Download ?? new DownloadSettings()).Clone(),
             Developer = (Developer ?? new DeveloperSettings()).Clone()
         };

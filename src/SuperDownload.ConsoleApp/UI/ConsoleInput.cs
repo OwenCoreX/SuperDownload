@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using SuperDownload.ConsoleApp.Persistence;
 
 namespace SuperDownload.ConsoleApp.UI
 {
@@ -247,10 +248,12 @@ namespace SuperDownload.ConsoleApp.UI
 
             if (isLeftPress)
             {
+                UiHintsStore.MarkMouseUsed();
                 MouseClicked?.Invoke(new ConsoleMouseClick(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, IsLeftButton: true));
             }
             else if (isRightPress)
             {
+                UiHintsStore.MarkMouseUsed();
                 var rightClick = new ConsoleMouseClick(mouse.dwMousePosition.X, mouse.dwMousePosition.Y, IsLeftButton: false);
                 MouseClicked?.Invoke(rightClick);
                 MouseRightClicked?.Invoke(rightClick);
@@ -345,10 +348,12 @@ namespace SuperDownload.ConsoleApp.UI
                     break;
 
                 case VtMouseEventKind.LeftClick:
+                    UiHintsStore.MarkMouseUsed();
                     MouseClicked?.Invoke(new ConsoleMouseClick(mouseEvt.X, mouseEvt.Y, IsLeftButton: true));
                     break;
 
                 case VtMouseEventKind.RightClick:
+                    UiHintsStore.MarkMouseUsed();
                     var rightClick = new ConsoleMouseClick(mouseEvt.X, mouseEvt.Y, IsLeftButton: false);
                     MouseClicked?.Invoke(rightClick);
                     MouseRightClicked?.Invoke(rightClick);

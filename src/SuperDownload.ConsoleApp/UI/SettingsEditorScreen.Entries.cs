@@ -190,6 +190,12 @@ namespace SuperDownload.ConsoleApp.UI
                     "是否通过 OSC 9;4 将下载进度同步显示到系统任务栏图标 / 终端标签页（默认 true）。",
                     s => s.EnableTaskbarProgress, (s, v) => s.EnableTaskbarProgress = v),
 
+                MakeBoolEntry(
+                    "enableTerminalTitle", 1,
+                    "Dynamically update the terminal tab / window title with current view and download progress (default: true).",
+                    "是否根据当前界面与实时下载进度动态更新终端标签页 / 窗口标题（默认 true）。",
+                    s => s.EnableTerminalTitle, (s, v) => s.EnableTerminalTitle = v),
+
                 // Nested download.* settings
                 new SettingEntry
                 {

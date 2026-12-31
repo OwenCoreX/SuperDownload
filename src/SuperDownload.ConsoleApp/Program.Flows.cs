@@ -94,6 +94,7 @@ public partial class Program
                 while (true)
                 {
                     ClearConsoleSafe();
+                    TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleProbing));
                     WriteProbingNotice(currentUrl, strings);
 
                     probe = await ProbeUrlAsync(currentUrl, effectiveSettings);
@@ -109,6 +110,7 @@ public partial class Program
                         ? probe.FileName
                         : DeriveUrlLabel(currentUrl);
 
+                    TerminalTitle.Set(TerminalTitle.FormatDownloadStateTitle(strings.TabTitleConfirm, initialFileName));
                     ConfirmResult confirmResult = ConfirmScreen.Show(
                         probe: probe,
                         saveDirectory: saveDirectory,
@@ -259,6 +261,7 @@ public partial class Program
             while (true)
             {
                 ClearConsoleSafe();
+                TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleProbing));
                 WriteProbingNotice(info.Url, strings);
 
                 HttpHeadRequestItem liveProbe = await ProbeUrlAsync(info.Url, effectiveSettings);
@@ -279,6 +282,7 @@ public partial class Program
                     ? info.ChunkCount
                     : EstimateChunkCount(resumeProbe, effectiveSettings);
 
+                TerminalTitle.Set(TerminalTitle.FormatDownloadStateTitle(strings.TabTitleConfirm, info.FileName));
                 ConfirmResult confirm = ConfirmScreen.Show(
                     probe: resumeProbe,
                     saveDirectory: saveDirectory,

@@ -36,7 +36,11 @@ public partial class Program
         bool saveLogEnabled = !string.Equals(settings.SaveDownloadLog?.Trim(), "never", StringComparison.OrdinalIgnoreCase);
 
         using var fileLogger = DownloadFileLogger.Create(initialLogName, saveLogEnabled);
-        using var screen = new DownloadSessionScreen(strings, settings.TelemetryMode, settings.EnableTaskbarProgress);
+        using var screen = new DownloadSessionScreen(
+            strings,
+            settings.TelemetryMode,
+            settings.EnableTaskbarProgress,
+            settings.EnableTerminalTitle);
         using var loggerFactory = new ConsoleUILoggerFactory(
             screen,
             coreMinLevel: LogLevel.Warning,
@@ -314,23 +318,40 @@ public partial class Program
                 transferStopwatch.Stop();
             }
 
-            // Mirror state onto the OS taskbar icon via OSC 9;4.
-            // 通过 OSC 9;4 将状态同步到系统任务栏图标。
+            // Mirror state onto the OS taskbar icon via OSC 9;4 and update terminal tab title via OSC 0.
+            // 通过 OSC 9;4 将状态同步到系统任务栏图标，并通过 OSC 0 动态更新终端标签页标题。
             double taskbarPct = Volatile.Read(ref lastProgressPercent);
+            string titleFileName = task.FileName ?? Path.GetFileName(task.DestinationPath);
             switch (stateEvent.NewState)
             {
                 case DownloadState.Preparing:
                     screen.SetTaskbarProgress(TaskbarProgressState.Indeterminate, 0);
+                    screen.SetTerminalTitle(TerminalTitle.FormatDownloadStateTitle(strings.TabTitlePreparing, titleFileName));
                     break;
                 case DownloadState.Downloading:
                     screen.SetTaskbarProgress(TaskbarProgressState.Normal, taskbarPct);
+                    screen.SetTerminalTitle(TerminalTitle.FormatDownloadProgressTitle(
+                        taskbarPct,
+                        task.ContentLength ?? 0,
+                        0,
+                        titleFileName,
+                        isPaused: false,
+                        strings.TabTitlePaused));
                     break;
                 case DownloadState.Pausing:
                 case DownloadState.Paused:
                     screen.SetTaskbarProgress(TaskbarProgressState.Paused, taskbarPct);
+                    screen.SetTerminalTitle(TerminalTitle.FormatDownloadProgressTitle(
+                        taskbarPct,
+                        task.ContentLength ?? 0,
+                        0,
+                        titleFileName,
+                        isPaused: true,
+                        strings.TabTitlePaused));
                     break;
                 case DownloadState.Failed:
                     screen.SetTaskbarProgress(TaskbarProgressState.Error, Math.Max(taskbarPct, 100));
+                    screen.SetTerminalTitle(TerminalTitle.FormatDownloadStateTitle(strings.TabTitleFailed, titleFileName));
                     break;
             }
 
@@ -425,13 +446,21 @@ public partial class Program
                 etaStr,
                 strings);
             screen.SetProgressBar(report.ProgressPercentage, buckets, transferStatsSegments);
+            bool isPausedState = downloadService.State is DownloadState.Paused or DownloadState.Pausing;
             screen.SetTaskbarProgress(
                 report.TotalBytes <= 0
                     ? TaskbarProgressState.Indeterminate
-                    : downloadService.State is DownloadState.Paused or DownloadState.Pausing
+                    : isPausedState
                         ? TaskbarProgressState.Paused
                         : TaskbarProgressState.Normal,
                 report.ProgressPercentage);
+            screen.SetTerminalTitle(TerminalTitle.FormatDownloadProgressTitle(
+                report.ProgressPercentage,
+                report.TotalBytes,
+                report.BytesPerSecond,
+                task.FileName ?? Path.GetFileName(task.DestinationPath),
+                isPausedState,
+                strings.TabTitlePaused));
 
             RefreshStatusBar();
         };
@@ -658,8 +687,10 @@ public partial class Program
                     RefreshStatusBar();
 
                     string algoSummary = string.Join(", ", algorithms);
+                    string hashTitleFileName = task.FileName ?? Path.GetFileName(task.DestinationPath);
                     IReadOnlyList<ColoredSegment> hashStatsSegments = BuildHashingStatsSegments(algoSummary, strings);
                     screen.SetProgressBar(0.0, null, hashStatsSegments);
+                    screen.SetTerminalTitle(TerminalTitle.FormatDownloadStateTitle(strings.TabTitleHashing, hashTitleFileName, 0));
 
                     hashStopwatch.Start();
                     var hashProgress = new Progress<double>(pct =>
@@ -667,6 +698,7 @@ public partial class Program
                         double percent = Math.Clamp(pct * 100.0, 0.0, 100.0);
                         screen.SetProgressBar(percent, null, hashStatsSegments);
                         screen.SetTaskbarProgress(TaskbarProgressState.Normal, percent);
+                        screen.SetTerminalTitle(TerminalTitle.FormatDownloadStateTitle(strings.TabTitleHashing, hashTitleFileName, percent));
                     });
 
                     hashResults = await downloadService.ComputeHashesAsync(
@@ -867,6 +899,10 @@ public partial class Program
 
         // Interactive SummaryScreen action loop.
         // 交互式下载完成总结界面操作循环。
+        string summaryTitleFileName = task.FileName ?? Path.GetFileName(fullFilePath);
+        TerminalTitle.Set(TerminalTitle.FormatDownloadStateTitle(
+            isFailure ? strings.TabTitleFailed : strings.TabTitleDone,
+            summaryTitleFileName));
         while (true)
         {
             SummaryAction action = SummaryScreen.Show(summaryData, settings, strings);

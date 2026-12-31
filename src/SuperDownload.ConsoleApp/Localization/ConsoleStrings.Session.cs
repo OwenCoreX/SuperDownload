@@ -98,6 +98,18 @@ namespace SuperDownload.ConsoleApp.Localization
             "限速 (如 10M, 500K, 100Mbps, 0=不限): ",
             "限速 (如 10M, 500K, 100Mbps, 0=不限): ");
 
+        // Dynamic Terminal Tab Title / 动态终端标签页标题
+        public string TabTitleSettings => T("Settings", "设置", "設定");
+        public string TabTitleHistory => T("History", "历史记录", "歷史記錄");
+        public string TabTitleAbout => T("About", "关于", "關於");
+        public string TabTitleProbing => T("Probing...", "探测中...", "探測中...");
+        public string TabTitleConfirm => T("Confirm", "确认", "確認");
+        public string TabTitlePreparing => T("Preparing", "准备中", "準備中");
+        public string TabTitlePaused => T("Paused", "已暂停", "已暫停");
+        public string TabTitleHashing => T("Hashing", "校验中", "校驗中");
+        public string TabTitleDone => T("Done", "已完成", "已完成");
+        public string TabTitleFailed => T("Failed", "失败", "失敗");
+
         public string SpeedLimitInvalidInput(string reason) => T(
             $"Invalid limit: {reason}",
             $"无效限速: {reason}",
