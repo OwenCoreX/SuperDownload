@@ -93,6 +93,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                     loaded.ServerHashVerifyMode = "always";
                 }
                 loaded.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(loaded.TelemetryMode);
+                loaded.UpdateChannel = ConsoleAppSettings.NormalizeUpdateChannel(loaded.UpdateChannel);
                 loaded.TaskbarColor = UI.UIColors.NormalizeHexRgb(loaded.TaskbarColor);
                 UI.UIColors.ApplyTaskbarColor(loaded.TaskbarColor);
                 UI.TerminalTitle.SetEnabled(loaded.EnableTerminalTitle);
@@ -125,6 +126,7 @@ namespace SuperDownload.ConsoleApp.Configuration
                 settings.ServerHashVerifyMode = "always";
             }
             settings.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(settings.TelemetryMode);
+            settings.UpdateChannel = ConsoleAppSettings.NormalizeUpdateChannel(settings.UpdateChannel);
             settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
             UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
             UI.TerminalTitle.SetEnabled(settings.EnableTerminalTitle);
@@ -273,6 +275,14 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Whether to dynamically update the terminal tab / window title with app view and live download status (default: true).");
             sb.AppendLine("  // 是否根据当前界面与实时下载状态动态更新终端标签页 / 窗口标题（默认 true）。");
             sb.AppendLine($"  \"enableTerminalTitle\": {SerializeBool(settings.EnableTerminalTitle)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Whether to silently check for application updates in the background on interactive startup (default: true).");
+            sb.AppendLine("  // 是否在交互模式启动时于后台静默检查应用更新（默认 true）。");
+            sb.AppendLine($"  \"checkForUpdatesOnStartup\": {SerializeBool(settings.CheckForUpdatesOnStartup)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Preferred update channel. Supported values: \"stable\" (default), \"prerelease\".");
+            sb.AppendLine("  // 应用更新通道偏好。可选值：\"stable\"（默认，稳定版）、\"prerelease\"（包含预发布版）。");
+            sb.AppendLine($"  \"updateChannel\": {SerializeString(ConsoleAppSettings.NormalizeUpdateChannel(settings.UpdateChannel))},");
             sb.AppendLine();
             sb.AppendLine("  // Download engine options mapped to DownloadOption.");
             sb.AppendLine("  // 映射到 DownloadOption 的下载引擎选项。");

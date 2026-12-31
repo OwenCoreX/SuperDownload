@@ -72,6 +72,18 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// </summary>
         public bool EnableTerminalTitle { get; set; } = true;
 
+        /// <summary>
+        /// Whether to silently check for application updates in the background on interactive startup (default true).
+        /// 是否在交互模式启动时于后台静默检查应用更新（默认 true）。
+        /// </summary>
+        public bool CheckForUpdatesOnStartup { get; set; } = true;
+
+        /// <summary>
+        /// Preferred update channel: "stable" (default) or "prerelease".
+        /// 更新通道偏好："stable"（稳定版，默认）或 "prerelease"（含预发布版）。
+        /// </summary>
+        public string UpdateChannel { get; set; } = "stable";
+
         public DownloadSettings Download { get; set; } = new();
 
         /// <summary>
@@ -97,6 +109,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             TaskbarColor = TaskbarColor,
             EnableTaskbarProgress = EnableTaskbarProgress,
             EnableTerminalTitle = EnableTerminalTitle,
+            CheckForUpdatesOnStartup = CheckForUpdatesOnStartup,
+            UpdateChannel = NormalizeUpdateChannel(UpdateChannel),
             Download = (Download ?? new DownloadSettings()).Clone(),
             Developer = (Developer ?? new DeveloperSettings()).Clone()
         };
@@ -226,6 +240,12 @@ namespace SuperDownload.ConsoleApp.Configuration
             _ => "detail"
         };
 
+        public static string NormalizeUpdateChannel(string? rawChannel) => rawChannel?.Trim().ToLowerInvariant() switch
+        {
+            "prerelease" or "pre-release" or "pre" => "prerelease",
+            _ => "stable"
+        };
+
         public static DownloadStrategy ParseStrategy(string? rawStrategy) => rawStrategy?.Trim().ToLowerInvariant() switch
         {
             "auto" => DownloadStrategy.Auto,
@@ -286,6 +306,9 @@ namespace SuperDownload.ConsoleApp.Configuration
                 _ => isZhCn ? "System（跟随系统代理）" : "System (OS Default Proxy)"
             };
         }
+
+        internal static (ProxyMode Mode, IWebProxy? Proxy, string? DisplayUrl) ResolveProxySettings(DownloadSettings d)
+            => ResolveProxy(d);
 
         private static (ProxyMode Mode, IWebProxy? Proxy, string? DisplayUrl) ResolveProxy(DownloadSettings d)
         {
