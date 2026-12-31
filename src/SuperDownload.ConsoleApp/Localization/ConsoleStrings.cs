@@ -138,15 +138,36 @@ namespace SuperDownload.ConsoleApp.Localization
             "[校验失败/已篡改]",
             "[校驗失敗/已竄改]");
 
-        public string DownloadCenterPrompt => T(
-            "Enter task (http/https URL, exit to quit):",
-            "请输入任务 (http/https 链接, exit 退出):",
-            "請輸入任務 (http/https 連結, exit 離開):");
+        public string DownloadCenterPromptPrefix => T(
+            "Type, paste, or ",
+            "请键入、粘贴，或",
+            "請鍵入、貼上，或");
 
-        public string DownloadCenterPromptWithResumable => T(
-            "Enter task (http/https URL, index e.g. 1 or 1,2, 'all' to resume all, 'exit' to quit):",
-            "请输入任务 (http/https 链接、编号如 1 或 1,2、all 全部续传、exit 退出):",
-            "請輸入任務 (http/https 連結、編號如 1 或 1,2、all 全部續傳、exit 離開):");
+        public string DownloadCenterPromptRightClickHighlight => T(
+            "right-click to paste",
+            "使用右键粘贴",
+            "使用右鍵貼上");
+
+        public string DownloadCenterPromptSuffix => T(
+            " a downloadable URL (http/https URL, exit to quit):",
+            "可下载的URL (http/https 链接, exit 退出):",
+            "可下載的URL (http/https 連結, exit 離開):");
+
+        public string DownloadCenterPromptSuffixWithResumable => T(
+            " a downloadable URL (index e.g. 1 or 1,2, 'all' to resume all, 'exit' to quit):",
+            "可下载的URL (编号如 1 或 1,2、all 全部续传、exit 退出):",
+            "可下載的URL (編號如 1 或 1,2、all 全部續傳、exit 離開):");
+
+        public string DownloadCenterPrompt =>
+            $"{DownloadCenterPromptPrefix}{DownloadCenterPromptRightClickHighlight}{DownloadCenterPromptSuffix}";
+
+        public string DownloadCenterPromptWithResumable =>
+            $"{DownloadCenterPromptPrefix}{DownloadCenterPromptRightClickHighlight}{DownloadCenterPromptSuffixWithResumable}";
+
+        public string StartupClipboardProbingPrompt => T(
+            "Probing this URL...",
+            "正在探测此URL...",
+            "正在探測此URL...");
 
         public string TaskBarOpenSettingsLabel => T(
             "Settings(.jsonc)",
@@ -167,6 +188,16 @@ namespace SuperDownload.ConsoleApp.Localization
             "Quit",
             "退出",
             "離開");
+
+        public string TaskBarClearLabel => T(
+            "Clear",
+            "清空",
+            "清空");
+
+        public string StartupClipboardPrivacyNotice => T(
+            "Privacy & Security: We just read your clipboard once to detect whether the copied content is a target download URL.",
+            "隐私与安全性: 我们刚才读取了一次剪切板，以用于探测复制的内容是否为目标下载任务的 URL。",
+            "隱私與安全性: 我們剛才讀取了一次剪貼簿，以用於探測複製的內容是否為目標下載任務的 URL。");
 
         public string SettingsFileOpenedNotice(string path) => T(
             $"[Settings] Opened configuration file: {path}",

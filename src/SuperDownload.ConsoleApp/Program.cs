@@ -82,6 +82,28 @@ public partial class Program
 
         bool isInteractive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
 
+        // Startup one-time clipboard URL detection (interactive mode only).
+        // 启动时执行一次剪贴板读取，若为 HTTP/HTTPS 链接则发送轻量 HEAD 请求探测是否可下载（仅交互模式）。
+        bool showStartupClipboardPrivacyNotice = false;
+        CancellationTokenSource? startupClipboardProbeCts = null;
+        Task<string?>? startupPrefillUrlTask = null;
+
+        if (isInteractive)
+        {
+            string? startupClipboardText = ClipboardHelper.TryGetText();
+            showStartupClipboardPrivacyNotice = true;
+
+            if (ClipboardUrlProber.TryExtractSingleHttpUrl(startupClipboardText, out string candidateUrl))
+            {
+                startupClipboardProbeCts = new CancellationTokenSource();
+                DownloadOption probeOption = configResult.Settings.ToDownloadOption();
+                startupPrefillUrlTask = ProbeDownloadableClipboardUrlAsync(
+                    candidateUrl,
+                    probeOption,
+                    startupClipboardProbeCts.Token);
+            }
+        }
+
         // Interactive Download Center loop.
         // 无参数启动时进入交互式主循环。
         string? statusNotice = null;
@@ -97,6 +119,14 @@ public partial class Program
             string? currentStatusNotice = statusNotice;
             statusNotice = null;
 
+            string? currentFooterNotice = showStartupClipboardPrivacyNotice
+                ? strings.StartupClipboardPrivacyNotice
+                : null;
+            showStartupClipboardPrivacyNotice = false;
+
+            Task<string?>? currentPrefillUrlTask = startupPrefillUrlTask;
+            startupPrefillUrlTask = null;
+
             var taskBar = new DownloadCenterTaskBar(
                 new HtopTaskBarItem("F2", strings.TaskBarOpenSettingsLabel, DownloadCenterAction.OpenSettings),
                 new HtopTaskBarItem("F3", strings.TaskBarEditSettingsLabel, DownloadCenterAction.EditSettings),
@@ -104,7 +134,8 @@ public partial class Program
                 new HtopTaskBarItem("F5", strings.TaskBarHistoryLabel, DownloadCenterAction.OpenHistory),
                 new HtopTaskBarItem("Ctrl+V", strings.TaskBarPasteLabel, DownloadCenterAction.Paste),
                 new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit),
-                new HtopTaskBarItem("Alt+A", strings.TaskBarAboutLabel, DownloadCenterAction.OpenAbout));
+                new HtopTaskBarItem("Alt+A", strings.TaskBarAboutLabel, DownloadCenterAction.OpenAbout),
+                new HtopTaskBarItem("Esc", strings.TaskBarClearLabel, DownloadCenterAction.ClearInput));
 
             Action renderHomeHeader = () =>
             {
@@ -119,14 +150,27 @@ public partial class Program
                     Console.WriteLine();
                 }
 
-                Console.WriteLine(incompleteTasks.Count > 0
-                    ? strings.DownloadCenterPromptWithResumable
-                    : strings.DownloadCenterPrompt);
+                WriteDownloadCenterPrompt(incompleteTasks.Count > 0, strings, taskBar.IsVtEnabled);
 
                 WriteTaskPrompt(taskBar.IsVtEnabled);
             };
 
-            DownloadCenterPromptResult promptResult = taskBar.ReadPrompt(renderHomeHeader);
+            string? currentProbingStatusText = currentPrefillUrlTask != null
+                ? strings.StartupClipboardProbingPrompt
+                : null;
+
+            DownloadCenterPromptResult promptResult = taskBar.ReadPrompt(
+                renderHomeHeader,
+                currentFooterNotice,
+                currentPrefillUrlTask,
+                currentProbingStatusText);
+
+            if (startupClipboardProbeCts != null)
+            {
+                try { startupClipboardProbeCts.Cancel(); } catch { }
+                startupClipboardProbeCts.Dispose();
+                startupClipboardProbeCts = null;
+            }
             if (promptResult.Action == DownloadCenterAction.Quit)
             {
                 break;
@@ -295,6 +339,25 @@ public partial class Program
 
             Console.WriteLine(strings.InvalidTaskInputNotice);
             WaitAnyKeyAndClear(strings);
+        }
+    }
+
+    private static async Task<string?> ProbeDownloadableClipboardUrlAsync(
+        string candidateUrl,
+        DownloadOption option,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            bool downloadable = await ClipboardUrlProber.IsDownloadableAsync(
+                candidateUrl,
+                option,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return downloadable ? candidateUrl : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 

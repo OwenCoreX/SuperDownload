@@ -51,6 +51,7 @@ namespace SuperDownload.ConsoleApp.UI
         public static readonly Rgb Gray = new(156, 163, 175);
         public static readonly Rgb DarkGray = new(107, 114, 128);
         public static readonly Rgb StatusBarBg = new(22, 163, 74);
+        public static readonly Rgb DarkSlateBlueBg = new(31, 41, 55);
 
         public static bool TryParseHexRgb(string? hex, out Rgb rgb)
         {

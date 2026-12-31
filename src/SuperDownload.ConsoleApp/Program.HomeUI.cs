@@ -332,6 +332,42 @@ public partial class Program
         }
     }
 
+    private static void WriteDownloadCenterPrompt(bool hasResumableTasks, ConsoleStrings strings, bool vtEnabled)
+    {
+        string prefix = strings.DownloadCenterPromptPrefix;
+        string highlight = strings.DownloadCenterPromptRightClickHighlight;
+        string suffix = hasResumableTasks
+            ? strings.DownloadCenterPromptSuffixWithResumable
+            : strings.DownloadCenterPromptSuffix;
+
+        if (Console.IsOutputRedirected || BannerGradientRenderer.IsNoColorOrDumbTerminal())
+        {
+            Console.WriteLine($"{prefix}{highlight}{suffix}");
+            return;
+        }
+
+        if (vtEnabled)
+        {
+            Rgb green = UIColors.BrightGreen;
+            Console.WriteLine($"{prefix}\x1b[1;38;2;{green.R};{green.G};{green.B}m{highlight}\x1b[0m{suffix}");
+            return;
+        }
+
+        var origFg = Console.ForegroundColor;
+        try
+        {
+            Console.Write(prefix);
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.Write(highlight);
+            Console.ForegroundColor = origFg;
+            Console.WriteLine(suffix);
+        }
+        finally
+        {
+            Console.ForegroundColor = origFg;
+        }
+    }
+
     private static void WriteTaskPrompt(bool vtEnabled)
     {
         if (Console.IsOutputRedirected || BannerGradientRenderer.IsNoColorOrDumbTerminal())

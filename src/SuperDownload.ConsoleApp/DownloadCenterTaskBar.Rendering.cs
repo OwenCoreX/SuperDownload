@@ -17,7 +17,8 @@ namespace SuperDownload.ConsoleApp
             ref int inputStartRow,
             List<char> buffer,
             int cursorIndex,
-            ref int previousRenderedRowCount)
+            ref int previousRenderedRowCount,
+            string? activeProbingText = null)
         {
             try { Console.CursorVisible = false; } catch { }
 
@@ -70,10 +71,13 @@ namespace SuperDownload.ConsoleApp
             }
 
             int windowWidth = SafeWindowWidth();
+            bool showingProbing = !string.IsNullOrEmpty(activeProbingText);
+            List<char> displayBuffer = showingProbing ? new List<char>(activeProbingText!) : buffer;
+            int displayCursor = showingProbing ? displayBuffer.Count : cursorIndex;
             List<string> wrappedLines = BuildWrappedInputLines(
                 inputStartCol,
-                buffer,
-                cursorIndex,
+                displayBuffer,
+                displayCursor,
                 windowWidth,
                 out int cursorRowOffset,
                 out _);
@@ -81,7 +85,14 @@ namespace SuperDownload.ConsoleApp
 
             EnsureRoomAboveBottomBar(ref inputStartRow, requiredRows);
             RenderTaskBar();
-            RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+            if (showingProbing)
+            {
+                RedrawProbingStatus(ref inputStartRow, inputStartCol, activeProbingText!, ref previousRenderedRowCount);
+            }
+            else
+            {
+                RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+            }
         }
 
         private bool CheckWindowResize(
@@ -90,7 +101,8 @@ namespace SuperDownload.ConsoleApp
             ref int inputStartRow,
             List<char> buffer,
             int cursorIndex,
-            ref int previousRenderedRowCount)
+            ref int previousRenderedRowCount,
+            string? activeProbingText = null)
         {
             int curW = SafeWindowWidth();
             int curH = SafeWindowHeight();
@@ -105,8 +117,88 @@ namespace SuperDownload.ConsoleApp
                 ref inputStartRow,
                 buffer,
                 cursorIndex,
-                ref previousRenderedRowCount);
+                ref previousRenderedRowCount,
+                activeProbingText);
             return true;
+        }
+
+        private void RedrawProbingStatus(
+            ref int inputStartRow,
+            int inputStartCol,
+            string probingText,
+            ref int previousRenderedRowCount)
+        {
+            var probingChars = new List<char>(probingText);
+            int windowWidth = SafeWindowWidth();
+            List<string> lines = BuildWrappedInputLines(
+                inputStartCol,
+                probingChars,
+                probingChars.Count,
+                windowWidth,
+                out _,
+                out _);
+
+            int totalRows = Math.Max(1, lines.Count);
+            int viewportTop = GetViewportTopRow();
+            int barRows = GetCurrentBarRowCount();
+            int barTopRow = Math.Max(viewportTop, GetBottomRow() - barRows + 1);
+
+            bool scrolled = inputStartRow + totalRows - 1 >= barTopRow;
+            if (scrolled)
+            {
+                EnsureRoomAboveBottomBar(ref inputStartRow, totalRows);
+                barTopRow = Math.Max(viewportTop, GetBottomRow() - GetCurrentBarRowCount() + 1);
+            }
+
+            int rowsToUpdate = Math.Max(totalRows, previousRenderedRowCount);
+
+            try
+            {
+                Console.CursorVisible = false;
+                Rgb cyan = UIColors.Cyan;
+
+                for (int r = 0; r < rowsToUpdate; r++)
+                {
+                    int targetRow = inputStartRow + r;
+                    if (targetRow < viewportTop || targetRow >= barTopRow)
+                    {
+                        break;
+                    }
+
+                    int startCol = r == 0 ? Math.Clamp(inputStartCol, 0, Math.Max(0, windowWidth - 1)) : 0;
+                    string lineText = r < lines.Count ? lines[r] : string.Empty;
+
+                    if (_vtEnabled)
+                    {
+                        Console.Write($"\x1b[{targetRow + 1};{startCol + 1}H\x1b[0;38;2;{cyan.R};{cyan.G};{cyan.B}m{lineText}\x1b[0m\x1b[K");
+                    }
+                    else
+                    {
+                        int maxBufCol = Math.Max(0, Console.BufferWidth - 1);
+                        int maxBufRow = Math.Max(0, Console.BufferHeight - 1);
+                        int safeCol = Math.Clamp(startCol, 0, maxBufCol);
+                        int safeRow = Math.Clamp(targetRow, 0, maxBufRow);
+                        int available = Math.Max(0, windowWidth - 1 - safeCol);
+                        string fitted = TextWidth.Fit(lineText, available, padRight: true);
+                        Console.SetCursorPosition(safeCol, safeRow);
+                        var prevFg = Console.ForegroundColor;
+                        Console.ForegroundColor = ConsoleColor.Cyan;
+                        Console.Write(fitted);
+                        Console.ForegroundColor = prevFg;
+                    }
+                }
+
+                previousRenderedRowCount = totalRows;
+
+                if (scrolled)
+                {
+                    RenderTaskBar();
+                }
+            }
+            catch
+            {
+                // Ignore transient console bounds errors.
+            }
         }
 
         private void EnsureRoomAboveBottomBar(ref int inputStartRow, int requiredRows)
@@ -335,23 +427,54 @@ namespace SuperDownload.ConsoleApp
             try { Console.CursorVisible = true; } catch { }
         }
 
+        private void SyncClearButtonVisibility(int bufferCount)
+        {
+            bool hasContent = bufferCount > 0;
+            if (_hasInputContent != hasContent)
+            {
+                _hasInputContent = hasContent;
+                RenderTaskBar();
+            }
+        }
+
         private HtopItem[] BuildHtopItems()
         {
-            if (_items.Length == 0)
+            return BuildHtopItems(_items, _hasInputContent);
+        }
+
+        internal static HtopItem[] BuildHtopItems(HtopTaskBarItem[] items, bool hasInputContent)
+        {
+            if (items == null || items.Length == 0)
             {
                 return Array.Empty<HtopItem>();
             }
 
-            var result = new HtopItem[_items.Length];
-            for (int i = 0; i < _items.Length; i++)
+            var result = new List<HtopItem>(items.Length);
+            for (int i = 0; i < items.Length; i++)
             {
-                result[i] = new HtopItem(
-                    _items[i].KeyLabel,
-                    _items[i].TextLabel,
-                    i.ToString(CultureInfo.InvariantCulture));
+                if (items[i].Action == DownloadCenterAction.ClearInput && !hasInputContent)
+                {
+                    continue;
+                }
+
+                result.Add(new HtopItem(
+                    items[i].KeyLabel,
+                    items[i].TextLabel,
+                    i.ToString(CultureInfo.InvariantCulture)));
             }
 
-            return result;
+            return result.ToArray();
+        }
+
+        internal static IReadOnlyList<string> BuildFooterNoticeLines(string? footerNotice, int barWidth)
+        {
+            if (string.IsNullOrWhiteSpace(footerNotice) || barWidth <= 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            int contentWidth = barWidth > 2 ? barWidth - 2 : barWidth;
+            return TextWidth.Wrap(footerNotice.Trim(), contentWidth);
         }
 
         private int GetCurrentBarRowCount()
@@ -362,8 +485,9 @@ namespace SuperDownload.ConsoleApp
             }
 
             int barWidth = GetBarWidth();
+            int noticeRows = BuildFooterNoticeLines(_footerNotice, barWidth).Count;
             var rows = HtopBar.Layout(BuildHtopItems(), barWidth, out _);
-            return Math.Max(1, rows.Count);
+            return noticeRows + Math.Max(1, rows.Count);
         }
 
         private void RenderTaskBar()
@@ -375,20 +499,24 @@ namespace SuperDownload.ConsoleApp
             int bottomRow = GetBottomRow();
             int barWidth = GetBarWidth();
 
+            IReadOnlyList<string> noticeLines = BuildFooterNoticeLines(_footerNotice, barWidth);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.Layout(
                 BuildHtopItems(),
                 barWidth,
                 out IReadOnlyList<HtopHitbox> layoutHitboxes);
 
-            int rowCount = Math.Max(1, rows.Count);
-            int barStartRow = Math.Max(viewportTop, bottomRow - rowCount + 1);
+            int noticeRowCount = noticeLines.Count;
+            int htopRowCount = Math.Max(1, rows.Count);
+            int totalRowCount = noticeRowCount + htopRowCount;
+            int regionStartRow = Math.Max(viewportTop, bottomRow - totalRowCount + 1);
+            int htopStartRow = regionStartRow + noticeRowCount;
 
             // Clear any previously occupied rows that are outside the new bar region.
             if (_lastBarStartRow >= 0 && _lastBarRowCount > 0)
             {
                 for (int r = _lastBarStartRow; r < _lastBarStartRow + _lastBarRowCount; r++)
                 {
-                    if (r < barStartRow || r >= barStartRow + rowCount)
+                    if (r < regionStartRow || r >= regionStartRow + totalRowCount)
                     {
                         AnsiWriter.ClearRow(r, barWidth);
                     }
@@ -400,9 +528,33 @@ namespace SuperDownload.ConsoleApp
             try
             {
                 int maxRowExclusive = _vtEnabled ? SafeWindowHeight() : Console.BufferHeight;
+                for (int i = 0; i < noticeRowCount; i++)
+                {
+                    int targetRow = regionStartRow + i;
+                    if (targetRow >= maxRowExclusive)
+                    {
+                        break;
+                    }
+
+                    string noticeText = TextWidth.Fit($" {noticeLines[i]}", barWidth, padRight: true);
+                    AnsiWriter.WriteAt(
+                        0,
+                        targetRow,
+                        [new ColoredSegment(
+                            noticeText,
+                            Fg: UIColors.White,
+                            Bg: UIColors.DarkSlateBlueBg,
+                            Bold: false,
+                            FallbackFg: ConsoleColor.White,
+                            FallbackBg: ConsoleColor.DarkBlue)],
+                        barWidth,
+                        padRight: true,
+                        padBg: UIColors.DarkSlateBlueBg);
+                }
+
                 for (int i = 0; i < rows.Count; i++)
                 {
-                    int targetRow = barStartRow + i;
+                    int targetRow = htopStartRow + i;
                     if (targetRow >= maxRowExclusive)
                     {
                         break;
@@ -411,9 +563,9 @@ namespace SuperDownload.ConsoleApp
                     AnsiWriter.WriteAt(0, targetRow, rows[i], barWidth, padRight: true);
                 }
 
-                if (rows.Count == 0)
+                if (rows.Count == 0 && htopStartRow < maxRowExclusive)
                 {
-                    AnsiWriter.ClearRow(barStartRow, barWidth);
+                    AnsiWriter.ClearRow(htopStartRow, barWidth);
                 }
 
                 for (int i = 0; i < layoutHitboxes.Count; i++)
@@ -423,15 +575,15 @@ namespace SuperDownload.ConsoleApp
                         index >= 0 && index < _items.Length)
                     {
                         _hitboxes.Add(new Hitbox(
-                            barStartRow + box.RowOffset,
+                            htopStartRow + box.RowOffset,
                             box.StartCol,
                             box.EndColExclusive,
                             _items[index].Action));
                     }
                 }
 
-                _lastBarStartRow = barStartRow;
-                _lastBarRowCount = rowCount;
+                _lastBarStartRow = regionStartRow;
+                _lastBarRowCount = totalRowCount;
             }
             catch
             {

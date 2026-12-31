@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
+using System.Threading.Tasks;
 using SuperDownload.ConsoleApp.UI;
 
 namespace SuperDownload.ConsoleApp
@@ -22,7 +23,8 @@ namespace SuperDownload.ConsoleApp
         EditSettings = 5,
         Paste = 6,
         OpenHistory = 7,
-        OpenAbout = 8
+        OpenAbout = 8,
+        ClearInput = 9
     }
 
     /// <summary>
@@ -100,6 +102,8 @@ namespace SuperDownload.ConsoleApp
         private int _lastBarRowCount;
         private int _lastWindowWidth = -1;
         private int _lastWindowHeight = -1;
+        private string? _footerNotice;
+        private bool _hasInputContent;
 
         public bool IsVtEnabled => _vtEnabled;
 
@@ -113,7 +117,11 @@ namespace SuperDownload.ConsoleApp
         /// Displays the htop-style bottom taskbar and waits for either a submitted line, hotkey, or taskbar mouse click.
         /// 显示 htop 风格底部任务栏，并等待用户提交输入、按下快捷键或点击任务栏按钮。
         /// </summary>
-        public DownloadCenterPromptResult ReadPrompt(Action? renderHeader = null)
+        public DownloadCenterPromptResult ReadPrompt(
+            Action? renderHeader = null,
+            string? footerNotice = null,
+            Task<string?>? prefillUrlTask = null,
+            string? probingStatusText = null)
         {
             if (Console.IsInputRedirected || Console.IsOutputRedirected)
             {
@@ -124,22 +132,34 @@ namespace SuperDownload.ConsoleApp
                     : new DownloadCenterPromptResult(DownloadCenterAction.SubmitInput, line);
             }
 
-            if (OperatingSystem.IsWindows())
+            _footerNotice = footerNotice;
+            try
             {
-                return ReadPromptWindows(renderHeader);
-            }
+                if (OperatingSystem.IsWindows())
+                {
+                    return ReadPromptWindows(renderHeader, prefillUrlTask, probingStatusText);
+                }
 
-            return ReadPromptFallback(renderHeader);
+                return ReadPromptFallback(renderHeader, prefillUrlTask, probingStatusText);
+            }
+            finally
+            {
+                _footerNotice = null;
+                _hasInputContent = false;
+            }
         }
 
         [SupportedOSPlatform("windows")]
-        private DownloadCenterPromptResult ReadPromptWindows(Action? renderHeader)
+        private DownloadCenterPromptResult ReadPromptWindows(
+            Action? renderHeader,
+            Task<string?>? prefillUrlTask,
+            string? probingStatusText)
         {
             IntPtr inputHandle = GetStdHandle(StdInputHandle);
             if (inputHandle == IntPtr.Zero || inputHandle == new IntPtr(-1) ||
                 !GetConsoleMode(inputHandle, out uint originalMode))
             {
-                return ReadPromptFallback(renderHeader);
+                return ReadPromptFallback(renderHeader, prefillUrlTask, probingStatusText);
             }
 
             bool restored = false;
@@ -148,6 +168,8 @@ namespace SuperDownload.ConsoleApp
             int previousRenderedRowCount = 0;
             bool wasLeftButtonDown = false;
             bool wasRightButtonDown = false;
+            bool prefillApplied = false;
+            bool userEditedInput = false;
 
             int inputStartCol = 0;
             int inputStartRow = 0;
@@ -171,13 +193,18 @@ namespace SuperDownload.ConsoleApp
                     inputStartRow = Console.CursorTop;
                 }
 
+                TryApplyPendingPrefill(prefillUrlTask, ref prefillApplied, userEditedInput, buffer, ref cursorIndex);
+                _hasInputContent = buffer.Count > 0;
+                bool isProbing = prefillUrlTask != null && !prefillApplied;
+
                 RenderFullScreen(
                     renderHeader,
                     ref inputStartCol,
                     ref inputStartRow,
                     buffer,
                     cursorIndex,
-                    ref previousRenderedRowCount);
+                    ref previousRenderedRowCount,
+                    isProbing ? probingStatusText : null);
 
                 var records = new InputRecord[64];
 
@@ -189,7 +216,21 @@ namespace SuperDownload.ConsoleApp
                         ref inputStartRow,
                         buffer,
                         cursorIndex,
-                        ref previousRenderedRowCount);
+                        ref previousRenderedRowCount,
+                        isProbing ? probingStatusText : null);
+
+                    bool prefillCompletedNow = TryCompletePendingPrefill(
+                        prefillUrlTask,
+                        ref prefillApplied,
+                        userEditedInput,
+                        buffer,
+                        ref cursorIndex);
+                    if (prefillCompletedNow)
+                    {
+                        isProbing = false;
+                        SyncClearButtonVisibility(buffer.Count);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+                    }
 
                     if (!GetNumberOfConsoleInputEvents(inputHandle, out uint available) || available == 0)
                     {
@@ -247,8 +288,20 @@ namespace SuperDownload.ConsoleApp
                             {
                                 if (clickedAction == DownloadCenterAction.Paste)
                                 {
-                                    if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                    if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                                     {
+                                        bufferChanged = true;
+                                    }
+
+                                    continue;
+                                }
+
+                                if (clickedAction == DownloadCenterAction.ClearInput)
+                                {
+                                    if (!isProbing && buffer.Count > 0)
+                                    {
+                                        buffer.Clear();
+                                        cursorIndex = 0;
                                         bufferChanged = true;
                                     }
 
@@ -262,7 +315,7 @@ namespace SuperDownload.ConsoleApp
 
                             if (isRightPress)
                             {
-                                if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                                 {
                                     bufferChanged = true;
                                 }
@@ -282,20 +335,26 @@ namespace SuperDownload.ConsoleApp
                         bool ctrlPressed = (ctrlState & (LeftCtrlPressed | RightCtrlPressed)) != 0;
                         bool altPressed = (ctrlState & (LeftAltPressed | RightAltPressed)) != 0;
 
+                        // Ctrl+Q -> Quit (always allowed even while probing)
+                        if (ctrlPressed && !altPressed && (vk == VkQ || ch == '\u0011'))
+                        {
+                            ClearTaskBar();
+                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                            return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
+                        }
+
+                        // Block typing, pasting, and submission while startup clipboard URL probe is running.
+                        if (isProbing)
+                        {
+                            continue;
+                        }
+
                         // Alt+A -> Open About & Diagnostics screen
                         if (altPressed && !ctrlPressed && (vk == VkA || ch is 'a' or 'A'))
                         {
                             ClearTaskBar();
                             RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
                             return new DownloadCenterPromptResult(DownloadCenterAction.OpenAbout);
-                        }
-
-                        // Ctrl+Q -> Quit
-                        if (ctrlPressed && !altPressed && (vk == VkQ || ch == '\u0011'))
-                        {
-                            ClearTaskBar();
-                            RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                            return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
                         }
 
                         // Ctrl+V -> Paste inline from clipboard
@@ -434,11 +493,14 @@ namespace SuperDownload.ConsoleApp
                                 ref inputStartRow,
                                 buffer,
                                 cursorIndex,
-                                ref previousRenderedRowCount);
+                                ref previousRenderedRowCount,
+                                isProbing ? probingStatusText : null);
                         }
                     }
                     else if (bufferChanged)
                     {
+                        userEditedInput = true;
+                        SyncClearButtonVisibility(buffer.Count);
                         RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (cursorMoved)
@@ -465,13 +527,18 @@ namespace SuperDownload.ConsoleApp
             }
         }
 
-        private DownloadCenterPromptResult ReadPromptFallback(Action? renderHeader)
+        private DownloadCenterPromptResult ReadPromptFallback(
+            Action? renderHeader,
+            Task<string?>? prefillUrlTask,
+            string? probingStatusText)
         {
             var buffer = new List<char>(128);
             int cursorIndex = 0;
             int previousRenderedRowCount = 0;
             int inputStartCol = 0;
             int inputStartRow = 0;
+            bool prefillApplied = false;
+            bool userEditedInput = false;
 
             using IDisposable? altScreen = renderHeader != null ? AnsiWriter.EnterAlternateScreen() : null;
 
@@ -481,13 +548,18 @@ namespace SuperDownload.ConsoleApp
                 inputStartRow = Console.CursorTop;
             }
 
+            TryApplyPendingPrefill(prefillUrlTask, ref prefillApplied, userEditedInput, buffer, ref cursorIndex);
+            _hasInputContent = buffer.Count > 0;
+            bool isProbing = prefillUrlTask != null && !prefillApplied;
+
             RenderFullScreen(
                 renderHeader,
                 ref inputStartCol,
                 ref inputStartRow,
                 buffer,
                 cursorIndex,
-                ref previousRenderedRowCount);
+                ref previousRenderedRowCount,
+                isProbing ? probingStatusText : null);
 
             using IDisposable mouseTracking = ConsoleInput.EnableVtMouseTracking();
             var pendingKeys = new Queue<ConsoleKeyInfo>();
@@ -496,6 +568,13 @@ namespace SuperDownload.ConsoleApp
             {
                 while (true)
                 {
+                    if (TryCompletePendingPrefill(prefillUrlTask, ref prefillApplied, userEditedInput, buffer, ref cursorIndex))
+                    {
+                        isProbing = false;
+                        SyncClearButtonVisibility(buffer.Count);
+                        RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+                    }
+
                     ConsoleKeyInfo key;
                     if (pendingKeys.Count > 0)
                     {
@@ -511,7 +590,8 @@ namespace SuperDownload.ConsoleApp
                                 ref inputStartRow,
                                 buffer,
                                 cursorIndex,
-                                ref previousRenderedRowCount);
+                                ref previousRenderedRowCount,
+                                isProbing ? probingStatusText : null);
                             Thread.Sleep(20);
                             continue;
                         }
@@ -526,8 +606,24 @@ namespace SuperDownload.ConsoleApp
                         {
                             if (clickedAction == DownloadCenterAction.Paste)
                             {
-                                if (TryInsertClipboardText(buffer, ref cursorIndex))
+                                if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                                 {
+                                    userEditedInput = true;
+                                    SyncClearButtonVisibility(buffer.Count);
+                                    RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+                                }
+
+                                continue;
+                            }
+
+                            if (clickedAction == DownloadCenterAction.ClearInput)
+                            {
+                                if (!isProbing && buffer.Count > 0)
+                                {
+                                    buffer.Clear();
+                                    cursorIndex = 0;
+                                    userEditedInput = true;
+                                    SyncClearButtonVisibility(buffer.Count);
                                     RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                                 }
 
@@ -541,12 +637,26 @@ namespace SuperDownload.ConsoleApp
 
                         if (mouseEvt.Kind == ConsoleInput.VtMouseEventKind.RightClick)
                         {
-                            if (TryInsertClipboardText(buffer, ref cursorIndex))
+                            if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                             {
+                                userEditedInput = true;
+                                SyncClearButtonVisibility(buffer.Count);
                                 RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                             }
                         }
 
+                        continue;
+                    }
+
+                    if ((key.Modifiers & ConsoleModifiers.Control) != 0 && key.Key == ConsoleKey.Q)
+                    {
+                        ClearTaskBar();
+                        RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
+                        return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
+                    }
+
+                    if (isProbing)
+                    {
                         continue;
                     }
 
@@ -557,17 +667,12 @@ namespace SuperDownload.ConsoleApp
                         return new DownloadCenterPromptResult(DownloadCenterAction.OpenAbout);
                     }
 
-                    if ((key.Modifiers & ConsoleModifiers.Control) != 0 && key.Key == ConsoleKey.Q)
-                    {
-                        ClearTaskBar();
-                        RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                        return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
-                    }
-
                     if ((key.Modifiers & ConsoleModifiers.Control) != 0 && key.Key == ConsoleKey.V)
                     {
                         if (TryInsertClipboardText(buffer, ref cursorIndex))
                         {
+                            userEditedInput = true;
+                            SyncClearButtonVisibility(buffer.Count);
                             RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                         }
 
@@ -588,6 +693,8 @@ namespace SuperDownload.ConsoleApp
                         {
                             if (TryInsertClipboardText(buffer, ref cursorIndex))
                             {
+                                userEditedInput = true;
+                                SyncClearButtonVisibility(buffer.Count);
                                 RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                             }
 
@@ -615,11 +722,15 @@ namespace SuperDownload.ConsoleApp
                     {
                         buffer.RemoveAt(cursorIndex - 1);
                         cursorIndex--;
+                        userEditedInput = true;
+                        SyncClearButtonVisibility(buffer.Count);
                         RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (key.Key == ConsoleKey.Delete && cursorIndex < buffer.Count)
                     {
                         buffer.RemoveAt(cursorIndex);
+                        userEditedInput = true;
+                        SyncClearButtonVisibility(buffer.Count);
                         RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (key.Key == ConsoleKey.LeftArrow && cursorIndex > 0)
@@ -646,12 +757,16 @@ namespace SuperDownload.ConsoleApp
                     {
                         buffer.Clear();
                         cursorIndex = 0;
+                        userEditedInput = true;
+                        SyncClearButtonVisibility(buffer.Count);
                         RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                     else if (key.KeyChar >= ' ' && key.KeyChar != '\u007F')
                     {
                         buffer.Insert(cursorIndex, key.KeyChar);
                         cursorIndex++;
+                        userEditedInput = true;
+                        SyncClearButtonVisibility(buffer.Count);
                         RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                     }
                 }
@@ -697,15 +812,58 @@ namespace SuperDownload.ConsoleApp
         private static bool TryInsertClipboardText(List<char> buffer, ref int cursorIndex)
         {
             string? clipText = ClipboardHelper.TryGetText();
-            if (string.IsNullOrEmpty(clipText))
+            return TryInsertPrintableText(clipText, buffer, ref cursorIndex);
+        }
+
+        internal static bool TryCompletePendingPrefill(
+            Task<string?>? prefillUrlTask,
+            ref bool prefillApplied,
+            bool userEditedInput,
+            List<char> buffer,
+            ref int cursorIndex)
+        {
+            if (prefillApplied || prefillUrlTask == null || !prefillUrlTask.IsCompleted)
+            {
+                return false;
+            }
+
+            TryApplyPendingPrefill(prefillUrlTask, ref prefillApplied, userEditedInput, buffer, ref cursorIndex);
+            return true;
+        }
+
+        internal static bool TryApplyPendingPrefill(
+            Task<string?>? prefillUrlTask,
+            ref bool prefillApplied,
+            bool userEditedInput,
+            List<char> buffer,
+            ref int cursorIndex)
+        {
+            if (prefillApplied || prefillUrlTask == null || !prefillUrlTask.IsCompleted)
+            {
+                return false;
+            }
+
+            prefillApplied = true;
+            if (userEditedInput || buffer.Count > 0 || prefillUrlTask.Status != TaskStatus.RanToCompletion)
+            {
+                return false;
+            }
+
+            string? url = prefillUrlTask.Result;
+            return TryInsertPrintableText(url, buffer, ref cursorIndex);
+        }
+
+        private static bool TryInsertPrintableText(string? text, List<char> buffer, ref int cursorIndex)
+        {
+            if (string.IsNullOrEmpty(text))
             {
                 return false;
             }
 
             bool inserted = false;
-            for (int i = 0; i < clipText.Length; i++)
+            for (int i = 0; i < text.Length; i++)
             {
-                char c = clipText[i];
+                char c = text[i];
                 if (c is '\r' or '\n' || c < ' ' || c == '\u007F')
                 {
                     continue;
