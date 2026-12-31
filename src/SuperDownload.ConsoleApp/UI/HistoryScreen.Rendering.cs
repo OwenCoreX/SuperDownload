@@ -24,7 +24,11 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 2. Bottom htop action bar
             List<HtopItem> barItems = BuildBarItems(state, isZh);
-            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(
+                barItems,
+                width,
+                out IReadOnlyList<HtopHitbox> hitboxes,
+                hoveredActionId: state.HoveredBarActionId);
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(3, height - barHeight);
             state.BottomBarStartRow = bottomBarStartRow;

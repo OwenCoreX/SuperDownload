@@ -107,6 +107,8 @@ namespace SuperDownload.ConsoleApp.UI
             public SettingCategory ActiveCategory { get; set; } = SettingCategory.All;
             public int SelectedEntryIndex { get; set; }
             public int HoveredEntryIndex { get; set; } = -1;
+            public string? HoveredBarActionId { get; set; }
+            public string? HoveredTopTabActionId { get; set; }
             public int ScrollOffset { get; set; }
             public bool IsEditing { get; set; }
             public string EditBuffer { get; set; } = string.Empty;
@@ -239,9 +241,15 @@ namespace SuperDownload.ConsoleApp.UI
                         }
 
                         int newHovered = ResolveHoveredEntry(latestMove.X, latestMove.Y, entries, state);
-                        if (newHovered != state.HoveredEntryIndex)
+                        string? newHoveredBar = HtopBar.HitTest(state.Hitboxes, state.BottomBarStartRow, latestMove.X, latestMove.Y);
+                        string? newHoveredTopTab = HtopBar.HitTest(state.TopBarHitboxes, state.TopBarStartRow, latestMove.X, latestMove.Y);
+                        if (newHovered != state.HoveredEntryIndex ||
+                            !string.Equals(newHoveredBar, state.HoveredBarActionId, StringComparison.Ordinal) ||
+                            !string.Equals(newHoveredTopTab, state.HoveredTopTabActionId, StringComparison.Ordinal))
                         {
                             state.HoveredEntryIndex = newHovered;
+                            state.HoveredBarActionId = newHoveredBar;
+                            state.HoveredTopTabActionId = newHoveredTopTab;
                             Render(entries, state, activeStrings);
                         }
 

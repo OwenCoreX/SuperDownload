@@ -36,7 +36,8 @@ namespace SuperDownload.ConsoleApp.UI
                 topTabItems,
                 GetCategoryActionId(state.ActiveCategory),
                 width,
-                out IReadOnlyList<HtopHitbox> topHitboxes);
+                out IReadOnlyList<HtopHitbox> topHitboxes,
+                hoveredActionId: state.HoveredTopTabActionId);
             int topBarRowCount = Math.Max(1, topTabRows.Count);
             state.TopBarStartRow = 1;
             state.TopBarRowCount = topBarRowCount;
@@ -49,7 +50,11 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 3. Bottom htop bar
             List<HtopItem> barItems = BuildBarItems(entries, state, strings);
-            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(
+                barItems,
+                width,
+                out IReadOnlyList<HtopHitbox> hitboxes,
+                hoveredActionId: state.HoveredBarActionId);
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(4 + topBarRowCount, height - barHeight);
             int statusRow = Math.Max(3 + topBarRowCount, bottomBarStartRow - 1);

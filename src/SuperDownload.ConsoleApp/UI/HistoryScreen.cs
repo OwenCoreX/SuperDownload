@@ -44,6 +44,7 @@ namespace SuperDownload.ConsoleApp.UI
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
         private sealed record MouseScreenEvent(ConsoleMouseClick Click) : ScreenEvent;
+        private sealed record MouseMoveEvent(ConsoleMouseMove Move) : ScreenEvent;
         private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record DragScreenEvent(ConsoleMouseClick Drag) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
@@ -66,6 +67,7 @@ namespace SuperDownload.ConsoleApp.UI
             public int ScrollbarCol { get; set; } = -1;
             public bool DraggingScrollbar { get; set; }
             public int BottomBarStartRow { get; set; }
+            public string? HoveredBarActionId { get; set; }
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
 
             public DownloadHistoryEntry? SelectedEntry =>
@@ -112,6 +114,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.KeyPressed += k => TryAddEvent(events, new KeyScreenEvent(k));
             input.MouseClicked += m => TryAddEvent(events, new MouseScreenEvent(m));
+            input.MouseMoved += m => TryAddEvent(events, new MouseMoveEvent(m));
             input.MouseWheelScrolled += w => TryAddEvent(events, new WheelScreenEvent(w));
             input.MouseDragged += d => TryAddEvent(events, new DragScreenEvent(d));
             input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
@@ -174,6 +177,31 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         if (HandleMouseDrag(dragEv.Drag, state))
                         {
+                            Render(state, strings.IsZhCn);
+                        }
+
+                        continue;
+                    }
+
+                    if (ev is MouseMoveEvent moveEv)
+                    {
+                        ConsoleMouseMove latestMove = moveEv.Move;
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is MouseMoveEvent nextMove)
+                            {
+                                latestMove = nextMove.Move;
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
+                        string? nextHovered = HtopBar.HitTest(state.Hitboxes, state.BottomBarStartRow, latestMove.X, latestMove.Y);
+                        if (!string.Equals(nextHovered, state.HoveredBarActionId, StringComparison.Ordinal))
+                        {
+                            state.HoveredBarActionId = nextHovered;
                             Render(state, strings.IsZhCn);
                         }
 

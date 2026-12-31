@@ -59,6 +59,7 @@ namespace SuperDownload.ConsoleApp.UI
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
         private sealed record MouseScreenEvent(ConsoleMouseClick Click) : ScreenEvent;
+        private sealed record MouseMoveEvent(ConsoleMouseMove Move) : ScreenEvent;
         private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
@@ -75,6 +76,8 @@ namespace SuperDownload.ConsoleApp.UI
             public string? StatusMessage { get; set; }
             public Rgb StatusColor { get; set; } = UIColors.Cyan;
             public int BottomBarStartRow { get; set; }
+            public string? HoveredBarActionId { get; set; }
+            public string? HoveredTopTabActionId { get; set; }
             public IReadOnlyList<HtopHitbox> TopBarHitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<ContentHitbox> ContentHitboxes { get; set; } = Array.Empty<ContentHitbox>();
@@ -103,6 +106,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.KeyPressed += k => TryAddEvent(events, new KeyScreenEvent(k));
             input.MouseClicked += m => TryAddEvent(events, new MouseScreenEvent(m));
+            input.MouseMoved += m => TryAddEvent(events, new MouseMoveEvent(m));
             input.MouseWheelScrolled += w => TryAddEvent(events, new WheelScreenEvent(w));
             input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
 
@@ -158,6 +162,34 @@ namespace SuperDownload.ConsoleApp.UI
                         int delta = wheelEv.Wheel.Delta > 0 ? -2 : 2;
                         state.ScrollOffset = ClampScroll(state.ScrollOffset + delta, state.TotalLines, state.ViewportRows);
                         Render(info, state, strings);
+                        continue;
+                    }
+
+                    if (ev is MouseMoveEvent moveEv)
+                    {
+                        ConsoleMouseMove latestMove = moveEv.Move;
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is MouseMoveEvent nextMove)
+                            {
+                                latestMove = nextMove.Move;
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
+                        string? nextHoveredBar = HtopBar.HitTest(state.Hitboxes, state.BottomBarStartRow, latestMove.X, latestMove.Y, state.LastWindowTop);
+                        string? nextHoveredTopTab = HtopBar.HitTest(state.TopBarHitboxes, state.TopBarStartRow, latestMove.X, latestMove.Y, state.LastWindowTop);
+                        if (!string.Equals(nextHoveredBar, state.HoveredBarActionId, StringComparison.Ordinal) ||
+                            !string.Equals(nextHoveredTopTab, state.HoveredTopTabActionId, StringComparison.Ordinal))
+                        {
+                            state.HoveredBarActionId = nextHoveredBar;
+                            state.HoveredTopTabActionId = nextHoveredTopTab;
+                            Render(info, state, strings);
+                        }
+
                         continue;
                     }
 
@@ -468,14 +500,19 @@ namespace SuperDownload.ConsoleApp.UI
                 topTabItems,
                 state.ActiveTab,
                 width,
-                out IReadOnlyList<HtopHitbox> topHitboxes);
+                out IReadOnlyList<HtopHitbox> topHitboxes,
+                hoveredActionId: state.HoveredTopTabActionId);
             state.TopBarStartRow = windowTop + 1;
             state.TopBarHitboxes = topHitboxes;
             int topBarRowCount = Math.Max(1, topTabRows.Count);
             int topGap = height >= 16 ? 1 : 0;
 
             HtopItem[] barItems = BuildBarItems(info, state, strings);
-            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(
+                barItems,
+                width,
+                out IReadOnlyList<HtopHitbox> hitboxes,
+                hoveredActionId: state.HoveredBarActionId);
             state.Hitboxes = hitboxes;
 
             int barRowCount = Math.Max(1, barRows.Count);

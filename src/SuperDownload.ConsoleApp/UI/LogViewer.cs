@@ -27,6 +27,7 @@ namespace SuperDownload.ConsoleApp.UI
         private int _lastTotalVisualLines;
         private int _footerStartRow;
         private IReadOnlyList<HtopHitbox> _footerHitboxes = Array.Empty<HtopHitbox>();
+        private string? _hoveredActionId;
         private bool _forceFullRedraw = true;
 
         public LogViewer(
@@ -67,6 +68,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             _input.KeyPressed += OnKeyPressed;
             _input.MouseClicked += OnMouseClicked;
+            _input.MouseMoved += OnMouseMoved;
             _input.Resized += OnResized;
 
             try
@@ -85,6 +87,7 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 _input.KeyPressed -= OnKeyPressed;
                 _input.MouseClicked -= OnMouseClicked;
+                _input.MouseMoved -= OnMouseMoved;
                 _input.Resized -= OnResized;
             }
         }
@@ -104,10 +107,12 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             bool fullRedraw;
+            string? hoveredActionId;
             lock (_stateLock)
             {
                 fullRedraw = _forceFullRedraw || width != lastWidth || height != lastHeight;
                 _forceFullRedraw = false;
+                hoveredActionId = _hoveredActionId;
             }
 
             if (fullRedraw)
@@ -130,7 +135,8 @@ namespace SuperDownload.ConsoleApp.UI
             IReadOnlyList<IReadOnlyList<ColoredSegment>> footerRows = HtopBar.Layout(
                 footerItems,
                 safeBottomWidth,
-                out IReadOnlyList<HtopHitbox> hitboxes);
+                out IReadOnlyList<HtopHitbox> hitboxes,
+                hoveredActionId: hoveredActionId);
 
             int footerHeight = Math.Clamp(footerRows.Count, 1, Math.Max(1, height - 2));
             int headerHeight = 1;
@@ -343,6 +349,30 @@ namespace SuperDownload.ConsoleApp.UI
             }
 
             _wakeEvent.Set();
+        }
+
+        private void OnMouseMoved(ConsoleMouseMove move)
+        {
+            if (_exitEvent.IsSet)
+            {
+                return;
+            }
+
+            bool changed = false;
+            lock (_stateLock)
+            {
+                string? nextHover = HtopBar.HitTest(_footerHitboxes, _footerStartRow, move.X, move.Y);
+                if (!string.Equals(nextHover, _hoveredActionId, StringComparison.Ordinal))
+                {
+                    _hoveredActionId = nextHover;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                _wakeEvent.Set();
+            }
         }
 
         private void OnResized(int width, int height)

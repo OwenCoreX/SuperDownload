@@ -80,6 +80,7 @@ namespace SuperDownload.ConsoleApp.UI
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
         private sealed record MouseScreenEvent(ConsoleMouseClick Click) : ScreenEvent;
+        private sealed record MouseMoveEvent(ConsoleMouseMove Move) : ScreenEvent;
         private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record DragScreenEvent(ConsoleMouseClick Drag) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
@@ -103,6 +104,8 @@ namespace SuperDownload.ConsoleApp.UI
             public int ScrollbarCol { get; set; } = -1;
             public int DraggingScrollbar { get; set; } = -1; // -1 none, 0 content, 1 error details
             public int BottomBarStartRow { get; set; }
+            public string? HoveredBarActionId { get; set; }
+            public string? HoveredTopTabActionId { get; set; }
             public IReadOnlyList<HtopHitbox> TopBarHitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
         }
@@ -129,6 +132,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             input.KeyPressed += k => TryAddEvent(events, new KeyScreenEvent(k));
             input.MouseClicked += m => TryAddEvent(events, new MouseScreenEvent(m));
+            input.MouseMoved += m => TryAddEvent(events, new MouseMoveEvent(m));
             input.MouseWheelScrolled += w => TryAddEvent(events, new WheelScreenEvent(w));
             input.MouseDragged += d => TryAddEvent(events, new DragScreenEvent(d));
             input.Resized += (w, h) => TryAddEvent(events, new ResizeScreenEvent(w, h));
@@ -192,6 +196,36 @@ namespace SuperDownload.ConsoleApp.UI
                     {
                         if (HandleMouseDrag(dragEv.Drag, state))
                         {
+                            Render(data, settings, strings, state);
+                        }
+
+                        continue;
+                    }
+
+                    if (ev is MouseMoveEvent moveEv)
+                    {
+                        ConsoleMouseMove latestMove = moveEv.Move;
+                        while (events.TryTake(out ScreenEvent? nextEv))
+                        {
+                            if (nextEv is MouseMoveEvent nextMove)
+                            {
+                                latestMove = nextMove.Move;
+                                continue;
+                            }
+
+                            pendingEvent = nextEv;
+                            break;
+                        }
+
+                        string? nextHoveredBar = HtopBar.HitTest(state.Hitboxes, state.BottomBarStartRow, latestMove.X, latestMove.Y);
+                        string? nextHoveredTopTab = state.IsViewingErrorDetails
+                            ? null
+                            : HtopBar.HitTest(state.TopBarHitboxes, state.TopBarStartRow, latestMove.X, latestMove.Y);
+                        if (!string.Equals(nextHoveredBar, state.HoveredBarActionId, StringComparison.Ordinal) ||
+                            !string.Equals(nextHoveredTopTab, state.HoveredTopTabActionId, StringComparison.Ordinal))
+                        {
+                            state.HoveredBarActionId = nextHoveredBar;
+                            state.HoveredTopTabActionId = nextHoveredTopTab;
                             Render(data, settings, strings, state);
                         }
 

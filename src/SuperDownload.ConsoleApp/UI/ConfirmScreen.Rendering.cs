@@ -35,7 +35,11 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 2. Bottom htop bar items
             List<HtopItem> barItems = BuildBarItems(probe, readOnlyFileName, readOnlySaveDirectory, state, strings);
-            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(barItems, width, out IReadOnlyList<HtopHitbox> hitboxes);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> barRows = HtopBar.Layout(
+                barItems,
+                width,
+                out IReadOnlyList<HtopHitbox> hitboxes,
+                hoveredActionId: state.HoveredBarActionId);
 
             bool showTlsBanner = !state.IsViewingDetails &&
                                  (state.ConfirmingInsecureTls ||

@@ -99,6 +99,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private IReadOnlyList<HtopHitbox> _actionHitboxes = Array.Empty<HtopHitbox>();
         private int _actionBarStartRow = -1;
+        private string? _hoveredActionId;
 
         private ConsoleInput? _input;
         private CancellationTokenSource? _cts;
@@ -251,6 +252,7 @@ namespace SuperDownload.ConsoleApp.UI
                 _input = new ConsoleInput();
                 _input.KeyPressed += OnKeyPressed;
                 _input.MouseClicked += OnMouseClicked;
+                _input.MouseMoved += OnMouseMoved;
                 _input.Resized += OnResized;
                 _input.Start();
 
@@ -292,6 +294,7 @@ namespace SuperDownload.ConsoleApp.UI
             {
                 inputToDispose.KeyPressed -= OnKeyPressed;
                 inputToDispose.MouseClicked -= OnMouseClicked;
+                inputToDispose.MouseMoved -= OnMouseMoved;
                 inputToDispose.Resized -= OnResized;
             }
 
@@ -672,6 +675,7 @@ namespace SuperDownload.ConsoleApp.UI
                 string promptInput;
                 long promptCurrentLimit;
                 string? promptError;
+                string? hoveredActionId;
                 lock (_dataLock)
                 {
                     header = _header;
@@ -688,6 +692,7 @@ namespace SuperDownload.ConsoleApp.UI
                     promptInput = _speedLimitInput;
                     promptCurrentLimit = _speedLimitCurrentBps;
                     promptError = _speedLimitError;
+                    hoveredActionId = _hoveredActionId;
                 }
 
                 int safeBottomWidth = GetSafeRowWidth(width, height);
@@ -708,7 +713,7 @@ namespace SuperDownload.ConsoleApp.UI
                 }
                 else
                 {
-                    actionRows = HtopBar.Layout(actions, safeBottomWidth, out hitboxes);
+                    actionRows = HtopBar.Layout(actions, safeBottomWidth, out hitboxes, hoveredActionId: hoveredActionId);
                 }
 
                 int actionRowCount = Math.Max(1, actionRows.Count);

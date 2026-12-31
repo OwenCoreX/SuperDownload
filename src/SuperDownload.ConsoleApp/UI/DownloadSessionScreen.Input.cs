@@ -213,6 +213,32 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
+        private void OnMouseMoved(ConsoleMouseMove move)
+        {
+            if (Volatile.Read(ref _inLogViewer) != 0)
+            {
+                return;
+            }
+
+            bool changed = false;
+            lock (_dataLock)
+            {
+                string? nextHover = _speedLimitPromptActive
+                    ? null
+                    : HtopBar.HitTest(_actionHitboxes, _actionBarStartRow, move.X, move.Y);
+                if (!string.Equals(nextHover, _hoveredActionId, StringComparison.Ordinal))
+                {
+                    _hoveredActionId = nextHover;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                MarkDirty();
+            }
+        }
+
         private void OnResized(int width, int height)
         {
             if (Volatile.Read(ref _inLogViewer) != 0)
