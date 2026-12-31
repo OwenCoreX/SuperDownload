@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SuperDownload.ConsoleApp;
 using SuperDownload.ConsoleApp.Localization;
+using SuperDownload.ConsoleApp.Persistence;
 using SuperDownload.ConsoleApp.UI;
 
 namespace SuperDownload.Tests;
@@ -271,5 +272,88 @@ public sealed class ClipboardUrlProberTests
         Assert.AreEqual("Esc", withContent[2].Key);
         Assert.AreEqual("清空", withContent[2].Label);
         Assert.AreEqual("2", withContent[2].ActionId);
+    }
+
+    [TestMethod]
+    public void UiHintsStore_PersistsHasUsedMouseFlagAcrossReads()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"SuperDownload_UiHints_{Guid.NewGuid():N}");
+        string statePath = Path.Combine(tempDir, UiHintsStore.StateFileName);
+        try
+        {
+            Assert.IsFalse(UiHintsStore.HasUsedMouse(statePath));
+
+            UiHintsStore.MarkMouseUsed(statePath);
+
+            Assert.IsTrue(File.Exists(statePath));
+            Assert.IsTrue(UiHintsStore.HasUsedMouse(statePath));
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Ignore temp cleanup errors.
+            }
+        }
+    }
+
+    [TestMethod]
+    public void BuildFooterBannerLines_CombinesPrivacyNoticeAndMouseOnboardingHint()
+    {
+        var zhStrings = ConsoleStrings.FromLanguage("zh-cn");
+
+        IReadOnlyList<DownloadCenterTaskBar.FooterBannerLine> both =
+            DownloadCenterTaskBar.BuildFooterBannerLines(
+                zhStrings.StartupClipboardPrivacyNotice,
+                zhStrings.MouseInteractionHint,
+                barWidth: 140);
+
+        Assert.AreEqual(2, both.Count);
+        Assert.AreEqual(UIColors.White, both[0].Fg);
+        Assert.AreEqual(UIColors.Cyan, both[1].Fg);
+
+        IReadOnlyList<DownloadCenterTaskBar.FooterBannerLine> onlyPrivacy =
+            DownloadCenterTaskBar.BuildFooterBannerLines(
+                zhStrings.StartupClipboardPrivacyNotice,
+                mouseOnboardingHint: null,
+                barWidth: 140);
+
+        Assert.AreEqual(1, onlyPrivacy.Count);
+        Assert.AreEqual(UIColors.White, onlyPrivacy[0].Fg);
+    }
+
+    [TestMethod]
+    public void RegisterContentHitbox_AndTryHitTest_MatchesResumableTaskArrowHitboxes()
+    {
+        var taskBar = new DownloadCenterTaskBar(
+            new HtopTaskBarItem("F2", "设置", DownloadCenterAction.OpenSettings));
+
+        taskBar.RegisterContentHitbox(row: 14, startCol: 78, endColExclusive: 81, DownloadCenterAction.ResumeTask, taskIndex: 0);
+        taskBar.RegisterContentHitbox(row: 15, startCol: 64, endColExclusive: 67, DownloadCenterAction.ResumeTask, taskIndex: 1);
+
+        Assert.IsTrue(taskBar.TryHitTest(78, 14, out DownloadCenterAction action0, out int? taskIndex0));
+        Assert.AreEqual(DownloadCenterAction.ResumeTask, action0);
+        Assert.AreEqual(0, taskIndex0);
+
+        Assert.IsTrue(taskBar.TryHitTest(80, 14, out DownloadCenterAction action0End, out int? taskIndex0End));
+        Assert.AreEqual(DownloadCenterAction.ResumeTask, action0End);
+        Assert.AreEqual(0, taskIndex0End);
+
+        Assert.IsTrue(taskBar.TryHitTest(65, 15, out DownloadCenterAction action1, out int? taskIndex1));
+        Assert.AreEqual(DownloadCenterAction.ResumeTask, action1);
+        Assert.AreEqual(1, taskIndex1);
+
+        Assert.IsFalse(taskBar.TryHitTest(81, 14, out DownloadCenterAction missedAction, out int? missedIndex));
+        Assert.AreEqual(DownloadCenterAction.None, missedAction);
+        Assert.IsNull(missedIndex);
+
+        Assert.IsFalse(taskBar.TryHitTest(78, 16, out _, out _));
     }
 }

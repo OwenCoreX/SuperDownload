@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using SuperDownload.ConsoleApp.Persistence;
 using SuperDownload.ConsoleApp.UI;
 
 namespace SuperDownload.ConsoleApp
@@ -24,7 +25,8 @@ namespace SuperDownload.ConsoleApp
         Paste = 6,
         OpenHistory = 7,
         OpenAbout = 8,
-        ClearInput = 9
+        ClearInput = 9,
+        ResumeTask = 10
     }
 
     /// <summary>
@@ -33,7 +35,8 @@ namespace SuperDownload.ConsoleApp
     /// </summary>
     public readonly record struct DownloadCenterPromptResult(
         DownloadCenterAction Action,
-        string? InputText = null);
+        string? InputText = null,
+        int? TaskIndex = null);
 
     /// <summary>
     /// Definition of a clickable htop-style button item rendered on the bottom taskbar.
@@ -93,9 +96,11 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkF5 = 0x74;
 
         private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action);
+        private readonly record struct ContentHitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action, int? TaskIndex);
 
         private readonly HtopTaskBarItem[] _items;
         private readonly List<Hitbox> _hitboxes = [];
+        private readonly List<ContentHitbox> _contentHitboxes = [];
         private readonly bool _vtEnabled;
 
         private int _lastBarStartRow = -1;
@@ -103,6 +108,7 @@ namespace SuperDownload.ConsoleApp
         private int _lastWindowWidth = -1;
         private int _lastWindowHeight = -1;
         private string? _footerNotice;
+        private string? _mouseOnboardingHint;
         private bool _hasInputContent;
 
         public bool IsVtEnabled => _vtEnabled;
@@ -114,6 +120,25 @@ namespace SuperDownload.ConsoleApp
         }
 
         /// <summary>
+        /// Registers a clickable region rendered in the Download Center header/content area.
+        /// 注册下载中心头部或内容区域中渲染的可点击热区。
+        /// </summary>
+        public void RegisterContentHitbox(
+            int row,
+            int startCol,
+            int endColExclusive,
+            DownloadCenterAction action,
+            int? taskIndex = null)
+        {
+            if (row < 0 || endColExclusive <= startCol)
+            {
+                return;
+            }
+
+            _contentHitboxes.Add(new ContentHitbox(row, startCol, endColExclusive, action, taskIndex));
+        }
+
+        /// <summary>
         /// Displays the htop-style bottom taskbar and waits for either a submitted line, hotkey, or taskbar mouse click.
         /// 显示 htop 风格底部任务栏，并等待用户提交输入、按下快捷键或点击任务栏按钮。
         /// </summary>
@@ -121,7 +146,8 @@ namespace SuperDownload.ConsoleApp
             Action? renderHeader = null,
             string? footerNotice = null,
             Task<string?>? prefillUrlTask = null,
-            string? probingStatusText = null)
+            string? probingStatusText = null,
+            string? mouseOnboardingHint = null)
         {
             if (Console.IsInputRedirected || Console.IsOutputRedirected)
             {
@@ -133,6 +159,7 @@ namespace SuperDownload.ConsoleApp
             }
 
             _footerNotice = footerNotice;
+            _mouseOnboardingHint = mouseOnboardingHint;
             try
             {
                 if (OperatingSystem.IsWindows())
@@ -145,6 +172,7 @@ namespace SuperDownload.ConsoleApp
             finally
             {
                 _footerNotice = null;
+                _mouseOnboardingHint = null;
                 _hasInputContent = false;
             }
         }
@@ -284,13 +312,19 @@ namespace SuperDownload.ConsoleApp
                             wasLeftButtonDown = isLeftDown;
                             wasRightButtonDown = isRightDown;
 
-                            if (isLeftPress && TryHitTest(rec.MouseEvent.dwMousePosition.X, rec.MouseEvent.dwMousePosition.Y, out DownloadCenterAction clickedAction))
+                            if (isLeftPress && TryHitTest(rec.MouseEvent.dwMousePosition.X, rec.MouseEvent.dwMousePosition.Y, out DownloadCenterAction clickedAction, out int? clickedTaskIndex))
                             {
+                                bool dismissedHint = DismissMouseOnboardingHint();
+
                                 if (clickedAction == DownloadCenterAction.Paste)
                                 {
                                     if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                                     {
                                         bufferChanged = true;
+                                    }
+                                    else if (dismissedHint)
+                                    {
+                                        cursorMoved = true;
                                     }
 
                                     continue;
@@ -304,20 +338,29 @@ namespace SuperDownload.ConsoleApp
                                         cursorIndex = 0;
                                         bufferChanged = true;
                                     }
+                                    else if (dismissedHint)
+                                    {
+                                        cursorMoved = true;
+                                    }
 
                                     continue;
                                 }
 
                                 ClearTaskBar();
                                 RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                                return new DownloadCenterPromptResult(clickedAction);
+                                return new DownloadCenterPromptResult(clickedAction, TaskIndex: clickedTaskIndex);
                             }
 
                             if (isRightPress)
                             {
+                                bool dismissedHint = DismissMouseOnboardingHint();
                                 if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                                 {
                                     bufferChanged = true;
+                                }
+                                else if (dismissedHint)
+                                {
+                                    cursorMoved = true;
                                 }
                             }
 
@@ -602,8 +645,10 @@ namespace SuperDownload.ConsoleApp
                     if (ConsoleInput.TryReadVtMouseEvent(key, pendingKeys, out ConsoleInput.VtMouseEvent mouseEvt))
                     {
                         if (mouseEvt.Kind == ConsoleInput.VtMouseEventKind.LeftClick &&
-                            TryHitTest(mouseEvt.X, mouseEvt.Y, out DownloadCenterAction clickedAction))
+                            TryHitTest(mouseEvt.X, mouseEvt.Y, out DownloadCenterAction clickedAction, out int? clickedTaskIndex))
                         {
+                            bool dismissedHint = DismissMouseOnboardingHint();
+
                             if (clickedAction == DownloadCenterAction.Paste)
                             {
                                 if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
@@ -611,6 +656,10 @@ namespace SuperDownload.ConsoleApp
                                     userEditedInput = true;
                                     SyncClearButtonVisibility(buffer.Count);
                                     RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+                                }
+                                else if (dismissedHint && !isProbing)
+                                {
+                                    PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
                                 }
 
                                 continue;
@@ -626,22 +675,31 @@ namespace SuperDownload.ConsoleApp
                                     SyncClearButtonVisibility(buffer.Count);
                                     RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
                                 }
+                                else if (dismissedHint && !isProbing)
+                                {
+                                    PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+                                }
 
                                 continue;
                             }
 
                             ClearTaskBar();
                             RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
-                            return new DownloadCenterPromptResult(clickedAction);
+                            return new DownloadCenterPromptResult(clickedAction, TaskIndex: clickedTaskIndex);
                         }
 
                         if (mouseEvt.Kind == ConsoleInput.VtMouseEventKind.RightClick)
                         {
+                            bool dismissedHint = DismissMouseOnboardingHint();
                             if (!isProbing && TryInsertClipboardText(buffer, ref cursorIndex))
                             {
                                 userEditedInput = true;
                                 SyncClearButtonVisibility(buffer.Count);
                                 RedrawInputBuffer(ref inputStartRow, inputStartCol, buffer, cursorIndex, ref previousRenderedRowCount);
+                            }
+                            else if (dismissedHint && !isProbing)
+                            {
+                                PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
                             }
                         }
 
@@ -775,6 +833,19 @@ namespace SuperDownload.ConsoleApp
             {
                 ClearTaskBar();
             }
+        }
+
+        private bool DismissMouseOnboardingHint()
+        {
+            UiHintsStore.MarkMouseUsed();
+            if (_mouseOnboardingHint == null)
+            {
+                return false;
+            }
+
+            _mouseOnboardingHint = null;
+            RenderTaskBar();
+            return true;
         }
 
         private DownloadCenterAction ResolveFunctionKeyAction(ushort vk)

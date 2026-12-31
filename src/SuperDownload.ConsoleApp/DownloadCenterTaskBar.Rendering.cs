@@ -27,6 +27,7 @@ namespace SuperDownload.ConsoleApp
                 _lastBarStartRow = -1;
                 _lastBarRowCount = 0;
                 _hitboxes.Clear();
+                _contentHitboxes.Clear();
 
                 AnsiWriter.ClearViewport();
 
@@ -235,6 +236,7 @@ namespace SuperDownload.ConsoleApp
                 }
 
                 inputStartRow = Math.Max(viewportTop, inputStartRow - linesToScroll);
+                ShiftContentHitboxes(-linesToScroll, viewportTop);
             }
             catch
             {
@@ -466,6 +468,8 @@ namespace SuperDownload.ConsoleApp
             return result.ToArray();
         }
 
+        internal readonly record struct FooterBannerLine(string Text, Rgb Fg, ConsoleColor FallbackFg);
+
         internal static IReadOnlyList<string> BuildFooterNoticeLines(string? footerNotice, int barWidth)
         {
             if (string.IsNullOrWhiteSpace(footerNotice) || barWidth <= 0)
@@ -477,6 +481,30 @@ namespace SuperDownload.ConsoleApp
             return TextWidth.Wrap(footerNotice.Trim(), contentWidth);
         }
 
+        internal static IReadOnlyList<FooterBannerLine> BuildFooterBannerLines(
+            string? footerNotice,
+            string? mouseOnboardingHint,
+            int barWidth)
+        {
+            if (barWidth <= 0)
+            {
+                return Array.Empty<FooterBannerLine>();
+            }
+
+            var result = new List<FooterBannerLine>(4);
+            foreach (string line in BuildFooterNoticeLines(footerNotice, barWidth))
+            {
+                result.Add(new FooterBannerLine(line, UIColors.White, ConsoleColor.White));
+            }
+
+            foreach (string line in BuildFooterNoticeLines(mouseOnboardingHint, barWidth))
+            {
+                result.Add(new FooterBannerLine(line, UIColors.Cyan, ConsoleColor.Cyan));
+            }
+
+            return result;
+        }
+
         private int GetCurrentBarRowCount()
         {
             if (_lastBarRowCount > 0)
@@ -485,7 +513,7 @@ namespace SuperDownload.ConsoleApp
             }
 
             int barWidth = GetBarWidth();
-            int noticeRows = BuildFooterNoticeLines(_footerNotice, barWidth).Count;
+            int noticeRows = BuildFooterBannerLines(_footerNotice, _mouseOnboardingHint, barWidth).Count;
             var rows = HtopBar.Layout(BuildHtopItems(), barWidth, out _);
             return noticeRows + Math.Max(1, rows.Count);
         }
@@ -499,7 +527,7 @@ namespace SuperDownload.ConsoleApp
             int bottomRow = GetBottomRow();
             int barWidth = GetBarWidth();
 
-            IReadOnlyList<string> noticeLines = BuildFooterNoticeLines(_footerNotice, barWidth);
+            IReadOnlyList<FooterBannerLine> noticeLines = BuildFooterBannerLines(_footerNotice, _mouseOnboardingHint, barWidth);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> rows = HtopBar.Layout(
                 BuildHtopItems(),
                 barWidth,
@@ -536,16 +564,17 @@ namespace SuperDownload.ConsoleApp
                         break;
                     }
 
-                    string noticeText = TextWidth.Fit($" {noticeLines[i]}", barWidth, padRight: true);
+                    FooterBannerLine bannerLine = noticeLines[i];
+                    string noticeText = TextWidth.Fit($" {bannerLine.Text}", barWidth, padRight: true);
                     AnsiWriter.WriteAt(
                         0,
                         targetRow,
                         [new ColoredSegment(
                             noticeText,
-                            Fg: UIColors.White,
+                            Fg: bannerLine.Fg,
                             Bg: UIColors.DarkSlateBlueBg,
                             Bold: false,
-                            FallbackFg: ConsoleColor.White,
+                            FallbackFg: bannerLine.FallbackFg,
                             FallbackBg: ConsoleColor.DarkBlue)],
                         barWidth,
                         padRight: true,
@@ -608,30 +637,64 @@ namespace SuperDownload.ConsoleApp
             _hitboxes.Clear();
         }
 
-        private bool TryHitTest(int consoleX, int consoleY, out DownloadCenterAction action)
+        internal bool TryHitTest(int consoleX, int consoleY, out DownloadCenterAction action, out int? taskIndex)
         {
             action = DownloadCenterAction.None;
-            if (_lastBarStartRow < 0 || _lastBarRowCount <= 0)
-            {
-                return false;
-            }
+            taskIndex = null;
 
             int windowTop = 0;
             try { windowTop = Math.Max(0, Console.WindowTop); } catch { }
             int viewportY = consoleY - windowTop;
 
-            foreach (Hitbox box in _hitboxes)
+            if (_lastBarStartRow >= 0 && _lastBarRowCount > 0)
+            {
+                foreach (Hitbox box in _hitboxes)
+                {
+                    int boxViewportRow = box.Row - windowTop;
+                    if ((consoleY == box.Row || viewportY == box.Row || consoleY == boxViewportRow) &&
+                        consoleX >= box.StartCol && consoleX < box.EndColExclusive)
+                    {
+                        action = box.Action;
+                        return true;
+                    }
+                }
+            }
+
+            foreach (ContentHitbox box in _contentHitboxes)
             {
                 int boxViewportRow = box.Row - windowTop;
                 if ((consoleY == box.Row || viewportY == box.Row || consoleY == boxViewportRow) &&
                     consoleX >= box.StartCol && consoleX < box.EndColExclusive)
                 {
                     action = box.Action;
+                    taskIndex = box.TaskIndex;
                     return true;
                 }
             }
 
             return false;
+        }
+
+        private void ShiftContentHitboxes(int rowDelta, int minRow)
+        {
+            if (rowDelta == 0 || _contentHitboxes.Count == 0)
+            {
+                return;
+            }
+
+            for (int i = _contentHitboxes.Count - 1; i >= 0; i--)
+            {
+                ContentHitbox box = _contentHitboxes[i];
+                int newRow = box.Row + rowDelta;
+                if (newRow < minRow)
+                {
+                    _contentHitboxes.RemoveAt(i);
+                }
+                else
+                {
+                    _contentHitboxes[i] = box with { Row = newRow };
+                }
+            }
         }
 
         private int GetViewportTopRow()

@@ -199,6 +199,11 @@ namespace SuperDownload.ConsoleApp.Localization
             "隐私与安全性: 我们刚才读取了一次剪切板，以用于探测复制的内容是否为目标下载任务的 URL。",
             "隱私與安全性: 我們剛才讀取了一次剪貼簿，以用於探測複製的內容是否為目標下載任務的 URL。");
 
+        public string MouseInteractionHint => T(
+            "Tip: Bottom buttons, top tabs, and [↗] links all support direct mouse clicks (or their keyboard shortcuts).",
+            "提示: 底部按钮、顶部页签与 [↗] 链接均支持鼠标直接点击，或按对应快捷键操作。",
+            "提示: 底部按鈕、頂部頁籤與 [↗] 連結均支援滑鼠直接點擊，或按對應快捷鍵操作。");
+
         public string SettingsFileOpenedNotice(string path) => T(
             $"[Settings] Opened configuration file: {path}",
             $"[设置] 已打开配置文件: {path}",

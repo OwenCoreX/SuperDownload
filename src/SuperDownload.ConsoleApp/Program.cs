@@ -81,6 +81,8 @@ public partial class Program
         }
 
         bool isInteractive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
+        bool supportsMouseInput = isInteractive &&
+            TerminalCapabilitiesProvider.Collect().MouseInput != TerminalCapabilitySupport.Unsupported;
 
         // Startup one-time clipboard URL detection (interactive mode only).
         // 启动时执行一次剪贴板读取，若为 HTTP/HTTPS 链接则发送轻量 HEAD 请求探测是否可下载（仅交互模式）。
@@ -111,6 +113,8 @@ public partial class Program
         {
             configResult = ConsoleSettingsManager.LoadOrCreate();
             strings = ConsoleStrings.FromLanguage(configResult.Settings.Language);
+            TerminalTitle.SetEnabled(configResult.Settings.EnableTerminalTitle);
+            TerminalTitle.Set(TerminalTitle.FormatAppTitle());
             string saveDirectory = SaveDirectoryResolver.Resolve(configResult.Settings.SaveDirectory);
 
             IReadOnlyList<IncompleteDownloadInfo> incompleteTasks =
@@ -139,7 +143,12 @@ public partial class Program
 
             Action renderHomeHeader = () =>
             {
-                RenderDownloadCenter(saveDirectory, incompleteTasks, strings);
+                RenderDownloadCenter(
+                    saveDirectory,
+                    incompleteTasks,
+                    strings,
+                    (row, startCol, endCol, taskIndex) =>
+                        taskBar.RegisterContentHitbox(row, startCol, endCol, DownloadCenterAction.ResumeTask, taskIndex));
 
                 if (!string.IsNullOrWhiteSpace(currentStatusNotice))
                 {
@@ -159,11 +168,16 @@ public partial class Program
                 ? strings.StartupClipboardProbingPrompt
                 : null;
 
+            string? currentMouseOnboardingHint = supportsMouseInput && !UiHintsStore.HasUsedMouse()
+                ? strings.MouseInteractionHint
+                : null;
+
             DownloadCenterPromptResult promptResult = taskBar.ReadPrompt(
                 renderHomeHeader,
                 currentFooterNotice,
                 currentPrefillUrlTask,
-                currentProbingStatusText);
+                currentProbingStatusText,
+                currentMouseOnboardingHint);
 
             if (startupClipboardProbeCts != null)
             {
@@ -185,6 +199,7 @@ public partial class Program
 
             if (promptResult.Action == DownloadCenterAction.EditSettings)
             {
+                TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleSettings));
                 SettingsEditorResult editorResult = SettingsEditorScreen.Show(
                     configResult.Settings,
                     configResult.FilePath,
@@ -192,6 +207,7 @@ public partial class Program
 
                 if (editorResult.Saved)
                 {
+                    TerminalTitle.SetEnabled(editorResult.UpdatedSettings.EnableTerminalTitle);
                     ConsoleStrings updatedStrings = ConsoleStrings.FromLanguage(editorResult.UpdatedSettings.Language);
                     statusNotice = editorResult.RestartRecommended
                         ? updatedStrings.SettingsEditorSavedRestartNotice
@@ -211,6 +227,7 @@ public partial class Program
 
             if (promptResult.Action == DownloadCenterAction.OpenHistory)
             {
+                TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleHistory));
                 HistoryScreenResult historyResult = HistoryScreen.Show(strings);
                 ClearConsoleSafe();
                 if (historyResult.Action == HistoryAction.Redownload &&
@@ -234,8 +251,43 @@ public partial class Program
 
             if (promptResult.Action == DownloadCenterAction.OpenAbout)
             {
+                TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleAbout));
                 AboutScreen.Show(saveDirectory, strings);
                 ClearConsoleSafe();
+                continue;
+            }
+
+            if (promptResult.Action == DownloadCenterAction.ResumeTask &&
+                promptResult.TaskIndex is int clickedTaskIndex &&
+                clickedTaskIndex >= 0 &&
+                clickedTaskIndex < incompleteTasks.Count)
+            {
+                IncompleteDownloadInfo selectedTask = incompleteTasks[clickedTaskIndex];
+                if (!selectedTask.IsIntegrityValid)
+                {
+                    var prevFg = Console.ForegroundColor;
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine(strings.TamperedTaskSkippedNotice(
+                        selectedTask.FileName,
+                        selectedTask.ValidationError ?? "Invalid signature"));
+                    Console.ForegroundColor = prevFg;
+                    if (isInteractive)
+                    {
+                        WaitAnyKeyAndClear(strings);
+                    }
+                    continue;
+                }
+
+                SessionFlowOutcome outcome = await RunResumedDownloadFlowAsync(
+                    selectedTask,
+                    configResult.Settings,
+                    strings,
+                    isInteractive);
+                if (outcome == SessionFlowOutcome.QuitApp)
+                {
+                    return;
+                }
+
                 continue;
             }
 
@@ -264,6 +316,7 @@ public partial class Program
 
             if (input.Equals("about", StringComparison.OrdinalIgnoreCase))
             {
+                TerminalTitle.Set(TerminalTitle.FormatAppTitle(strings.TabTitleAbout));
                 AboutScreen.Show(saveDirectory, strings);
                 ClearConsoleSafe();
                 continue;
@@ -340,6 +393,8 @@ public partial class Program
             Console.WriteLine(strings.InvalidTaskInputNotice);
             WaitAnyKeyAndClear(strings);
         }
+
+        TerminalTitle.Restore();
     }
 
     private static async Task<string?> ProbeDownloadableClipboardUrlAsync(

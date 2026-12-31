@@ -48,7 +48,8 @@ public partial class Program
     private static void RenderDownloadCenter(
         string saveDirectory,
         IReadOnlyList<IncompleteDownloadInfo> incompleteTasks,
-        ConsoleStrings strings)
+        ConsoleStrings strings,
+        Action<int, int, int, int>? registerResumeHitbox = null)
     {
         var origFg = Console.ForegroundColor;
         WriteGradientAsciiBanner(strings);
@@ -85,7 +86,8 @@ public partial class Program
                     Console.ForegroundColor = ConsoleColor.Gray;
                     Console.Write($" ({downloaded} / {total})");
                     Console.ForegroundColor = ConsoleColor.DarkGray;
-                    Console.WriteLine($" | {updatedLocal}");
+                    Console.Write($" | {updatedLocal}");
+                    WriteClickableResumeArrow(i, registerResumeHitbox);
                 }
                 else
                 {
@@ -102,6 +104,51 @@ public partial class Program
         }
 
         Console.ForegroundColor = origFg;
+    }
+
+    private static void WriteClickableResumeArrow(
+        int taskIndex,
+        Action<int, int, int, int>? registerResumeHitbox)
+    {
+        const string arrowToken = "[→]";
+        const int arrowWidth = 3;
+
+        if (Console.IsOutputRedirected)
+        {
+            Console.WriteLine($" {arrowToken}");
+            return;
+        }
+
+        try
+        {
+            int windowWidth = Math.Max(1, Console.WindowWidth);
+            if (windowWidth >= 10 && Console.CursorLeft + 1 + arrowWidth >= windowWidth)
+            {
+                Console.WriteLine();
+                Console.Write("     ");
+            }
+            else
+            {
+                Console.Write(" ");
+            }
+
+            int startCol = Console.CursorLeft;
+            int row = Console.CursorTop;
+            if (!AnsiWriter.IsInAlternateScreen && DownloadCenterTaskBar.TryEnableVirtualTerminalOutput())
+            {
+                row = Math.Max(0, row - Console.WindowTop);
+            }
+
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.Write(arrowToken);
+            registerResumeHitbox?.Invoke(row, startCol, startCol + arrowWidth, taskIndex);
+            Console.WriteLine();
+        }
+        catch
+        {
+            Console.ForegroundColor = ConsoleColor.Cyan;
+            Console.WriteLine($" {arrowToken}");
+        }
     }
 
     private static void WriteGradientAsciiBanner(ConsoleStrings strings)
