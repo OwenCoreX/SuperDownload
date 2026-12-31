@@ -903,6 +903,22 @@ namespace SuperDownload.Core.Requests
             return result;
         }
 
+        /// <summary>
+        /// Determines whether an HTTP response represents a downloadable resource (2xx excluding 204/205 and non-HTML unless marked as attachment).
+        /// 判断 HTTP 响应是否表示可下载资源（2xx 且排除 204/205，以及未标记为 attachment 的 HTML 页面）。
+        /// </summary>
+        public static bool IsDownloadableResponse(HttpResponseMessage? response)
+        {
+            if (response == null ||
+                !response.IsSuccessStatusCode ||
+                response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.ResetContent)
+            {
+                return false;
+            }
+
+            return IsDownloadableBinaryFile(response);
+        }
+
         internal static bool IsDownloadableBinaryFile(HttpResponseMessage? response)
         {
             if (response == null || !response.IsSuccessStatusCode)
