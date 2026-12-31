@@ -298,7 +298,7 @@ namespace SuperDownload.Core.Services
                     }
                     return stream;
                 };
-                logger.LogInformation("HTTP proxy mode: Direct (system proxy disabled; Windows physical NIC / TUN bypass enabled).");
+                logger.LogInformation(DirectNetworkConnector.DescribeDirectModeBehavior());
                 return;
             }
 

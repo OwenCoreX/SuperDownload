@@ -16,9 +16,12 @@ namespace SuperDownload.Core.Models
         System = 0,
 
         /// <summary>
-        /// Force direct connection: disables system proxy and on Windows binds sockets to the physical NIC
-        /// (with direct DNS fallback when Fake-IP is detected) to bypass Clash and TUN virtual adapters.
-        /// 强制直连：禁用系统代理，并在 Windows 上绑定物理网卡及直连 DNS 以绕过 Clash 与 TUN 虚拟网卡。
+        /// Force direct connection: disables system proxy and binds sockets to the physical NIC
+        /// on Windows (<c>IP_UNICAST_IF</c>) and macOS (<c>IP_BOUND_IF</c>) with direct DNS fallback when Fake-IP is detected
+        /// to bypass Clash and TUN virtual adapters. On Linux, <c>SO_BINDTODEVICE</c> requires root privileges and is not
+        /// implemented, so Direct mode disables the system proxy and silently falls back to a standard connection.
+        /// 强制直连：禁用系统代理，并在 Windows（<c>IP_UNICAST_IF</c>）与 macOS（<c>IP_BOUND_IF</c>）上绑定物理网卡及直连 DNS
+        /// 以绕过 Clash 与 TUN 虚拟网卡；Linux 上因 <c>SO_BINDTODEVICE</c> 需要 root 权限暂不实现，将静默降级为普通直连。
         /// </summary>
         Direct = 1,
 

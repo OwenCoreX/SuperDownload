@@ -17,17 +17,33 @@ namespace SuperDownload.Core.Requests
 {
     /// <summary>
     /// Custom socket connector for <see cref="Models.ProxyMode.Direct"/> that bypasses both OS system proxies
-    /// and Windows TUN virtual adapters (e.g. Clash / Mihomo / sing-box TUN + Fake-IP DNS) by binding sockets
-    /// directly to the active physical NIC via IP_UNICAST_IF and resolving real IPs over the physical NIC when needed.
+    /// and TUN virtual adapters (e.g. Clash / Mihomo / sing-box TUN + Fake-IP DNS) on Windows (via Winsock
+    /// <c>IP_UNICAST_IF</c>) and macOS (via Darwin <c>IP_BOUND_IF</c>) by binding sockets directly to the active
+    /// physical NIC and resolving real IPs over the physical NIC when needed. On Linux, <c>SO_BINDTODEVICE</c>
+    /// requires <c>root</c> privileges (<c>CAP_NET_RAW</c>) and is not implemented, so <see cref="Models.ProxyMode.Direct"/>
+    /// disables the system proxy and silently falls back to a standard connection.
     /// 用于 <see cref="Models.ProxyMode.Direct"/> 模式的直连 Socket 连接器：
-    /// 在 Windows 上通过 IP_UNICAST_IF 绑定物理网卡，并在检测到 Fake-IP（198.18.0.0/15）时通过物理网卡直连 DNS 解析真实 IP，
-    /// 从而彻底绕过 Clash 系统代理与 TUN 虚拟网卡模式。
+    /// 在 Windows 上通过 Winsock <c>IP_UNICAST_IF</c>、在 macOS 上通过 Darwin <c>IP_BOUND_IF</c> 绑定物理网卡，
+    /// 并在检测到 Fake-IP（198.18.0.0/15）时通过物理网卡直连 DNS 解析真实 IP，从而绕过 Clash 系统代理与 TUN 虚拟网卡；
+    /// 在 Linux 上由于 <c>SO_BINDTODEVICE</c> 需要 <c>root</c> 权限，暂不实现，将禁用系统代理并静默降级为普通连接。
     /// </summary>
     internal sealed class DirectNetworkConnector
     {
         // Winsock IP_UNICAST_IF = 31 (forces outbound IPv4 traffic onto a specific interface index, bypassing TUN default routes).
         // Winsock IP_UNICAST_IF = 31（强制将 IPv4 出站流量绑定到指定物理网卡索引，绕过 TUN 默认路由）。
-        private const int IpUnicastIfOption = 31;
+        internal const int WindowsIpUnicastIfOption = 31;
+
+        // Darwin/macOS IPPROTO_IP = 0, IP_BOUND_IF = 25 (binds an IPv4 socket to a specific interface index in host byte order).
+        // macOS/Darwin IPPROTO_IP = 0, IP_BOUND_IF = 25（将 IPv4 套接字绑定到指定物理网卡索引，需使用主机字节序）。
+        internal const int MacOsIpProtoIp = 0;
+        internal const int MacOsIpBoundIfOption = 25;
+
+        internal enum PhysicalBindingPlatform
+        {
+            Unsupported = 0,
+            WindowsIpUnicastIf = 1,
+            MacOsIpBoundIf = 2
+        }
 
         private static readonly IPAddress[] FallbackPublicDnsServers =
         [
@@ -45,7 +61,23 @@ namespace SuperDownload.Core.Requests
             "nekoray", "v2ray", "npcap", "loopback", "pseudo", "teredo", "isatap"
         ];
 
-        private sealed record PhysicalNicInfo(
+        private static readonly string[] VirtualAdapterNamePrefixes =
+        [
+            "utun", "tun", "tap", "ipsec", "awdl", "llw",
+            "anpi", "gif", "stf", "bridge", "vmnet", "vnic", "feth"
+        ];
+
+        internal sealed record PhysicalNicCandidate(
+            string Name,
+            string Description,
+            OperationalStatus OperationalStatus,
+            NetworkInterfaceType NetworkInterfaceType,
+            int InterfaceIndex,
+            IPAddress[] UnicastIPv4Addresses,
+            IPAddress[] GatewayIPv4Addresses,
+            IPAddress[] DnsIPv4Addresses);
+
+        internal sealed record PhysicalNicInfo(
             string Name,
             int InterfaceIndex,
             IPAddress LocalIPv4,
@@ -68,6 +100,42 @@ namespace SuperDownload.Core.Requests
             _happyEyeballs.ReportSlowIp(host, ipText, observedBps);
         }
 
+        internal static PhysicalBindingPlatform GetBindingPlatform(bool isWindows, bool isMacOs)
+        {
+            if (isWindows)
+            {
+                return PhysicalBindingPlatform.WindowsIpUnicastIf;
+            }
+
+            if (isMacOs)
+            {
+                return PhysicalBindingPlatform.MacOsIpBoundIf;
+            }
+
+            return PhysicalBindingPlatform.Unsupported;
+        }
+
+        internal static PhysicalBindingPlatform CurrentBindingPlatform =>
+            GetBindingPlatform(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
+
+        internal static bool IsPhysicalBindingSupported() =>
+            CurrentBindingPlatform != PhysicalBindingPlatform.Unsupported;
+
+        internal static string DescribeDirectModeBehavior()
+        {
+            return CurrentBindingPlatform switch
+            {
+                PhysicalBindingPlatform.WindowsIpUnicastIf =>
+                    "HTTP proxy mode: Direct (system proxy disabled; Windows IP_UNICAST_IF physical NIC / TUN bypass enabled).",
+                PhysicalBindingPlatform.MacOsIpBoundIf =>
+                    "HTTP proxy mode: Direct (system proxy disabled; macOS IP_BOUND_IF physical NIC / TUN bypass enabled).",
+                _ when OperatingSystem.IsLinux() =>
+                    "HTTP proxy mode: Direct (system proxy disabled; Linux SO_BINDTODEVICE requires root privileges and is not implemented, falling back to standard connection).",
+                _ =>
+                    "HTTP proxy mode: Direct (system proxy disabled; physical NIC binding unavailable on this OS, falling back to standard connection)."
+            };
+        }
+
         /// <summary>
         /// Resolves a real public IPv4 address for <paramref name="host"/> directly via the physical NIC's DNS,
         /// bypassing Clash/TUN Fake-IP DNS hijacking when needed for GeoIP lookup under proxy mode.
@@ -77,7 +145,7 @@ namespace SuperDownload.Core.Requests
             string host,
             CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(host) || !OperatingSystem.IsWindows())
+            if (string.IsNullOrWhiteSpace(host) || !IsPhysicalBindingSupported())
             {
                 return null;
             }
@@ -92,10 +160,13 @@ namespace SuperDownload.Core.Requests
             return ips.FirstOrDefault(ip => !IsFakeIp(ip) && !IPAddress.IsLoopback(ip) && !IsLinkLocalIPv4(ip));
         }
 
-        public async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+        public ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
         {
-            string host = context.DnsEndPoint.Host;
-            int port = context.DnsEndPoint.Port;
+            return ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, cancellationToken);
+        }
+
+        internal async ValueTask<Stream> ConnectAsync(string host, int port, CancellationToken cancellationToken)
+        {
 
             // Loopback / local addresses should connect directly without physical gateway binding.
             // 回环地址直接正常连接，无需绑定物理外网网卡。
@@ -104,7 +175,7 @@ namespace SuperDownload.Core.Requests
                 return await ConnectStandardAsync(host, port, cancellationToken).ConfigureAwait(false);
             }
 
-            PhysicalNicInfo? physicalNic = OperatingSystem.IsWindows() ? FindPhysicalInterface() : null;
+            PhysicalNicInfo? physicalNic = IsPhysicalBindingSupported() ? FindPhysicalInterface() : null;
             if (physicalNic == null)
             {
                 return await _happyEyeballs.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
@@ -207,17 +278,53 @@ namespace SuperDownload.Core.Requests
             }
         }
 
+        internal static int WriteInterfaceIndexOptionBytes(
+            int interfaceIndex,
+            PhysicalBindingPlatform platform,
+            Span<byte> destination)
+        {
+            if (destination.Length < sizeof(int))
+            {
+                throw new ArgumentException("Destination span must be at least 4 bytes.", nameof(destination));
+            }
+
+            switch (platform)
+            {
+                case PhysicalBindingPlatform.WindowsIpUnicastIf:
+                    // Winsock IP_UNICAST_IF expects the interface index in network byte order (big-endian).
+                    // Winsock 规范要求 IP_UNICAST_IF 传入大端序（网络字节序）的网卡索引。
+                    BinaryPrimitives.WriteInt32BigEndian(destination, interfaceIndex);
+                    return sizeof(int);
+
+                case PhysicalBindingPlatform.MacOsIpBoundIf:
+                    // Darwin IP_BOUND_IF expects a native host-byte-order int interface index.
+                    // macOS Darwin IP_BOUND_IF 要求传入主机字节序（host byte order）的网卡索引。
+                    BitConverter.TryWriteBytes(destination, interfaceIndex);
+                    return sizeof(int);
+
+                default:
+                    return 0;
+            }
+        }
+
         private static void BindSocketToPhysicalNic(Socket socket, PhysicalNicInfo nic)
         {
-            if (OperatingSystem.IsWindows())
+            Span<byte> optionBytes = stackalloc byte[sizeof(int)];
+            PhysicalBindingPlatform platform = CurrentBindingPlatform;
+            int written = WriteInterfaceIndexOptionBytes(nic.InterfaceIndex, platform, optionBytes);
+            if (written > 0)
             {
-                // IP_UNICAST_IF expects the interface index in network byte order (big-endian).
-                // Winsock 规范要求 IP_UNICAST_IF 传入大端序（网络字节序）的网卡索引。
-                int networkOrderIndex = IPAddress.HostToNetworkOrder(nic.InterfaceIndex);
-                socket.SetSocketOption(
-                    SocketOptionLevel.IP,
-                    (SocketOptionName)IpUnicastIfOption,
-                    BitConverter.GetBytes(networkOrderIndex));
+                if (platform == PhysicalBindingPlatform.WindowsIpUnicastIf)
+                {
+                    socket.SetSocketOption(
+                        SocketOptionLevel.IP,
+                        (SocketOptionName)WindowsIpUnicastIfOption,
+                        optionBytes[..written].ToArray());
+                }
+                else if (platform == PhysicalBindingPlatform.MacOsIpBoundIf)
+                {
+                    socket.SetRawSocketOption(MacOsIpProtoIp, MacOsIpBoundIfOption, optionBytes[..written]);
+                }
             }
 
             socket.Bind(new IPEndPoint(nic.LocalIPv4, 0));
@@ -225,22 +332,10 @@ namespace SuperDownload.Core.Requests
 
         private static PhysicalNicInfo? FindPhysicalInterface()
         {
-            PhysicalNicInfo? best = null;
-            int bestScore = int.MaxValue;
-
+            var candidates = new List<PhysicalNicCandidate>();
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != OperationalStatus.Up)
-                {
-                    continue;
-                }
-
-                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
-                {
-                    continue;
-                }
-
-                if (IsVirtualOrTunAdapter(nic.Name, nic.Description))
                 {
                     continue;
                 }
@@ -257,34 +352,68 @@ namespace SuperDownload.Core.Requests
                     continue;
                 }
 
-                if (ipv4Props == null)
+                if (ipv4Props == null || ipv4Props.Index <= 0)
                 {
                     continue;
                 }
 
-                bool hasIPv4Gateway = ipProps.GatewayAddresses.Any(g =>
-                    g.Address.AddressFamily == AddressFamily.InterNetwork &&
-                    !IPAddress.Any.Equals(g.Address) &&
-                    !IsFakeIp(g.Address));
-                if (!hasIPv4Gateway)
+                candidates.Add(new PhysicalNicCandidate(
+                    Name: nic.Name,
+                    Description: nic.Description,
+                    OperationalStatus: nic.OperationalStatus,
+                    NetworkInterfaceType: nic.NetworkInterfaceType,
+                    InterfaceIndex: ipv4Props.Index,
+                    UnicastIPv4Addresses: ipProps.UnicastAddresses.Select(u => u.Address).ToArray(),
+                    GatewayIPv4Addresses: ipProps.GatewayAddresses.Select(g => g.Address).ToArray(),
+                    DnsIPv4Addresses: ipProps.DnsAddresses.ToArray()));
+            }
+
+            return SelectBestPhysicalInterface(candidates, OperatingSystem.IsMacOS());
+        }
+
+        internal static PhysicalNicInfo? SelectBestPhysicalInterface(
+            IEnumerable<PhysicalNicCandidate> candidates,
+            bool isMacOs)
+        {
+            PhysicalNicInfo? bestWithGateway = null;
+            int bestGatewayScore = int.MaxValue;
+            PhysicalNicInfo? bestMacOsEnFallback = null;
+            int bestFallbackScore = int.MaxValue;
+
+            foreach (PhysicalNicCandidate candidate in candidates)
+            {
+                if (candidate.OperationalStatus != OperationalStatus.Up)
                 {
                     continue;
                 }
 
-                IPAddress? localIpv4 = ipProps.UnicastAddresses
-                    .Select(u => u.Address)
+                if (candidate.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                {
+                    continue;
+                }
+
+                if (candidate.InterfaceIndex <= 0)
+                {
+                    continue;
+                }
+
+                if (IsVirtualOrTunAdapter(candidate.Name, candidate.Description))
+                {
+                    continue;
+                }
+
+                IPAddress? localIpv4 = candidate.UnicastIPv4Addresses
                     .FirstOrDefault(ip =>
                         ip.AddressFamily == AddressFamily.InterNetwork &&
                         !IPAddress.IsLoopback(ip) &&
                         !IsLinkLocalIPv4(ip) &&
                         !IsFakeIp(ip));
-
                 if (localIpv4 == null)
                 {
                     continue;
                 }
 
-                IPAddress[] nicDns = ipProps.DnsAddresses
+                IPAddress[] nicDns = candidate.DnsIPv4Addresses
                     .Where(ip =>
                         ip.AddressFamily == AddressFamily.InterNetwork &&
                         !IPAddress.IsLoopback(ip) &&
@@ -293,25 +422,45 @@ namespace SuperDownload.Core.Requests
                     .ToArray();
 
                 // Prefer Ethernet over Wi-Fi over other physical types.
-                int typeRank = nic.NetworkInterfaceType switch
+                int typeRank = candidate.NetworkInterfaceType switch
                 {
                     NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetT => 0,
                     NetworkInterfaceType.Wireless80211 => 10,
                     _ => 20
                 };
 
-                int score = typeRank * 1000 + ipv4Props.Index;
-                if (score < bestScore)
+                int score = typeRank * 1000 + candidate.InterfaceIndex;
+                var info = new PhysicalNicInfo(candidate.Name, candidate.InterfaceIndex, localIpv4, nicDns);
+
+                bool hasIPv4Gateway = candidate.GatewayIPv4Addresses.Any(g =>
+                    g.AddressFamily == AddressFamily.InterNetwork &&
+                    !IPAddress.Any.Equals(g) &&
+                    !IsFakeIp(g));
+
+                if (hasIPv4Gateway)
                 {
-                    bestScore = score;
-                    best = new PhysicalNicInfo(nic.Name, ipv4Props.Index, localIpv4, nicDns);
+                    if (score < bestGatewayScore)
+                    {
+                        bestGatewayScore = score;
+                        bestWithGateway = info;
+                    }
+                }
+                else if (isMacOs && IsMacOsPhysicalEnName(candidate.Name))
+                {
+                    // On macOS, some TUN/VPN setups replace the unscoped default route so en* may temporarily report
+                    // no GatewayAddresses; allow active en<digits> physical NICs as a secondary fallback.
+                    if (score < bestFallbackScore)
+                    {
+                        bestFallbackScore = score;
+                        bestMacOsEnFallback = info;
+                    }
                 }
             }
 
-            return best;
+            return bestWithGateway ?? bestMacOsEnFallback;
         }
 
-        private static bool IsVirtualOrTunAdapter(string name, string description)
+        internal static bool IsVirtualOrTunAdapter(string name, string description)
         {
             string combined = $"{name} {description}".ToLowerInvariant();
             foreach (string keyword in VirtualAdapterSubstrings)
@@ -324,13 +473,56 @@ namespace SuperDownload.Core.Requests
 
             string trimmedName = name.Trim();
             if (trimmedName.Equals("Meta", StringComparison.OrdinalIgnoreCase) ||
-                trimmedName.Equals("TUN", StringComparison.OrdinalIgnoreCase) ||
-                trimmedName.StartsWith("utun", StringComparison.OrdinalIgnoreCase))
+                trimmedName.Equals("TUN", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
+            foreach (string prefix in VirtualAdapterNamePrefixes)
+            {
+                if (HasPrefixWithBoundary(trimmedName, prefix))
+                {
+                    return true;
+                }
+            }
+
             return false;
+        }
+
+        private static bool HasPrefixWithBoundary(string value, string prefix)
+        {
+            if (!value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (value.Length == prefix.Length)
+            {
+                return true;
+            }
+
+            char next = value[prefix.Length];
+            return char.IsDigit(next) || next is '-' or '_' or '.';
+        }
+
+        internal static bool IsMacOsPhysicalEnName(string name)
+        {
+            string trimmed = name.Trim();
+            if (trimmed.Length < 3 ||
+                !trimmed.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            for (int i = 2; i < trimmed.Length; i++)
+            {
+                if (!char.IsAsciiDigit(trimmed[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private static bool IsLoopbackHost(string host)
