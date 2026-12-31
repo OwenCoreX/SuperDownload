@@ -52,15 +52,27 @@ namespace SuperDownload.ConsoleApp.UI
         Exception? FailureException = null);
 
     /// <summary>
-    /// Interactive post-download summary screen supporting a side-by-side dual-column layout
-    /// with independent pane scrolling as well as a classic single-column report layout.
-    /// 交互式下载完成总结界面，支持带独立滚动条的双栏布局以及经典单栏报告布局。
+    /// Interactive post-download summary screen with an <c>htop</c>-style top section tab bar
+    /// and a clean single-column scrollable report layout.
+    /// 交互式下载完成总结界面，采用顶部 <c>htop</c> 风格栏目页签栏与清晰的单栏滚动报告布局。
     /// </summary>
     public static partial class SummaryScreen
     {
-        private const int DualColumnMinWidth = 120;
-        private static readonly Rgb FocusedHeaderBg = new(24, 52, 82);
-        private static readonly Rgb UnfocusedHeaderBg = new(31, 41, 55);
+        internal const string ActionTabAll = "tab-all";
+        internal const string ActionTabGeneral = "tab-general";
+        internal const string ActionTabHashes = "tab-hashes";
+        internal const string ActionTabWorkers = "tab-workers";
+        internal const string ActionTabDiagnostics = "tab-diagnostics";
+
+        private static readonly string[] TabOrder =
+        [
+            ActionTabAll,
+            ActionTabGeneral,
+            ActionTabHashes,
+            ActionTabWorkers,
+            ActionTabDiagnostics
+        ];
+
         private static readonly Rgb WarningBannerBg = new(34, 32, 26);
         private static readonly Rgb WarningBannerFg = new(226, 183, 105);
         private static readonly Rgb ErrorBannerBg = new(127, 29, 29);
@@ -74,8 +86,9 @@ namespace SuperDownload.ConsoleApp.UI
         private sealed record DragScreenEvent(ConsoleMouseClick Drag) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
-        private sealed class RenderState
+        internal sealed class RenderState
         {
+            public string ActiveTab { get; set; } = ActionTabGeneral;
             public bool ConfirmingDelete { get; set; }
             public bool ConfirmingRedownload { get; set; }
             public bool IsViewingErrorDetails { get; set; }
@@ -84,21 +97,15 @@ namespace SuperDownload.ConsoleApp.UI
             public HashVerificationResult? CurrentVerification { get; set; }
             public string? StatusNotice { get; set; }
             public bool StatusNoticeIsError { get; set; }
-            public int FocusedColumn { get; set; } // 0 = left, 1 = right
-            public int LeftScrollOffset { get; set; }
-            public int RightScrollOffset { get; set; }
-            public int SingleScrollOffset { get; set; }
-            public int LeftTotalLines { get; set; }
-            public int RightTotalLines { get; set; }
-            public int SingleTotalLines { get; set; }
-            public int ContentStartRow { get; set; } = 1;
+            public int ScrollOffset { get; set; }
+            public int TotalLines { get; set; }
+            public int TopBarStartRow { get; set; } = 1;
+            public int ContentStartRow { get; set; } = 2;
             public int ViewportRows { get; set; }
-            public int DividerCol { get; set; } = -1;
-            public int LeftScrollbarCol { get; set; } = -1;
-            public int RightScrollbarCol { get; set; } = -1;
-            public int DraggingScrollbar { get; set; } = -1; // -1 none, 0 left, 1 right, 2 single
-            public bool IsSideBySide { get; set; }
+            public int ScrollbarCol { get; set; } = -1;
+            public int DraggingScrollbar { get; set; } = -1; // -1 none, 0 content, 1 error details
             public int BottomBarStartRow { get; set; }
+            public IReadOnlyList<HtopHitbox> TopBarHitboxes { get; set; } = Array.Empty<HtopHitbox>();
             public IReadOnlyList<HtopHitbox> Hitboxes { get; set; } = Array.Empty<HtopHitbox>();
         }
 
@@ -244,6 +251,23 @@ namespace SuperDownload.ConsoleApp.UI
                 return null;
             }
 
+            // Top htop section tab bar hitboxes (disabled while viewing error details)
+            if (!state.IsViewingErrorDetails && state.TopBarHitboxes.Count > 0)
+            {
+                int topBarRowOffset = click.Y - state.TopBarStartRow;
+                if (topBarRowOffset >= 0)
+                {
+                    foreach (HtopHitbox hb in state.TopBarHitboxes)
+                    {
+                        if (hb.RowOffset == topBarRowOffset && click.X >= hb.StartCol && click.X < hb.EndColExclusive)
+                        {
+                            state.DraggingScrollbar = -1;
+                            return ExecuteAction(hb.ActionId, data, settings, strings, state);
+                        }
+                    }
+                }
+            }
+
             // Bottom htop action bar hitboxes
             int barRowOffset = click.Y - state.BottomBarStartRow;
             if (barRowOffset >= 0)
@@ -258,27 +282,13 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            // Clicking on a scrollbar jumps proportionally to that position
+            // Clicking on the scrollbar jumps proportionally to that position
             if (TryHandleScrollbarPointer(click.X, click.Y, state, isDrag: false))
             {
                 return null;
             }
 
             state.DraggingScrollbar = -1;
-
-            // Clicking a column in side-by-side dual mode switches focus
-            if (state.IsSideBySide && state.DividerCol > 0 && click.Y >= 1 && click.Y < state.BottomBarStartRow)
-            {
-                if (click.X < state.DividerCol)
-                {
-                    state.FocusedColumn = 0;
-                }
-                else if (click.X > state.DividerCol)
-                {
-                    state.FocusedColumn = 1;
-                }
-            }
-
             return null;
         }
 
@@ -287,29 +297,11 @@ namespace SuperDownload.ConsoleApp.UI
             int delta = wheel.Delta > 0 ? -3 : 3;
             if (state.IsViewingErrorDetails)
             {
-                int maxErr = Math.Max(0, state.ErrorDetailsTotalLines - state.ViewportRows);
-                state.ErrorDetailsScrollOffset = Math.Clamp(state.ErrorDetailsScrollOffset + delta, 0, maxErr);
+                ScrollErrorDetails(state, delta);
                 return;
             }
 
-            if (state.IsSideBySide && state.DividerCol > 0)
-            {
-                if (wheel.X < state.DividerCol)
-                {
-                    int maxLeft = Math.Max(0, state.LeftTotalLines - state.ViewportRows);
-                    state.LeftScrollOffset = Math.Clamp(state.LeftScrollOffset + delta, 0, maxLeft);
-                }
-                else
-                {
-                    int maxRight = Math.Max(0, state.RightTotalLines - state.ViewportRows);
-                    state.RightScrollOffset = Math.Clamp(state.RightScrollOffset + delta, 0, maxRight);
-                }
-            }
-            else
-            {
-                int maxSingle = Math.Max(0, state.SingleTotalLines - state.ViewportRows);
-                state.SingleScrollOffset = Math.Clamp(state.SingleScrollOffset + delta, 0, maxSingle);
-            }
+            ScrollContent(state, delta);
         }
 
         private static bool HandleMouseDrag(ConsoleMouseClick drag, RenderState state)
@@ -338,30 +330,9 @@ namespace SuperDownload.ConsoleApp.UI
                 targetBar = state.DraggingScrollbar;
                 relY = Math.Clamp(relY, 0, state.ViewportRows - 1);
             }
-            else if (inViewportRows)
+            else if (inViewportRows && state.ScrollbarCol >= 0 && x == state.ScrollbarCol)
             {
-                if (state.IsViewingErrorDetails)
-                {
-                    if (state.RightScrollbarCol >= 0 && x == state.RightScrollbarCol)
-                    {
-                        targetBar = 3;
-                    }
-                }
-                else if (state.IsSideBySide)
-                {
-                    if (state.LeftScrollbarCol >= 0 && x == state.LeftScrollbarCol)
-                    {
-                        targetBar = 0;
-                    }
-                    else if (state.RightScrollbarCol >= 0 && x == state.RightScrollbarCol)
-                    {
-                        targetBar = 1;
-                    }
-                }
-                else if (state.RightScrollbarCol >= 0 && x == state.RightScrollbarCol)
-                {
-                    targetBar = 2;
-                }
+                targetBar = state.IsViewingErrorDetails ? 1 : 0;
             }
 
             if (targetBar < 0)
@@ -374,27 +345,15 @@ namespace SuperDownload.ConsoleApp.UI
                 ? 0.0
                 : Math.Clamp((double)relY / (state.ViewportRows - 1), 0.0, 1.0);
 
-            if (targetBar == 0)
-            {
-                int maxLeft = Math.Max(0, state.LeftTotalLines - state.ViewportRows);
-                state.LeftScrollOffset = Math.Clamp((int)Math.Round(ratio * maxLeft), 0, maxLeft);
-                state.FocusedColumn = 0;
-            }
-            else if (targetBar == 1)
-            {
-                int maxRight = Math.Max(0, state.RightTotalLines - state.ViewportRows);
-                state.RightScrollOffset = Math.Clamp((int)Math.Round(ratio * maxRight), 0, maxRight);
-                state.FocusedColumn = 1;
-            }
-            else if (targetBar == 3)
+            if (targetBar == 1)
             {
                 int maxErr = Math.Max(0, state.ErrorDetailsTotalLines - state.ViewportRows);
                 state.ErrorDetailsScrollOffset = Math.Clamp((int)Math.Round(ratio * maxErr), 0, maxErr);
             }
             else
             {
-                int maxSingle = Math.Max(0, state.SingleTotalLines - state.ViewportRows);
-                state.SingleScrollOffset = Math.Clamp((int)Math.Round(ratio * maxSingle), 0, maxSingle);
+                int maxScroll = Math.Max(0, state.TotalLines - state.ViewportRows);
+                state.ScrollOffset = Math.Clamp((int)Math.Round(ratio * maxScroll), 0, maxScroll);
             }
 
             return true;
@@ -547,44 +506,67 @@ namespace SuperDownload.ConsoleApp.UI
                     VerifyClipboardHash(data, strings, state);
                     return null;
 
-                case ConsoleKey.LeftArrow:
-                    if (state.IsSideBySide)
-                    {
-                        state.FocusedColumn = 0;
-                    }
+                case ConsoleKey.D0:
+                case ConsoleKey.NumPad0:
+                    SelectTab(state, ActionTabAll);
+                    return null;
 
+                case ConsoleKey.D1:
+                case ConsoleKey.NumPad1:
+                    SelectTab(state, ActionTabGeneral);
+                    return null;
+
+                case ConsoleKey.D2:
+                case ConsoleKey.NumPad2:
+                    SelectTab(state, ActionTabHashes);
+                    return null;
+
+                case ConsoleKey.D3:
+                case ConsoleKey.NumPad3:
+                    SelectTab(state, ActionTabWorkers);
+                    return null;
+
+                case ConsoleKey.D4:
+                case ConsoleKey.NumPad4:
+                    SelectTab(state, ActionTabDiagnostics);
+                    return null;
+
+                case ConsoleKey.LeftArrow:
+                    SwitchTabByDelta(state, -1);
                     return null;
 
                 case ConsoleKey.RightArrow:
-                    if (state.IsSideBySide)
-                    {
-                        state.FocusedColumn = 1;
-                    }
-
+                    SwitchTabByDelta(state, 1);
                     return null;
 
                 case ConsoleKey.Tab:
-                    if (state.IsSideBySide)
-                    {
-                        state.FocusedColumn = state.FocusedColumn == 0 ? 1 : 0;
-                    }
-
+                    SwitchTabByDelta(state, key.Shift ? -1 : 1);
                     return null;
 
                 case ConsoleKey.UpArrow:
-                    ScrollActivePane(state, -1);
+                case ConsoleKey.K:
+                    ScrollContent(state, -1);
                     return null;
 
                 case ConsoleKey.DownArrow:
-                    ScrollActivePane(state, 1);
+                case ConsoleKey.J:
+                    ScrollContent(state, 1);
                     return null;
 
                 case ConsoleKey.PageUp:
-                    ScrollActivePane(state, -Math.Max(1, state.ViewportRows - 1));
+                    ScrollContent(state, -Math.Max(1, state.ViewportRows - 1));
                     return null;
 
                 case ConsoleKey.PageDown:
-                    ScrollActivePane(state, Math.Max(1, state.ViewportRows - 1));
+                    ScrollContent(state, Math.Max(1, state.ViewportRows - 1));
+                    return null;
+
+                case ConsoleKey.Home:
+                    state.ScrollOffset = 0;
+                    return null;
+
+                case ConsoleKey.End:
+                    state.ScrollOffset = Math.Max(0, state.TotalLines - state.ViewportRows);
                     return null;
 
                 default:
@@ -616,9 +598,50 @@ namespace SuperDownload.ConsoleApp.UI
                 "error_details_copy" => CopyErrorDetailsAction(data, strings, state),
                 "error_details_back" => ExitErrorDetailsViewAction(state),
                 "verify_paste" => TriggerVerifyClipboardHash(data, strings, state),
+                ActionTabAll or ActionTabGeneral or ActionTabHashes or ActionTabWorkers or ActionTabDiagnostics => SelectTabAction(state, actionId),
                 "quit" => SummaryAction.Quit,
                 _ => null
             };
+        }
+
+        private static SummaryAction? SelectTabAction(RenderState state, string tabActionId)
+        {
+            SelectTab(state, tabActionId);
+            return null;
+        }
+
+        internal static void SelectTab(RenderState state, string tabActionId)
+        {
+            // Clicking an already active single-section tab toggles back to All view for convenience.
+            if (!string.Equals(tabActionId, ActionTabAll, StringComparison.Ordinal) &&
+                string.Equals(state.ActiveTab, tabActionId, StringComparison.Ordinal))
+            {
+                state.ActiveTab = ActionTabAll;
+            }
+            else
+            {
+                state.ActiveTab = tabActionId;
+            }
+
+            state.ScrollOffset = 0;
+        }
+
+        internal static void SwitchTabByDelta(RenderState state, int delta)
+        {
+            int currentIndex = Array.IndexOf(TabOrder, state.ActiveTab);
+            if (currentIndex < 0)
+            {
+                currentIndex = 0;
+            }
+
+            int nextIndex = (currentIndex + delta) % TabOrder.Length;
+            if (nextIndex < 0)
+            {
+                nextIndex += TabOrder.Length;
+            }
+
+            state.ActiveTab = TabOrder[nextIndex];
+            state.ScrollOffset = 0;
         }
 
         private static SummaryAction? TriggerVerifyClipboardHash(SummaryData data, ConsoleStrings strings, RenderState state)
@@ -776,26 +799,10 @@ namespace SuperDownload.ConsoleApp.UI
             state.ErrorDetailsScrollOffset = Math.Clamp(state.ErrorDetailsScrollOffset + delta, 0, maxErr);
         }
 
-        private static void ScrollActivePane(RenderState state, int delta)
+        private static void ScrollContent(RenderState state, int delta)
         {
-            if (state.IsSideBySide)
-            {
-                if (state.FocusedColumn == 0)
-                {
-                    int maxLeft = Math.Max(0, state.LeftTotalLines - state.ViewportRows);
-                    state.LeftScrollOffset = Math.Clamp(state.LeftScrollOffset + delta, 0, maxLeft);
-                }
-                else
-                {
-                    int maxRight = Math.Max(0, state.RightTotalLines - state.ViewportRows);
-                    state.RightScrollOffset = Math.Clamp(state.RightScrollOffset + delta, 0, maxRight);
-                }
-            }
-            else
-            {
-                int maxSingle = Math.Max(0, state.SingleTotalLines - state.ViewportRows);
-                state.SingleScrollOffset = Math.Clamp(state.SingleScrollOffset + delta, 0, maxSingle);
-            }
+            int maxScroll = Math.Max(0, state.TotalLines - state.ViewportRows);
+            state.ScrollOffset = Math.Clamp(state.ScrollOffset + delta, 0, maxScroll);
         }
 
     }

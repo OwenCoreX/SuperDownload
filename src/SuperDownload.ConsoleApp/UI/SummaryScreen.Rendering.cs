@@ -42,94 +42,116 @@ namespace SuperDownload.ConsoleApp.UI
             state.BottomBarStartRow = bottomBarStartRow;
             state.Hitboxes = hitboxes;
 
-            bool useSideBySide = width >= DualColumnMinWidth;
-            state.IsSideBySide = useSideBySide;
-
             bool hasStatusNotice = !string.IsNullOrWhiteSpace(state.StatusNotice) && bottomBarStartRow >= 5;
             int contentBottomRow = hasStatusNotice ? bottomBarStartRow - 1 : bottomBarStartRow;
 
-            // 2.5 Prominent banner right below header (Hash MISMATCH > Diagnostics > Hash MATCH)
-            int bodyStartRow = 1;
-            if (state.CurrentVerification is { HasExpected: true, IsMatch: false } mismatchVer && contentBottomRow >= 5)
-            {
-                string alg = mismatchVer.Expected?.Algorithm ?? "HASH";
-                string bannerText = " " + strings.SummaryHashVerifyBannerMismatch(alg);
-                AnsiWriter.WriteAt(
-                    0,
-                    1,
-                    [
-                        new ColoredSegment(
-                            TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
-                            Fg: UIColors.Yellow,
-                            Bg: ErrorBannerBg,
-                            Bold: true,
-                            FallbackFg: ConsoleColor.Yellow,
-                            FallbackBg: ConsoleColor.DarkRed)
-                    ],
-                    width,
-                    padRight: true);
-                bodyStartRow = 2;
-            }
-            else if (data.IsSuccess && data.Diagnostics is { Count: > 0 })
-            {
-                int warnCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
-                int errCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
-                if ((warnCount > 0 || errCount > 0) && contentBottomRow >= 5)
-                {
-                    bool hasErrors = errCount > 0;
-                    string bannerText = " " + strings.SummaryDiagnosticsBanner(warnCount, errCount, useSideBySide);
-                    Rgb bannerFg = hasErrors ? UIColors.Yellow : WarningBannerFg;
-                    Rgb bannerBg = hasErrors ? ErrorBannerBg : WarningBannerBg;
-                    ConsoleColor bannerFallbackBg = hasErrors ? ConsoleColor.DarkRed : ConsoleColor.Black;
-                    AnsiWriter.WriteAt(
-                        0,
-                        1,
-                        [
-                            new ColoredSegment(
-                                TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
-                                Fg: bannerFg,
-                                Bg: bannerBg,
-                                Bold: hasErrors,
-                                FallbackFg: ConsoleColor.Yellow,
-                                FallbackBg: bannerFallbackBg)
-                        ],
-                        width,
-                        padRight: true);
-                    bodyStartRow = 2;
-                }
-            }
-            else if (state.CurrentVerification is { HasExpected: true, IsMatch: true } matchVer && contentBottomRow >= 5)
-            {
-                string alg = matchVer.Expected?.Algorithm ?? "HASH";
-                string bannerText = " " + strings.SummaryHashVerifyBannerMatch(alg);
-                AnsiWriter.WriteAt(
-                    0,
-                    1,
-                    [
-                        new ColoredSegment(
-                            TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
-                            Fg: UIColors.BrightGreen,
-                            Bg: SuccessBannerBg,
-                            Bold: true,
-                            FallbackFg: ConsoleColor.Green,
-                            FallbackBg: ConsoleColor.DarkGreen)
-                    ],
-                    width,
-                    padRight: true);
-                bodyStartRow = 2;
-            }
-
             if (state.IsViewingErrorDetails)
             {
+                state.TopBarHitboxes = Array.Empty<HtopHitbox>();
                 RenderErrorDetailsView(data, strings, width, 1, contentBottomRow, state);
-            }
-            else if (useSideBySide)
-            {
-                RenderDualSideBySide(data, strings, width, bodyStartRow, contentBottomRow, state);
             }
             else
             {
-                RenderSingleColumn(data, strings, width, bodyStartRow, contentBottomRow, showWorkers: true, state);
+                // 2.2 Top htop section tab bar
+                HtopItem[] topTabItems = BuildTopTabItems(data, strings);
+                IReadOnlyList<IReadOnlyList<ColoredSegment>> topTabRows = HtopBar.LayoutTabs(
+                    topTabItems,
+                    state.ActiveTab,
+                    width,
+                    out IReadOnlyList<HtopHitbox> topHitboxes);
+                state.TopBarStartRow = 1;
+                state.TopBarHitboxes = topHitboxes;
+
+                int topBarRowCount = Math.Max(1, topTabRows.Count);
+                for (int i = 0; i < topTabRows.Count; i++)
+                {
+                    AnsiWriter.WriteAt(0, 1 + i, topTabRows[i], width, padRight: true);
+                }
+
+                int bodyStartRow = 1 + topBarRowCount;
+                bool renderedBanner = false;
+
+                // 2.5 Prominent banner right below top tab bar (Hash MISMATCH > Diagnostics > Hash MATCH)
+                if (state.CurrentVerification is { HasExpected: true, IsMatch: false } mismatchVer && contentBottomRow >= bodyStartRow + 3)
+                {
+                    string alg = mismatchVer.Expected?.Algorithm ?? "HASH";
+                    string bannerText = " " + strings.SummaryHashVerifyBannerMismatch(alg);
+                    AnsiWriter.WriteAt(
+                        0,
+                        bodyStartRow,
+                        [
+                            new ColoredSegment(
+                                TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                                Fg: UIColors.Yellow,
+                                Bg: ErrorBannerBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.Yellow,
+                                FallbackBg: ConsoleColor.DarkRed)
+                        ],
+                        width,
+                        padRight: true);
+                    bodyStartRow++;
+                    renderedBanner = true;
+                }
+                else if (data.IsSuccess && data.Diagnostics is { Count: > 0 })
+                {
+                    int warnCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+                    int errCount = data.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
+                    if ((warnCount > 0 || errCount > 0) && contentBottomRow >= bodyStartRow + 3)
+                    {
+                        bool hasErrors = errCount > 0;
+                        string bannerText = " " + strings.SummaryDiagnosticsBanner(warnCount, errCount);
+                        Rgb bannerFg = hasErrors ? UIColors.Yellow : WarningBannerFg;
+                        Rgb bannerBg = hasErrors ? ErrorBannerBg : WarningBannerBg;
+                        ConsoleColor bannerFallbackBg = hasErrors ? ConsoleColor.DarkRed : ConsoleColor.Black;
+                        AnsiWriter.WriteAt(
+                            0,
+                            bodyStartRow,
+                            [
+                                new ColoredSegment(
+                                    TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                                    Fg: bannerFg,
+                                    Bg: bannerBg,
+                                    Bold: hasErrors,
+                                    FallbackFg: ConsoleColor.Yellow,
+                                    FallbackBg: bannerFallbackBg)
+                            ],
+                            width,
+                            padRight: true);
+                        bodyStartRow++;
+                        renderedBanner = true;
+                    }
+                }
+                else if (state.CurrentVerification is { HasExpected: true, IsMatch: true } matchVer && contentBottomRow >= bodyStartRow + 3)
+                {
+                    string alg = matchVer.Expected?.Algorithm ?? "HASH";
+                    string bannerText = " " + strings.SummaryHashVerifyBannerMatch(alg);
+                    AnsiWriter.WriteAt(
+                        0,
+                        bodyStartRow,
+                        [
+                            new ColoredSegment(
+                                TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                                Fg: UIColors.BrightGreen,
+                                Bg: SuccessBannerBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.Green,
+                                FallbackBg: ConsoleColor.DarkGreen)
+                        ],
+                        width,
+                        padRight: true);
+                    bodyStartRow++;
+                    renderedBanner = true;
+                }
+
+                // Add a 1-row visual breathing gap below the tab bar when there is no banner and enough height.
+                if (!renderedBanner && height >= 16 && contentBottomRow > bodyStartRow + 1)
+                {
+                    AnsiWriter.ClearRow(bodyStartRow, width);
+                    bodyStartRow++;
+                }
+
+                RenderSingleColumn(data, strings, width, bodyStartRow, contentBottomRow, state);
             }
 
             // 2.9 Optional transient status notice row (e.g. clipboard hash verification feedback)
@@ -164,146 +186,19 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static void RenderDualSideBySide(
-            SummaryData data,
-            ConsoleStrings strings,
-            int width,
-            int bodyStartRow,
-            int bottomBarStartRow,
-            RenderState state)
+        internal static HtopItem[] BuildTopTabItems(SummaryData data, ConsoleStrings strings)
         {
-            int leftPaneWidth = (width - 1) / 2;
-            int dividerCol = leftPaneWidth;
-            int rightPaneStartCol = leftPaneWidth + 1;
-            int rightPaneWidth = width - rightPaneStartCol;
+            int issueCount = data.Diagnostics?
+                .Count(d => d.Severity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error) ?? 0;
 
-            state.DividerCol = dividerCol;
-            state.LeftScrollbarCol = leftPaneWidth - 1;
-            state.RightScrollbarCol = width - 1;
-
-            // Pane headers with active focus indicator
-            int headerRow = bodyStartRow;
-            bool leftFocused = state.FocusedColumn == 0;
-            bool rightFocused = state.FocusedColumn == 1;
-
-            bool hasIssues = HasDiagnosticIssues(data);
-            string leftHeaderTitle = (leftFocused ? "▸ " : "  ") + $"{strings.SummarySectionGeneral} & {strings.SummarySectionHashes}";
-            string rightHeaderTitle = (rightFocused ? "▸ " : "  ") + (hasIssues
-                ? $"{strings.SummarySectionWorkers} & {strings.SummarySectionDiagnostics}"
-                : strings.SummarySectionWorkers);
-            string focusHint = $" {strings.SummaryFocusHint} ";
-
-            AnsiWriter.WriteAt(
-                0,
-                headerRow,
-                [
-                    new ColoredSegment(
-                        TextWidth.Fit(leftHeaderTitle, leftPaneWidth, padRight: true),
-                        Fg: leftFocused ? UIColors.White : UIColors.Gray,
-                        Bg: leftFocused ? FocusedHeaderBg : UnfocusedHeaderBg,
-                        Bold: leftFocused,
-                        FallbackFg: leftFocused ? ConsoleColor.White : ConsoleColor.Gray,
-                        FallbackBg: leftFocused ? ConsoleColor.DarkBlue : ConsoleColor.Black)
-                ],
-                leftPaneWidth,
-                padRight: true);
-
-            AnsiWriter.WriteAt(
-                dividerCol,
-                headerRow,
-                [new ColoredSegment("│", Fg: UIColors.HtopCyan, Bold: true, FallbackFg: ConsoleColor.Cyan)],
-                1);
-
-            int hintCols = TextWidth.Measure(focusHint);
-            int rightTitleBudget = Math.Max(10, rightPaneWidth - hintCols);
-            var rightHeaderSegs = new List<ColoredSegment>
-            {
-                new(
-                    TextWidth.Fit(rightHeaderTitle, rightTitleBudget, padRight: true),
-                    Fg: rightFocused ? UIColors.White : UIColors.Gray,
-                    Bg: rightFocused ? FocusedHeaderBg : UnfocusedHeaderBg,
-                    Bold: rightFocused,
-                    FallbackFg: rightFocused ? ConsoleColor.White : ConsoleColor.Gray,
-                    FallbackBg: rightFocused ? ConsoleColor.DarkBlue : ConsoleColor.Black)
-            };
-            if (rightPaneWidth > rightTitleBudget)
-            {
-                rightHeaderSegs.Add(new ColoredSegment(
-                    TextWidth.Fit(focusHint, rightPaneWidth - rightTitleBudget, padRight: true),
-                    Fg: UIColors.HtopCyan,
-                    Bg: rightFocused ? FocusedHeaderBg : UnfocusedHeaderBg,
-                    FallbackFg: ConsoleColor.Cyan,
-                    FallbackBg: rightFocused ? ConsoleColor.DarkBlue : ConsoleColor.Black));
-            }
-
-            AnsiWriter.WriteAt(rightPaneStartCol, headerRow, rightHeaderSegs, rightPaneWidth, padRight: true);
-
-            // Build content lines for both columns (reserve 1 col left margin + 1 col right scrollbar per pane)
-            int leftContentWidth = Math.Max(20, leftPaneWidth - 2);
-            int rightContentWidth = Math.Max(20, rightPaneWidth - 2);
-
-            List<IReadOnlyList<ColoredSegment>> leftLines = BuildLeftColumnLines(data, strings, leftContentWidth, state.CurrentVerification);
-            List<IReadOnlyList<ColoredSegment>> rightLines = BuildRightColumnLines(data, strings, rightContentWidth);
-
-            int contentStartRow = headerRow + 1;
-            int viewportRows = Math.Max(1, bottomBarStartRow - contentStartRow);
-
-            state.ContentStartRow = contentStartRow;
-            state.ViewportRows = viewportRows;
-            state.LeftTotalLines = leftLines.Count;
-            state.RightTotalLines = rightLines.Count;
-
-            int maxLeftScroll = Math.Max(0, leftLines.Count - viewportRows);
-            int maxRightScroll = Math.Max(0, rightLines.Count - viewportRows);
-            state.LeftScrollOffset = Math.Clamp(state.LeftScrollOffset, 0, maxLeftScroll);
-            state.RightScrollOffset = Math.Clamp(state.RightScrollOffset, 0, maxRightScroll);
-
-            ComputeScrollbar(leftLines.Count, viewportRows, state.LeftScrollOffset, out bool leftBar, out int leftThumbStart, out int leftThumbSize);
-            ComputeScrollbar(rightLines.Count, viewportRows, state.RightScrollOffset, out bool rightBar, out int rightThumbStart, out int rightThumbSize);
-
-            for (int r = 0; r < viewportRows; r++)
-            {
-                int screenRow = contentStartRow + r;
-
-                // Left pane row
-                int lIdx = state.LeftScrollOffset + r;
-                if (lIdx < leftLines.Count)
-                {
-                    var segs = new List<ColoredSegment>(leftLines[lIdx].Count + 1) { new(" ") };
-                    segs.AddRange(leftLines[lIdx]);
-                    AnsiWriter.WriteAt(0, screenRow, segs, leftPaneWidth - 1, padRight: true);
-                }
-                else
-                {
-                    AnsiWriter.WriteAt(0, screenRow, Array.Empty<ColoredSegment>(), leftPaneWidth - 1, padRight: true);
-                }
-
-                // Left scrollbar
-                WriteScrollbarCell(leftPaneWidth - 1, screenRow, leftBar, r >= leftThumbStart && r < leftThumbStart + leftThumbSize, leftFocused);
-
-                // Center divider
-                AnsiWriter.WriteAt(
-                    dividerCol,
-                    screenRow,
-                    [new ColoredSegment("│", Fg: UIColors.DarkGray, FallbackFg: ConsoleColor.DarkGray)],
-                    1);
-
-                // Right pane row
-                int rIdx = state.RightScrollOffset + r;
-                if (rIdx < rightLines.Count)
-                {
-                    var segs = new List<ColoredSegment>(rightLines[rIdx].Count + 1) { new(" ") };
-                    segs.AddRange(rightLines[rIdx]);
-                    AnsiWriter.WriteAt(rightPaneStartCol, screenRow, segs, rightPaneWidth - 1, padRight: true);
-                }
-                else
-                {
-                    AnsiWriter.WriteAt(rightPaneStartCol, screenRow, Array.Empty<ColoredSegment>(), rightPaneWidth - 1, padRight: true);
-                }
-
-                // Right scrollbar
-                WriteScrollbarCell(width - 1, screenRow, rightBar, r >= rightThumbStart && r < rightThumbStart + rightThumbSize, rightFocused);
-            }
+            return
+            [
+                new("0", strings.SummarySectionAll, ActionTabAll),
+                new("1", strings.SummarySectionGeneralShort, ActionTabGeneral),
+                new("2", strings.SummarySectionHashesShort, ActionTabHashes),
+                new("3", strings.SummarySectionWorkersShort, ActionTabWorkers),
+                new("4", strings.SummarySectionDiagnosticsTab(issueCount), ActionTabDiagnostics)
+            ];
         }
 
         private static void RenderSingleColumn(
@@ -312,41 +207,29 @@ namespace SuperDownload.ConsoleApp.UI
             int width,
             int bodyStartRow,
             int bottomBarStartRow,
-            bool showWorkers,
             RenderState state)
         {
-            state.DividerCol = -1;
-            state.LeftScrollbarCol = -1;
-            state.RightScrollbarCol = width - 1;
+            state.ScrollbarCol = width - 1;
 
             int contentWidth = Math.Max(20, width - 2);
-            List<IReadOnlyList<ColoredSegment>> lines = BuildLeftColumnLines(data, strings, contentWidth, state.CurrentVerification);
-
-            lines.Add(Array.Empty<ColoredSegment>());
-            if (showWorkers)
-            {
-                lines.AddRange(BuildWorkerLines(data, strings, contentWidth));
-                lines.Add(Array.Empty<ColoredSegment>());
-            }
-
-            lines.AddRange(BuildDiagnosticsLines(data, strings, contentWidth));
+            List<IReadOnlyList<ColoredSegment>> lines = BuildContentLines(data, state, strings, contentWidth);
 
             int contentStartRow = bodyStartRow;
             int viewportRows = Math.Max(1, bottomBarStartRow - contentStartRow);
 
             state.ContentStartRow = contentStartRow;
             state.ViewportRows = viewportRows;
-            state.SingleTotalLines = lines.Count;
+            state.TotalLines = lines.Count;
 
             int maxScroll = Math.Max(0, lines.Count - viewportRows);
-            state.SingleScrollOffset = Math.Clamp(state.SingleScrollOffset, 0, maxScroll);
+            state.ScrollOffset = Math.Clamp(state.ScrollOffset, 0, maxScroll);
 
-            ComputeScrollbar(lines.Count, viewportRows, state.SingleScrollOffset, out bool showBar, out int thumbStart, out int thumbSize);
+            ComputeScrollbar(lines.Count, viewportRows, state.ScrollOffset, out bool showBar, out int thumbStart, out int thumbSize);
 
             for (int r = 0; r < viewportRows; r++)
             {
                 int screenRow = contentStartRow + r;
-                int idx = state.SingleScrollOffset + r;
+                int idx = state.ScrollOffset + r;
 
                 if (idx < lines.Count)
                 {
@@ -363,11 +246,56 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static List<IReadOnlyList<ColoredSegment>> BuildLeftColumnLines(
+        internal static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
+            SummaryData data,
+            RenderState state,
+            ConsoleStrings strings,
+            int width)
+        {
+            var lines = new List<IReadOnlyList<ColoredSegment>>();
+
+            bool ShowSection(string tabActionId) =>
+                string.Equals(state.ActiveTab, ActionTabAll, StringComparison.Ordinal) ||
+                string.Equals(state.ActiveTab, tabActionId, StringComparison.Ordinal);
+
+            void AddSectionGapIfNeeded()
+            {
+                if (lines.Count > 0)
+                {
+                    lines.Add(Array.Empty<ColoredSegment>());
+                }
+            }
+
+            if (ShowSection(ActionTabGeneral))
+            {
+                lines.AddRange(BuildGeneralLines(data, strings, width));
+            }
+
+            if (ShowSection(ActionTabHashes))
+            {
+                AddSectionGapIfNeeded();
+                lines.AddRange(BuildHashLines(data, strings, width, state.CurrentVerification));
+            }
+
+            if (ShowSection(ActionTabWorkers))
+            {
+                AddSectionGapIfNeeded();
+                lines.AddRange(BuildWorkerLines(data, strings, width));
+            }
+
+            if (ShowSection(ActionTabDiagnostics))
+            {
+                AddSectionGapIfNeeded();
+                lines.AddRange(BuildDiagnosticsLines(data, strings, width));
+            }
+
+            return lines;
+        }
+
+        private static List<IReadOnlyList<ColoredSegment>> BuildGeneralLines(
             SummaryData data,
             ConsoleStrings strings,
-            int width,
-            HashVerificationResult? verification = null)
+            int width)
         {
             var lines = new List<IReadOnlyList<ColoredSegment>>();
             int labelColWidth = strings.IsZhCn ? 14 : 16;
@@ -455,8 +383,28 @@ namespace SuperDownload.ConsoleApp.UI
             AddField(lines, strings.SummaryLabelHashDuration, FormatDuration(data.HashDuration), labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
             AddField(lines, strings.SummaryLabelTotalDuration, FormatDuration(data.TotalDuration), labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
 
-            // Hash Checksums section
+            // Paths
             lines.Add(Array.Empty<ColoredSegment>());
+            AddField(lines, strings.SummaryLabelFilePath, data.FullFilePath, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
+            AddField(lines, strings.SummaryLabelFolderPath, data.FullFolderPath, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
+            if (!string.IsNullOrWhiteSpace(data.LogFilePath))
+            {
+                AddField(lines, strings.SummaryLabelLogPath, data.LogFilePath, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
+            }
+
+            return lines;
+        }
+
+        private static List<IReadOnlyList<ColoredSegment>> BuildHashLines(
+            SummaryData data,
+            ConsoleStrings strings,
+            int width,
+            HashVerificationResult? verification = null)
+        {
+            var lines = new List<IReadOnlyList<ColoredSegment>>();
+            int labelColWidth = strings.IsZhCn ? 14 : 16;
+            int valueWidth = Math.Max(12, width - labelColWidth - 2);
+
             lines.Add(MakeSectionHeader(strings.SummarySectionHashes, width));
 
             if (verification is { HasExpected: true } ver && ver.Expected != null)
@@ -511,36 +459,8 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            // Paths
-            lines.Add(Array.Empty<ColoredSegment>());
-            AddField(lines, strings.SummaryLabelFilePath, data.FullFilePath, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White);
-            AddField(lines, strings.SummaryLabelFolderPath, data.FullFolderPath, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
-            if (!string.IsNullOrWhiteSpace(data.LogFilePath))
-            {
-                AddField(lines, strings.SummaryLabelLogPath, data.LogFilePath, labelColWidth, valueWidth, UIColors.Gray, ConsoleColor.Gray);
-            }
-
             return lines;
         }
-
-        private static List<IReadOnlyList<ColoredSegment>> BuildRightColumnLines(
-            SummaryData data,
-            ConsoleStrings strings,
-            int width)
-        {
-            var lines = new List<IReadOnlyList<ColoredSegment>>();
-            lines.AddRange(BuildWorkerLines(data, strings, width));
-            if (HasDiagnosticIssues(data))
-            {
-                lines.Add(Array.Empty<ColoredSegment>());
-                lines.AddRange(BuildDiagnosticsLines(data, strings, width));
-            }
-            return lines;
-        }
-
-        private static bool HasDiagnosticIssues(SummaryData data) =>
-            data.Diagnostics != null &&
-            data.Diagnostics.Any(d => d.Severity is DiagnosticSeverity.Warning or DiagnosticSeverity.Error);
 
         private static List<IReadOnlyList<ColoredSegment>> BuildWorkerLines(
             SummaryData data,
@@ -796,10 +716,7 @@ namespace SuperDownload.ConsoleApp.UI
             int contentBottomRow,
             RenderState state)
         {
-            state.IsSideBySide = false;
-            state.DividerCol = -1;
-            state.LeftScrollbarCol = -1;
-            state.RightScrollbarCol = width - 1;
+            state.ScrollbarCol = width - 1;
             state.ContentStartRow = bodyStartRow;
 
             int viewportRows = Math.Max(1, contentBottomRow - bodyStartRow);

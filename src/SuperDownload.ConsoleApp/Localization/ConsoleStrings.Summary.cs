@@ -14,14 +14,22 @@ namespace SuperDownload.ConsoleApp.Localization
             $"下载失败 ─ {fileName}",
             $"下載失敗 ─ {fileName}");
 
+        public string SummarySectionAll => T("All", "全部", "全部");
         public string SummarySectionGeneral => T("General Summary", "常规总结", "一般總結");
+        public string SummarySectionGeneralShort => T("General", "常规总结", "一般總結");
         public string SummarySectionHashes => T("Hash Checksums", "哈希校验", "雜湊校驗");
+        public string SummarySectionHashesShort => T("Hashes", "哈希校验", "雜湊校驗");
         public string SummarySectionWorkers => T("Worker Summary", "工人总结", "工人總結");
+        public string SummarySectionWorkersShort => T("Workers", "工人总结", "工人總結");
         public string SummarySectionWorkersWithScale(int barScalePercent) => T(
             $"Worker Summary (Bar Full = {barScalePercent}%)",
             $"工人总结 (进度条满格 = {barScalePercent}%)",
             $"工人總結 (進度條滿格 = {barScalePercent}%)");
         public string SummarySectionDiagnostics => T("Errors & Warnings", "错误 / 警告总结", "錯誤 / 警告總結");
+        public string SummarySectionDiagnosticsShort => T("Diagnostics", "错误/警告", "錯誤/警告");
+        public string SummarySectionDiagnosticsTab(int issueCount) => issueCount > 0
+            ? $"{SummarySectionDiagnosticsShort} ({issueCount})"
+            : SummarySectionDiagnosticsShort;
 
         public string SummaryLabelFileName => T("File Name", "文件名", "檔案名稱");
         public string SummaryLabelFileSize => T("File Size", "文件大小", "檔案大小");
@@ -63,63 +71,52 @@ namespace SuperDownload.ConsoleApp.Localization
             $"警告: {warnings}  |  错误: {errors}",
             $"警告: {warnings}  |  錯誤: {errors}");
 
-        public string SummaryDiagnosticsBanner(int warnings, int errors, bool isDualColumn)
+        public string SummaryDiagnosticsBanner(int warnings, int errors)
         {
             if (IsZhTw)
             {
-                string where = isDualColumn ? "請查看右側錯誤/警告總結" : "請查看下方錯誤/警告總結";
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"[!]: 本次下載過程中出現 {warnings} 個警告、{errors} 個錯誤，{where}";
+                    return $"[!]: 本次下載過程中出現 {warnings} 個警告、{errors} 個錯誤，按 4 切換至「{SummarySectionDiagnosticsShort}」查看詳情";
                 }
 
                 if (errors > 0)
                 {
-                    return $"[!]: 本次下載過程中出現 {errors} 個錯誤，{where}";
+                    return $"[!]: 本次下載過程中出現 {errors} 個錯誤，按 4 切換至「{SummarySectionDiagnosticsShort}」查看詳情";
                 }
 
-                string diagWhere = isDualColumn ? "詳情見右側診斷欄" : "詳情見下方診斷欄";
-                return $"[i] 已自動恢復：下載途中發生 {warnings} 次輕微警告，檔案已完整下載，{diagWhere}";
+                return $"[i] 已自動恢復：下載途中發生 {warnings} 次輕微警告，檔案已完整下載，按 4 查看「{SummarySectionDiagnosticsShort}」";
             }
 
             if (IsZhCn)
             {
-                string where = isDualColumn ? "请查看右侧错误/警告总结" : "请查看下方错误/警告总结";
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"[!]: 本次下载过程中出现 {warnings} 个警告、{errors} 个错误，{where}";
+                    return $"[!]: 本次下载过程中出现 {warnings} 个警告、{errors} 个错误，按 4 切换至「{SummarySectionDiagnosticsShort}」查看详情";
                 }
 
                 if (errors > 0)
                 {
-                    return $"[!]: 本次下载过程中出现 {errors} 个错误，{where}";
+                    return $"[!]: 本次下载过程中出现 {errors} 个错误，按 4 切换至「{SummarySectionDiagnosticsShort}」查看详情";
                 }
 
-                string diagWhere = isDualColumn ? "详情见右侧诊断栏" : "详情见下方诊断栏";
-                return $"[i] 已自动恢复：下载途中发生 {warnings} 次轻微警告，文件已完整下载，{diagWhere}";
+                return $"[i] 已自动恢复：下载途中发生 {warnings} 次轻微警告，文件已完整下载，按 4 查看「{SummarySectionDiagnosticsShort}」";
             }
             else
             {
-                string where = isDualColumn ? "see Errors & Warnings on the right" : "see Errors & Warnings below";
                 if (warnings > 0 && errors > 0)
                 {
-                    return $"[!]: {warnings} warning(s) and {errors} error(s) occurred during download — {where}";
+                    return $"[!]: {warnings} warning(s) and {errors} error(s) occurred during download — press 4 for {SummarySectionDiagnosticsShort}";
                 }
 
                 if (errors > 0)
                 {
-                    return $"[!]: {errors} error(s) occurred during download — {where}";
+                    return $"[!]: {errors} error(s) occurred during download — press 4 for {SummarySectionDiagnosticsShort}";
                 }
 
-                string diagWhere = isDualColumn ? "see diagnostics on the right" : "see diagnostics below";
-                return $"[i] Auto-recovered: {warnings} minor warning(s) during download (0 errors) — file complete, {diagWhere}";
+                return $"[i] Auto-recovered: {warnings} minor warning(s) during download (0 errors) — file complete, press 4 for {SummarySectionDiagnosticsShort}";
             }
         }
-
-        public string SummaryFocusHint => T(
-            "←/→/Tab Switch Pane  ↑/↓ Scroll",
-            "←/→/Tab 切换栏  ↑/↓ 滚动",
-            "←/→/Tab 切換欄  ↑/↓ 捲動");
 
         // Bottom htop bar items
         public string SummaryBarDone => T("Done", "完成", "完成");
