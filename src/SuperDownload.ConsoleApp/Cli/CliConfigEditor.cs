@@ -19,7 +19,8 @@ namespace SuperDownload.ConsoleApp.Cli
             string filePath,
             ConsoleStrings strings,
             Func<string, string?>? envVarGetter = null,
-            Func<string, string?>? executableResolver = null)
+            Func<string, string?>? executableResolver = null,
+            Func<string, bool, (bool Success, string? Error)>? guiOpener = null)
         {
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
@@ -28,6 +29,11 @@ namespace SuperDownload.ConsoleApp.Cli
 
             envVarGetter ??= Environment.GetEnvironmentVariable;
             executableResolver ??= FindExecutableOnPath;
+            guiOpener ??= static (path, fallbackToNotepad) =>
+            {
+                bool ok = ShellLauncher.OpenFile(path, fallbackToNotepadOnWindows: fallbackToNotepad, out string? error);
+                return (ok, error);
+            };
 
             // 1. Honor $VISUAL and $EDITOR across all platforms when set.
             string? envEditor = envVarGetter("VISUAL");
@@ -49,7 +55,8 @@ namespace SuperDownload.ConsoleApp.Cli
             // 2. Windows default: detached explorer.exe / notepad.exe fallback.
             if (OperatingSystem.IsWindows())
             {
-                if (ShellLauncher.OpenFile(filePath, fallbackToNotepadOnWindows: true, out string? winError))
+                (bool opened, string? winError) = guiOpener(filePath, true);
+                if (opened)
                 {
                     return (true, AppExitCodes.Success, null);
                 }
@@ -61,7 +68,8 @@ namespace SuperDownload.ConsoleApp.Cli
             //    otherwise (headless/SSH or GUI opener unavailable) fall back to nano / vi.
             if (HasUnixGuiSession(envVarGetter))
             {
-                if (ShellLauncher.OpenFile(filePath, fallbackToNotepadOnWindows: false, out _))
+                (bool opened, _) = guiOpener(filePath, false);
+                if (opened)
                 {
                     return (true, AppExitCodes.Success, null);
                 }
