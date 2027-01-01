@@ -407,6 +407,8 @@ public sealed class CliAppTests
         Assert.AreEqual(AppExitCodes.Success, code);
         StringAssert.Contains(stdout.ToString(), "SwarmShift™");
         StringAssert.Contains(stdout.ToString(), "恢复");
+        StringAssert.Contains(stdout.ToString(), "显示帮助与用法信息");
+        StringAssert.Contains(stdout.ToString(), "描述:");
     }
 
     [TestMethod]
