@@ -173,6 +173,62 @@ public sealed class UpdateScreenTests
     }
 
     [TestMethod]
+    public void BuildContentLines_RendersMarkdownReleaseNotesWithClickableLinks()
+    {
+        ConsoleStrings en = ConsoleStrings.FromLanguage("en-us");
+        var settings = new ConsoleAppSettings();
+        UpdateCheckResult baseResult = CreateSampleResult(hasAsset: true);
+        var richRelease = new CachedReleaseInfo
+        {
+            TagName = baseResult.Release!.TagName,
+            Name = baseResult.Release.Name,
+            HtmlUrl = baseResult.Release.HtmlUrl,
+            PublishedAtUtc = baseResult.Release.PublishedAtUtc,
+            Body = """
+                <!-- hidden comment -->
+                ## Highlights
+                - Added **SwarmShift** [guide](https://example.com/guide)
+                """
+        };
+        UpdateCheckResult richResult = baseResult with { Release = richRelease };
+
+        List<IReadOnlyList<ColoredSegment>> lines = UpdateScreen.BuildContentLines(
+            settings,
+            richResult,
+            isChecking: false,
+            en,
+            width: 90,
+            out IReadOnlyList<UpdateScreen.ContentHitbox> hitboxes);
+
+        string fullText = string.Join('\n', lines.Select(JoinLineText));
+        Assert.IsFalse(fullText.Contains("hidden comment", StringComparison.Ordinal));
+        StringAssert.Contains(fullText, "Highlights");
+        StringAssert.Contains(fullText, "• Added SwarmShift guide");
+
+        UpdateScreen.ContentHitbox? linkHitbox = hitboxes.FirstOrDefault(h =>
+            h.ActionId == $"{UpdateScreen.ActionOpenUrlPrefix}https://example.com/guide");
+        Assert.IsNotNull(linkHitbox);
+        Assert.IsTrue(linkHitbox.Value.EndColExclusive > linkHitbox.Value.StartCol);
+
+        string? openedUrl = null;
+        var state = new UpdateScreen.ScreenState { Result = richResult };
+        UpdateScreenResult? actionRes = UpdateScreen.HandleAction(
+            linkHitbox.Value.ActionId,
+            settings,
+            state,
+            en,
+            openUrl: (string? url, out string? error) =>
+            {
+                openedUrl = url;
+                error = null;
+                return true;
+            });
+
+        Assert.IsNull(actionRes);
+        Assert.AreEqual("https://example.com/guide", openedUrl);
+    }
+
+    [TestMethod]
     public void AboutScreen_ExecuteAction_CheckUpdates_SetsOpenUpdatesRequestedAndExitsSession()
     {
         var info = AboutInfoProvider.Collect(AppContext.BaseDirectory);
