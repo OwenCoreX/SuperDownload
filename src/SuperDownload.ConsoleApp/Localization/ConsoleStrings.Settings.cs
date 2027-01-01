@@ -1,3 +1,5 @@
+using SuperDownload.ConsoleApp.UI;
+
 namespace SuperDownload.ConsoleApp.Localization
 {
     public sealed partial class ConsoleStrings
@@ -84,9 +86,9 @@ namespace SuperDownload.ConsoleApp.Localization
             "⚠ 已儲存。部分設定變更建議重新啟動程式以完全生效。");
 
         public string SettingsEditorResetNotice => T(
-            "Defaults restored (press Ctrl+S to save).",
-            "已恢复默认配置（按 Ctrl+S 保存生效）。",
-            "已還原預設設定（按 Ctrl+S 儲存生效）。");
+            $"Defaults restored (press {HtopBar.CtrlShortcut("S")} to save).",
+            $"已恢复默认配置（按 {HtopBar.CtrlShortcut("S")} 保存生效）。",
+            $"已還原預設設定（按 {HtopBar.CtrlShortcut("S")} 儲存生效）。");
 
         public string SettingsEditorSaveError(string reason) => T(
             $"Save failed: {reason}",
@@ -109,9 +111,9 @@ namespace SuperDownload.ConsoleApp.Localization
             "(點擊或 Enter 編輯)");
 
         public string SettingsEditorInlineEditHint => T(
-            "Editing: Enter Confirm | Esc Cancel | Ctrl+V/Right-Click Paste",
-            "编辑中: Enter 确认 | Esc 取消 | Ctrl+V/右键 粘贴",
-            "編輯中: Enter 確認 | Esc 取消 | Ctrl+V/右鍵 貼上");
+            $"Editing: Enter Confirm | Esc Cancel | {HtopBar.CtrlShortcut("V")}/Right-Click Paste",
+            $"编辑中: Enter 确认 | Esc 取消 | {HtopBar.CtrlShortcut("V")}/右键 粘贴",
+            $"編輯中: Enter 確認 | Esc 取消 | {HtopBar.CtrlShortcut("V")}/右鍵 貼上");
 
         public string SettingsEditorStatusPath(string path) => T(
             $"File: {path}",

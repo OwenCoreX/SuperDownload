@@ -42,6 +42,20 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly Rgb ToggleNoFg = new(255, 92, 92);
 
         /// <summary>
+        /// Formats a primary-modifier shortcut label (e.g., <c>Command+Q</c> on macOS, <c>Ctrl+Q</c> elsewhere).
+        /// 格式化主修饰键快捷键名称（macOS 显示为 <c>Command+...</c>，其他平台显示为 <c>Ctrl+...</c>）。
+        /// </summary>
+        public static string CtrlShortcut(string keySuffix) =>
+            CtrlShortcut(keySuffix, OperatingSystem.IsMacOS());
+
+        /// <summary>
+        /// Formats a primary-modifier shortcut label for the specified platform.
+        /// 按指定平台格式化主修饰键快捷键名称。
+        /// </summary>
+        public static string CtrlShortcut(string keySuffix, bool isMacOs) =>
+            isMacOs ? $"Command+{keySuffix}" : $"Ctrl+{keySuffix}";
+
+        /// <summary>
         /// Creates a clickable boolean toggle item whose trailing Yes/No value is highlighted in high-contrast green/red.
         /// 创建底部任务栏开关项，尾部“是/否”分别以高对比度绿色/红色高亮显示。
         /// </summary>

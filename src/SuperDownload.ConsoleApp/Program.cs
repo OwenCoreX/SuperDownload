@@ -144,9 +144,9 @@ public partial class Program
                 new HtopTaskBarItem("F3", strings.TaskBarEditSettingsLabel, DownloadCenterAction.EditSettings),
                 new HtopTaskBarItem("F4", strings.TaskBarOpenSaveDirLabel, DownloadCenterAction.OpenSaveDirectory),
                 new HtopTaskBarItem("F5", strings.TaskBarHistoryLabel, DownloadCenterAction.OpenHistory),
-                new HtopTaskBarItem("Ctrl+V", strings.TaskBarPasteLabel, DownloadCenterAction.Paste),
+                new HtopTaskBarItem(HtopBar.CtrlShortcut("V"), strings.TaskBarPasteLabel, DownloadCenterAction.Paste),
                 new HtopTaskBarItem("F6", strings.TaskBarMaskDataLabel, DownloadCenterAction.ToggleMaskSensitiveData, strings.TaskBarYes, strings.TaskBarNo),
-                new HtopTaskBarItem("Ctrl+Q", strings.TaskBarQuitLabel, DownloadCenterAction.Quit),
+                new HtopTaskBarItem(HtopBar.CtrlShortcut("Q"), strings.TaskBarQuitLabel, DownloadCenterAction.Quit),
                 new HtopTaskBarItem("Alt+A", strings.TaskBarAboutLabel, DownloadCenterAction.OpenAbout),
                 new HtopTaskBarItem("Esc", strings.TaskBarClearLabel, DownloadCenterAction.ClearInput));
 

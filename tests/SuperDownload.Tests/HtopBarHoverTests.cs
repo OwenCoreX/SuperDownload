@@ -157,4 +157,30 @@ public sealed class HtopBarHoverTests
         Assert.IsNull(
             HtopBar.HitTest(hitboxes, barStartRow, last.StartCol, barStartRow - 1));
     }
+
+    [TestMethod]
+    public void CtrlShortcut_UsesCommandOnMacOsAndCtrlElsewhere()
+    {
+        Assert.AreEqual("Command+Q", HtopBar.CtrlShortcut("Q", isMacOs: true));
+        Assert.AreEqual("Command+V", HtopBar.CtrlShortcut("V", isMacOs: true));
+        Assert.AreEqual("Command+S", HtopBar.CtrlShortcut("S", isMacOs: true));
+
+        Assert.AreEqual("Ctrl+Q", HtopBar.CtrlShortcut("Q", isMacOs: false));
+        Assert.AreEqual("Ctrl+V", HtopBar.CtrlShortcut("V", isMacOs: false));
+        Assert.AreEqual("Ctrl+S", HtopBar.CtrlShortcut("S", isMacOs: false));
+
+        string expectedPrefix = OperatingSystem.IsMacOS() ? "Command+" : "Ctrl+";
+        Assert.AreEqual(expectedPrefix + "Q", HtopBar.CtrlShortcut("Q"));
+    }
+
+    [TestMethod]
+    public void SettingsStrings_UsePlatformShortcutName()
+    {
+        var en = SuperDownload.ConsoleApp.Localization.ConsoleStrings.FromLanguage("en-us");
+        string expectedSave = OperatingSystem.IsMacOS() ? "Command+S" : "Ctrl+S";
+        string expectedPaste = OperatingSystem.IsMacOS() ? "Command+V" : "Ctrl+V";
+
+        StringAssert.Contains(en.SettingsEditorResetNotice, expectedSave);
+        StringAssert.Contains(en.SettingsEditorInlineEditHint, expectedPaste);
+    }
 }

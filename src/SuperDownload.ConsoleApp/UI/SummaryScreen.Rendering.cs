@@ -748,7 +748,7 @@ namespace SuperDownload.ConsoleApp.UI
                 items.Add(new HtopItem("E", strings.SummaryBarErrorDetails, "error_details", Enabled: true));
             }
 
-            items.Add(new HtopItem("Ctrl+Q", strings.SummaryBarQuit, "quit", Enabled: true));
+            items.Add(new HtopItem(HtopBar.CtrlShortcut("Q"), strings.SummaryBarQuit, "quit", Enabled: true));
             return items;
         }
 

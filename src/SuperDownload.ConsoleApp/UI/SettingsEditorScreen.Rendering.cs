@@ -232,7 +232,7 @@ namespace SuperDownload.ConsoleApp.UI
                 state.InDeveloperView ? strings.SettingsEditorBarStandardSettings : strings.SettingsEditorBarDeveloperOptions,
                 "toggle_developer",
                 Enabled: true));
-            items.Add(new HtopItem("Ctrl+S", strings.SettingsEditorBarSave, "save", Enabled: true));
+            items.Add(new HtopItem(HtopBar.CtrlShortcut("S"), strings.SettingsEditorBarSave, "save", Enabled: true));
             items.Add(new HtopItem("R", strings.SettingsEditorBarReset, "reset", Enabled: true));
             items.Add(new HtopItem("Esc", strings.SettingsEditorBarBack, "back", Enabled: true));
             return items;
