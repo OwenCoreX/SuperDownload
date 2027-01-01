@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using SuperDownload.ConsoleApp;
+using SuperDownload.ConsoleApp.Cli;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.Logging;
@@ -47,18 +48,28 @@ public partial class Program
         SettingsLoadResult configResult = ConsoleSettingsManager.LoadOrCreate();
         ConsoleStrings strings = ConsoleStrings.FromLanguage(configResult.Settings.Language);
 
+        bool isCliMode = args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]);
+        bool isMachineReadableCli = isCliMode &&
+            (args[0].Equals("completion", StringComparison.OrdinalIgnoreCase) ||
+             args[0].StartsWith("[suggest:", StringComparison.OrdinalIgnoreCase));
+
         if (configResult.WasCreated)
         {
-            Console.WriteLine(strings.ConfigCreated(configResult.FilePath));
+            if (!isMachineReadableCli)
+            {
+                TextWriter noticeWriter = isCliMode ? Console.Error : Console.Out;
+                noticeWriter.WriteLine(strings.ConfigCreated(configResult.FilePath));
+            }
         }
         else if (!string.IsNullOrWhiteSpace(configResult.WarningMessage))
         {
-            Console.WriteLine(strings.ConfigLoadWarning(configResult.FilePath, configResult.WarningMessage));
+            TextWriter warnWriter = isCliMode ? Console.Error : Console.Out;
+            warnWriter.WriteLine(strings.ConfigLoadWarning(configResult.FilePath, configResult.WarningMessage));
         }
 
-        // Direct CLI mode when a URL or curl command argument is provided (non-interactive).
-        // 当命令行直接传入 URL 或 curl 命令参数时，以非交互模式执行单次下载任务。
-        if (args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]))
+        // Direct CLI mode when arguments are provided (non-interactive).
+        // 当命令行传入参数时，以非交互 CLI 模式执行。
+        if (isCliMode)
         {
             return await RunCliArgsAsync(args, configResult.Settings, strings);
         }
@@ -475,51 +486,38 @@ public partial class Program
         ConsoleStrings strings,
         Func<string, ConsoleAppSettings, IReadOnlyList<string>?, Task<int>>? downloadRunner = null)
     {
-        if (args.Length == 0 || string.IsNullOrWhiteSpace(args[0]))
-        {
-            return AppExitCodes.InvalidInput;
-        }
-
-        string rawCliInput = args.Length == 1 ? args[0].Trim() : string.Join(' ', args).Trim();
-        ParsedInputResult cliParsed = InputUrlParser.Parse(rawCliInput, strings.IsZhCn);
-
-        string targetUrl;
-        ConsoleAppSettings effectiveSettings;
-        IReadOnlyList<string>? mirrors = null;
-
-        if (cliParsed.IsValid)
-        {
-            if (!string.IsNullOrWhiteSpace(cliParsed.Notice))
+        var deps = downloadRunner != null
+            ? new CliRuntimeDependencies
             {
-                Console.WriteLine(cliParsed.Notice);
+                DownloadExecutor = req => downloadRunner(req.TargetUrl, req.EffectiveSettings, req.Mirrors)
             }
+            : null;
 
-            targetUrl = cliParsed.PrimaryUrl;
-            effectiveSettings = ApplyParsedInputOverrides(settings, cliParsed);
-            mirrors = cliParsed.MirrorUrls;
-        }
-        else if (args.Length == 1 && IsValidHttpUrl(args[0].Trim()))
-        {
-            targetUrl = args[0].Trim();
-            effectiveSettings = settings;
-        }
-        else
-        {
-            Console.Error.WriteLine(strings.InvalidTaskInputNotice);
-            return AppExitCodes.InvalidInput;
-        }
+        return await CliApp.RunAsync(args, settings, strings, deps);
+    }
 
-        if (downloadRunner != null)
-        {
-            return await downloadRunner(targetUrl, effectiveSettings, mirrors);
-        }
-
+    internal static async Task<int> ExecuteCliDownloadRequestAsync(
+        CliDownloadRequest request,
+        ConsoleStrings strings)
+    {
         SessionFlowResult result = await RunNewDownloadFlowAsync(
-            targetUrl,
-            effectiveSettings,
+            request.TargetUrl,
+            request.EffectiveSettings,
             strings,
             isInteractive: false,
-            initialMirrors: mirrors);
+            initialMirrors: request.Mirrors,
+            initialExpectedHash: request.ExpectedHash,
+            initialFileNameOverride: request.OutputFileName,
+            initialOverwriteExisting: request.OverwriteExisting);
+        return result.ExitCode;
+    }
+
+    internal static async Task<int> ExecuteBatchResumeCliAsync(
+        IReadOnlyList<IncompleteDownloadInfo> tasks,
+        ConsoleAppSettings settings,
+        ConsoleStrings strings)
+    {
+        SessionFlowResult result = await RunBatchResumeAsync(tasks, settings, strings, isInteractive: false);
         return result.ExitCode;
     }
 

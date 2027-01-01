@@ -84,11 +84,14 @@ public partial class Program
         ConsoleStrings strings,
         bool isInteractive,
         IReadOnlyList<string>? initialMirrors = null,
-        ExpectedHashInfo? initialExpectedHash = null)
+        ExpectedHashInfo? initialExpectedHash = null,
+        string? initialFileNameOverride = null,
+        bool? initialOverwriteExisting = null)
     {
         string saveDirectory = SaveDirectoryResolver.Resolve(settings.SaveDirectory);
         string? pendingUrl = initialUrl;
-        bool overwriteExisting = false;
+        bool overwriteExisting = initialOverwriteExisting ??
+            (!isInteractive && string.Equals(settings.RedownloadConflict, "overwrite", StringComparison.OrdinalIgnoreCase));
 
         while (!string.IsNullOrWhiteSpace(pendingUrl))
         {
@@ -96,7 +99,7 @@ public partial class Program
             pendingUrl = null;
 
             HttpHeadRequestItem? probe = null;
-            string? confirmedFileName = null;
+            string? confirmedFileName = string.IsNullOrWhiteSpace(initialFileNameOverride) ? null : initialFileNameOverride.Trim();
             ConsoleAppSettings effectiveSettings = settings;
             List<string> activeMirrors = initialMirrors != null ? [.. initialMirrors] : [];
             List<string> compatibleMirrors = [];
