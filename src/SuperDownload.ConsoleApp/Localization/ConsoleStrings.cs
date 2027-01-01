@@ -194,6 +194,14 @@ namespace SuperDownload.ConsoleApp.Localization
             "清空",
             "清空");
 
+        public string TaskBarMaskDataLabel => T(
+            "Mask Data: ",
+            "脱敏数据: ",
+            "脫敏資料: ");
+
+        public string TaskBarYes => T("Yes", "是", "是");
+        public string TaskBarNo => T("No", "否", "否");
+
         public string StartupClipboardPrivacyNotice => T(
             "Privacy & Security: We just read your clipboard once to detect whether the copied content is a target download URL.",
             "隐私与安全性: 我们刚才读取了一次剪切板，以用于探测复制的内容是否为目标下载任务的 URL。",

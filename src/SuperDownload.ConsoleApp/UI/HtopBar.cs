@@ -7,7 +7,16 @@ namespace SuperDownload.ConsoleApp.UI
     /// Definition of an interactive item in an htop-style function bar.
     /// htop 风格底部功能栏中的可交互项定义。
     /// </summary>
-    public readonly record struct HtopItem(string Key, string Label, string ActionId, bool Enabled = true);
+    public readonly record struct HtopItem(
+        string Key,
+        string Label,
+        string ActionId,
+        bool Enabled = true,
+        string? SuffixText = null,
+        Rgb? SuffixFg = null,
+        Rgb? SuffixBg = null,
+        ConsoleColor? SuffixFallbackFg = null,
+        ConsoleColor? SuffixFallbackBg = null);
 
     /// <summary>
     /// Clickable bounding region for a rendered <see cref="HtopItem"/>, supporting multi-row wrapped bars.
@@ -27,6 +36,32 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly Rgb TitleBarRedBg = new(127, 29, 29);
         private static readonly Rgb InactiveTabBg = new(31, 41, 55);
         private static readonly Rgb HoverTabBg = new(55, 72, 98);
+        private static readonly Rgb ToggleYesBg = new(22, 163, 74);
+        private static readonly Rgb ToggleNoBg = new(185, 28, 28);
+
+        /// <summary>
+        /// Creates a clickable boolean toggle item whose trailing Yes/No value is highlighted in green/red.
+        /// 创建底部任务栏开关项，尾部“是/否”分别以绿色/红色高亮显示。
+        /// </summary>
+        public static HtopItem CreateBooleanToggleItem(
+            string key,
+            string labelPrefix,
+            string actionId,
+            bool value,
+            string yesText,
+            string noText)
+        {
+            return new HtopItem(
+                Key: key,
+                Label: labelPrefix,
+                ActionId: actionId,
+                Enabled: true,
+                SuffixText: value ? yesText : noText,
+                SuffixFg: UIColors.White,
+                SuffixBg: value ? ToggleYesBg : ToggleNoBg,
+                SuffixFallbackFg: ConsoleColor.White,
+                SuffixFallbackBg: value ? ConsoleColor.DarkGreen : ConsoleColor.DarkRed);
+        }
 
         /// <summary>
         /// Resolves which <see cref="HtopHitbox"/> (if any) contains the mouse coordinates <paramref name="x"/>, <paramref name="y"/>.
@@ -94,10 +129,14 @@ namespace SuperDownload.ConsoleApp.UI
                                  string.Equals(item.ActionId, hoveredActionId, StringComparison.Ordinal);
 
                 string keyText = item.Key ?? string.Empty;
-                string labelText = isLastItem
-                    ? $" {item.Label ?? string.Empty}"
-                    : $" {item.Label ?? string.Empty} ";
-                int itemTotalWidth = TextWidth.Measure(keyText) + TextWidth.Measure(labelText);
+                string suffixText = item.SuffixText ?? string.Empty;
+                string rawLabel = item.Label ?? string.Empty;
+                string prefixText = $" {rawLabel}";
+                string trailingText = isLastItem ? string.Empty : " ";
+                int itemTotalWidth = TextWidth.Measure(keyText) +
+                                     TextWidth.Measure(prefixText) +
+                                     TextWidth.Measure(suffixText) +
+                                     TextWidth.Measure(trailingText);
 
                 // Wrap onto a new row if this item doesn't fit on the current non-empty row.
                 // 若当前行已有内容且放不下该项，则自动折行到下一行。
@@ -128,35 +167,101 @@ namespace SuperDownload.ConsoleApp.UI
                 if (currentCol < width)
                 {
                     bool extendCyanToEdge = isLastItem && item.Enabled && rowOffset == 0;
-                    string effectiveLabel = isLastItem && rowOffset > 0
-                        ? $" {item.Label ?? string.Empty} "
-                        : labelText;
-                    string fittedLabel = TextWidth.Fit(effectiveLabel, width - currentCol, padRight: extendCyanToEdge);
-                    int labelWidth = TextWidth.Measure(fittedLabel);
-                    if (labelWidth > 0)
+                    string effectiveTrailing = isLastItem && rowOffset > 0 ? " " : trailingText;
+
+                    if (!string.IsNullOrEmpty(suffixText))
                     {
-                        if (item.Enabled)
+                        Rgb baseFg = item.Enabled
+                            ? (isHovered ? UIColors.TaskbarHoverFg : UIColors.TaskbarFg)
+                            : UIColors.DarkGray;
+                        Rgb? baseBg = item.Enabled
+                            ? (isHovered ? UIColors.TaskbarHoverBg : UIColors.TaskbarBg)
+                            : null;
+                        ConsoleColor baseFallbackFg = item.Enabled
+                            ? (isHovered ? UIColors.TaskbarHoverFallbackFg : UIColors.TaskbarFallbackFg)
+                            : ConsoleColor.DarkGray;
+                        ConsoleColor? baseFallbackBg = item.Enabled
+                            ? (isHovered ? UIColors.TaskbarHoverFallbackBg : UIColors.TaskbarFallbackBg)
+                            : null;
+
+                        string fittedPrefix = TextWidth.Fit(prefixText, width - currentCol, padRight: false);
+                        int prefixCols = TextWidth.Measure(fittedPrefix);
+                        if (prefixCols > 0)
                         {
                             currentRow.Add(new ColoredSegment(
-                                fittedLabel,
-                                Fg: isHovered ? UIColors.TaskbarHoverFg : UIColors.TaskbarFg,
-                                Bg: isHovered ? UIColors.TaskbarHoverBg : UIColors.TaskbarBg,
-                                Bold: isHovered,
-                                FallbackFg: isHovered ? UIColors.TaskbarHoverFallbackFg : UIColors.TaskbarFallbackFg,
-                                FallbackBg: isHovered ? UIColors.TaskbarHoverFallbackBg : UIColors.TaskbarFallbackBg));
-                        }
-                        else
-                        {
-                            currentRow.Add(new ColoredSegment(
-                                fittedLabel,
-                                Fg: UIColors.DarkGray,
-                                Bg: null,
-                                Bold: false,
-                                FallbackFg: ConsoleColor.DarkGray,
-                                FallbackBg: null));
+                                fittedPrefix,
+                                Fg: baseFg,
+                                Bg: baseBg,
+                                Bold: isHovered && item.Enabled,
+                                FallbackFg: baseFallbackFg,
+                                FallbackBg: baseFallbackBg));
+                            currentCol += prefixCols;
                         }
 
-                        currentCol += labelWidth;
+                        if (currentCol < width)
+                        {
+                            string fittedSuffix = TextWidth.Fit(suffixText, width - currentCol, padRight: false);
+                            int suffixCols = TextWidth.Measure(fittedSuffix);
+                            if (suffixCols > 0)
+                            {
+                                currentRow.Add(new ColoredSegment(
+                                    fittedSuffix,
+                                    Fg: item.Enabled ? (item.SuffixFg ?? baseFg) : UIColors.DarkGray,
+                                    Bg: item.Enabled ? (item.SuffixBg ?? baseBg) : null,
+                                    Bold: item.Enabled,
+                                    FallbackFg: item.Enabled ? (item.SuffixFallbackFg ?? baseFallbackFg) : ConsoleColor.DarkGray,
+                                    FallbackBg: item.Enabled ? (item.SuffixFallbackBg ?? baseFallbackBg) : null));
+                                currentCol += suffixCols;
+                            }
+                        }
+
+                        if (currentCol < width && (effectiveTrailing.Length > 0 || extendCyanToEdge))
+                        {
+                            string fittedTrailing = TextWidth.Fit(effectiveTrailing, width - currentCol, padRight: extendCyanToEdge);
+                            int trailingCols = TextWidth.Measure(fittedTrailing);
+                            if (trailingCols > 0)
+                            {
+                                currentRow.Add(new ColoredSegment(
+                                    fittedTrailing,
+                                    Fg: baseFg,
+                                    Bg: baseBg,
+                                    Bold: isHovered && item.Enabled,
+                                    FallbackFg: baseFallbackFg,
+                                    FallbackBg: baseFallbackBg));
+                                currentCol += trailingCols;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        string effectiveLabel = prefixText + effectiveTrailing;
+                        string fittedLabel = TextWidth.Fit(effectiveLabel, width - currentCol, padRight: extendCyanToEdge);
+                        int labelWidth = TextWidth.Measure(fittedLabel);
+                        if (labelWidth > 0)
+                        {
+                            if (item.Enabled)
+                            {
+                                currentRow.Add(new ColoredSegment(
+                                    fittedLabel,
+                                    Fg: isHovered ? UIColors.TaskbarHoverFg : UIColors.TaskbarFg,
+                                    Bg: isHovered ? UIColors.TaskbarHoverBg : UIColors.TaskbarBg,
+                                    Bold: isHovered,
+                                    FallbackFg: isHovered ? UIColors.TaskbarHoverFallbackFg : UIColors.TaskbarFallbackFg,
+                                    FallbackBg: isHovered ? UIColors.TaskbarHoverFallbackBg : UIColors.TaskbarFallbackBg));
+                            }
+                            else
+                            {
+                                currentRow.Add(new ColoredSegment(
+                                    fittedLabel,
+                                    Fg: UIColors.DarkGray,
+                                    Bg: null,
+                                    Bold: false,
+                                    FallbackFg: ConsoleColor.DarkGray,
+                                    FallbackBg: null));
+                            }
+
+                            currentCol += labelWidth;
+                        }
                     }
                 }
 
