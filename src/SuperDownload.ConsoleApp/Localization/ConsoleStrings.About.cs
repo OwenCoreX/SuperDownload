@@ -120,10 +120,10 @@ namespace SuperDownload.ConsoleApp.Localization
             $"当前终端输出编码为 {encoding}（非 UTF-8），部分图标与宽字符可能显示异常",
             $"目前終端輸出編碼為 {encoding}（非 UTF-8），部分圖示與寬字元可能顯示異常");
 
-        public string AboutCapReasonClipboardNonWindows => T(
-            "No native Win32 clipboard API on this OS; copying falls back to external tools (pbcopy/wl-copy/xclip/xsel)",
-            "当前非 Windows 平台无原生剪贴板 API，复制时将尝试调用外部工具（pbcopy/wl-copy/xclip/xsel）",
-            "目前非 Windows 平台無原生剪貼簿 API，複製時將嘗試呼叫外部工具（pbcopy/wl-copy/xclip/xsel）");
+        public string AboutCapReasonClipboardUnavailable => T(
+            "No clipboard tool found (install pbcopy on macOS or wl-copy/xclip/xsel on Linux)",
+            "未检测到可用的剪贴板工具（macOS 需要 pbcopy，Linux 请安装 wl-copy/xclip/xsel）",
+            "未偵測到可用的剪貼簿工具（macOS 需要 pbcopy，Linux 請安裝 wl-copy/xclip/xsel）");
 
         public string AboutLabelConfigDir => T("Config", "配置", "設定");
         public string AboutLabelLogsDir => T("Logs", "日志", "日誌");

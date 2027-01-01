@@ -281,30 +281,11 @@ namespace SuperDownload.ConsoleApp.UI
                     : (isDumbTerm ? strings.AboutCapReasonDumbTerm : strings.AboutCapReasonRequiresVt));
             Add(strings.AboutTerminalCapAltScreen, terminal.AlternateScreen, altScreenReason);
 
-            string? taskbarReason = terminal.TaskbarProgress switch
-            {
-                TerminalCapabilitySupport.Supported => null,
-                TerminalCapabilitySupport.Limited => strings.AboutCapReasonTaskbarLimited,
-                _ => terminal.TaskbarProgressOptedOut
-                    ? strings.AboutCapReasonTaskbarOptOut
-                    : (!terminal.IsInteractive
-                        ? strings.AboutCapReasonRedirected
-                        : (!terminal.IsVtEnabled
-                            ? strings.AboutCapReasonRequiresVt
-                            : (!terminal.IsTaskbarProgressEnabled
-                                ? strings.AboutCapReasonTaskbarDisabledByConfig
-                                : strings.AboutCapReasonTaskbarLimited)))
-            };
-            Add(
-                terminal.TaskbarProgressOptedOut ? strings.AboutTerminalCapTaskbarDisabled : strings.AboutTerminalCapTaskbarProgress,
-                terminal.TaskbarProgress,
-                taskbarReason);
-
             string? mouseReason = terminal.MouseInput == TerminalCapabilitySupport.Supported
                 ? null
                 : (terminal.IsInputRedirected || !terminal.IsInteractive
                     ? strings.AboutCapReasonMouseRedirected
-                    : strings.AboutCapReasonMouseNonWindows);
+                    : (isDumbTerm ? strings.AboutCapReasonDumbTerm : strings.AboutCapReasonRequiresVt));
             Add(strings.AboutTerminalCapMouse, terminal.MouseInput, mouseReason);
 
             TerminalCapabilitySupport unicodeSupport = terminal.IsUtf8Output
@@ -317,7 +298,7 @@ namespace SuperDownload.ConsoleApp.UI
 
             string? clipboardReason = terminal.Clipboard == TerminalCapabilitySupport.Supported
                 ? null
-                : strings.AboutCapReasonClipboardNonWindows;
+                : strings.AboutCapReasonClipboardUnavailable;
             Add(strings.AboutTerminalCapClipboard, terminal.Clipboard, clipboardReason);
 
             return items;

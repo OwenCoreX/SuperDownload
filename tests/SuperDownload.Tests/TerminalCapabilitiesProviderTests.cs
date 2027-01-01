@@ -110,8 +110,8 @@ public sealed class TerminalCapabilitiesProviderTests
         Assert.AreEqual(TerminalColorLevel.TrueColor24Bit, snap.ColorLevel);
         Assert.AreEqual(TerminalCapabilitySupport.Supported, snap.AlternateScreen);
         Assert.AreEqual(TerminalCapabilitySupport.Supported, snap.TaskbarProgress);
-        Assert.AreEqual(TerminalCapabilitySupport.Unsupported, snap.MouseInput);
-        Assert.AreEqual(TerminalCapabilitySupport.Unsupported, snap.Clipboard);
+        Assert.AreEqual(TerminalCapabilitySupport.Supported, snap.MouseInput);
+        Assert.AreEqual(TerminalCapabilitySupport.Supported, snap.Clipboard);
         Assert.IsTrue(snap.IsInsideTmux);
         Assert.IsTrue(snap.IsSshSession);
 
@@ -175,7 +175,7 @@ public sealed class TerminalCapabilitiesProviderTests
         ConsoleStrings zh = ConsoleStrings.FromLanguage("zh-cn");
         StringAssert.Contains(AboutInfoProvider.FormatColorSummary(snap, zh), "(NO_COLOR)");
         var badges = AboutInfoProvider.BuildCapabilityBadges(snap, zh);
-        Assert.IsTrue(badges.Any(b => b.Label == zh.AboutTerminalCapTaskbarDisabled && b.Support == TerminalCapabilitySupport.Unsupported));
+        Assert.IsFalse(badges.Any(b => b.Label == zh.AboutTerminalCapTaskbarDisabled || b.Label == zh.AboutTerminalCapTaskbarProgress));
     }
 
     [TestMethod]
@@ -296,55 +296,39 @@ public sealed class TerminalCapabilitiesProviderTests
         var badges = AboutInfoProvider.BuildCapabilityBadges(snap, zh);
 
         var nonSupported = badges.Where(b => b.Support != TerminalCapabilitySupport.Supported).ToList();
-        Assert.IsTrue(nonSupported.Count >= 4);
+        Assert.IsTrue(nonSupported.Count >= 3);
         Assert.IsTrue(nonSupported.All(b => !string.IsNullOrWhiteSpace(b.Reason)));
         Assert.AreEqual(zh.AboutCapReasonVtUnavailable, badges.First(b => b.Label == zh.AboutTerminalCapAnsiVt).Reason);
         Assert.AreEqual(zh.AboutCapReasonRequiresVt, badges.First(b => b.Label == zh.AboutTerminalCapAltScreen).Reason);
-        Assert.AreEqual(zh.AboutCapReasonRequiresVt, badges.First(b => b.Label == zh.AboutTerminalCapTaskbarProgress).Reason);
         StringAssert.Contains(badges.First(b => b.Label == zh.AboutTerminalCapUnicode).Reason!, "GB2312");
     }
 
     [TestMethod]
-    public void BuildCapabilityBadges_TaskbarDisabledByConfigAndLimited_ReportsExactReasons()
+    public void BuildCapabilityBadges_MouseAndClipboardUnsupported_ReportsExactReasons()
     {
         ConsoleStrings en = ConsoleStrings.FromLanguage("en-us");
 
-        var configDisabledProbe = new TerminalEnvironmentProbe(
-            GetEnv: Env(("WT_SESSION", "abc-123")),
-            IsWindows: true,
-            WindowsBuild: 26100,
+        var probe = new TerminalEnvironmentProbe(
+            GetEnv: Env(("TERM", "xterm-256color")),
+            IsWindows: false,
+            WindowsBuild: 0,
             IsInputRedirected: false,
             IsOutputRedirected: false,
-            WindowWidth: 120,
+            WindowWidth: 100,
             WindowHeight: 30,
             OutputEncodingName: "utf-8",
             OutputCodePage: 65001,
-            IsVtEnabled: true,
-            IsTaskbarProgressEnabled: false);
+            IsVtEnabled: false,
+            IsTaskbarProgressEnabled: false,
+            IsClipboardAvailable: false);
 
-        var disabledBadges = AboutInfoProvider.BuildCapabilityBadges(
-            TerminalCapabilitiesProvider.Detect(configDisabledProbe), en);
+        var badges = AboutInfoProvider.BuildCapabilityBadges(
+            TerminalCapabilitiesProvider.Detect(probe), en);
         Assert.AreEqual(
-            en.AboutCapReasonTaskbarDisabledByConfig,
-            disabledBadges.First(b => b.Label == en.AboutTerminalCapTaskbarProgress).Reason);
-
-        var limitedProbe = new TerminalEnvironmentProbe(
-            GetEnv: Env(),
-            IsWindows: true,
-            WindowsBuild: 26100,
-            IsInputRedirected: false,
-            IsOutputRedirected: false,
-            WindowWidth: 120,
-            WindowHeight: 30,
-            OutputEncodingName: "utf-8",
-            OutputCodePage: 65001,
-            IsVtEnabled: true,
-            IsTaskbarProgressEnabled: true);
-
-        var limitedBadges = AboutInfoProvider.BuildCapabilityBadges(
-            TerminalCapabilitiesProvider.Detect(limitedProbe), en);
+            en.AboutCapReasonRequiresVt,
+            badges.First(b => b.Label == en.AboutTerminalCapMouse).Reason);
         Assert.AreEqual(
-            en.AboutCapReasonTaskbarLimited,
-            limitedBadges.First(b => b.Label == en.AboutTerminalCapTaskbarProgress).Reason);
+            en.AboutCapReasonClipboardUnavailable,
+            badges.First(b => b.Label == en.AboutTerminalCapClipboard).Reason);
     }
 }

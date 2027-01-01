@@ -46,7 +46,8 @@ namespace SuperDownload.ConsoleApp.UI
         int OutputCodePage,
         bool IsVtEnabled,
         bool IsTaskbarProgressEnabled,
-        bool IsWindowsTerminalHost = false);
+        bool IsWindowsTerminalHost = false,
+        bool? IsClipboardAvailable = null);
 
     /// <summary>
     /// Snapshot of the current host terminal identity and detected capabilities.
@@ -115,7 +116,8 @@ namespace SuperDownload.ConsoleApp.UI
                 OutputCodePage: codePage,
                 IsVtEnabled: AnsiWriter.VtEnabled,
                 IsTaskbarProgressEnabled: TerminalTaskbarProgress.IsEnabled,
-                IsWindowsTerminalHost: isWindowsTerminalHost);
+                IsWindowsTerminalHost: isWindowsTerminalHost,
+                IsClipboardAvailable: ClipboardHelper.IsAvailable());
 
             return Detect(probe);
         }
@@ -223,14 +225,16 @@ namespace SuperDownload.ConsoleApp.UI
                 termProgram,
                 vteVersion);
 
-            // ConsoleInput enables Win32 ReadConsoleInputW mouse events on Windows interactive consoles;
-            // non-Windows platforms currently use Console.ReadKey fallback (keyboard only).
-            TerminalCapabilitySupport mouseInput = (probe.IsWindows && !probe.IsInputRedirected)
-                ? TerminalCapabilitySupport.Supported
-                : TerminalCapabilitySupport.Unsupported;
+            // ConsoleInput supports Win32 ReadConsoleInputW mouse events on Windows and VT/SGR mouse sequences
+            // (\x1b[?1000h ... \x1b[?1006h) on macOS/Linux interactive VT terminals.
+            TerminalCapabilitySupport mouseInput =
+                ((probe.IsWindows && !probe.IsInputRedirected) || (isInteractive && probe.IsVtEnabled && !isDumbTerm))
+                    ? TerminalCapabilitySupport.Supported
+                    : TerminalCapabilitySupport.Unsupported;
 
-            // ClipboardHelper uses native Win32 clipboard APIs on Windows.
-            TerminalCapabilitySupport clipboard = probe.IsWindows
+            // ClipboardHelper supports Win32 APIs on Windows, pbcopy/pbpaste on macOS, and wl-copy/xclip/xsel on Linux.
+            bool clipboardAvailable = probe.IsClipboardAvailable ?? true;
+            TerminalCapabilitySupport clipboard = clipboardAvailable
                 ? TerminalCapabilitySupport.Supported
                 : TerminalCapabilitySupport.Unsupported;
 

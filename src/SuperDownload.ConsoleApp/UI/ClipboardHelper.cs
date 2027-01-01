@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -18,6 +19,52 @@ namespace SuperDownload.ConsoleApp.UI
         private const uint GmemMoveable = 0x0002;
         private const int ExternalToolTimeoutMs = 2000;
         private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+        /// <summary>
+        /// Returns <c>true</c> if clipboard access is available on the current OS.
+        /// 检查当前操作系统是否支持剪贴板读写（Windows 原生 API，macOS 的 pbcopy/pbpaste，或 Linux 的 wl-copy/xclip/xsel）。
+        /// </summary>
+        public static bool IsAvailable()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return true;
+            }
+
+            if (OperatingSystem.IsMacOS())
+            {
+                return IsCommandAvailable("pbcopy") && IsCommandAvailable("pbpaste");
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                return IsCommandAvailable("wl-copy")
+                    || IsCommandAvailable("xclip")
+                    || IsCommandAvailable("xsel");
+            }
+
+            return false;
+        }
+
+        private static bool IsCommandAvailable(string command)
+        {
+            string? pathEnv = Environment.GetEnvironmentVariable("PATH");
+            if (string.IsNullOrEmpty(pathEnv))
+            {
+                return false;
+            }
+
+            foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string candidate = Path.Combine(dir, command);
+                if (File.Exists(candidate))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Attempts to read Unicode text from the system clipboard. Returns <c>null</c> if unavailable.
