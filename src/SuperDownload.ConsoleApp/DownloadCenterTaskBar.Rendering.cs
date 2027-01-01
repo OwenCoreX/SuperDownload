@@ -441,10 +441,15 @@ namespace SuperDownload.ConsoleApp
 
         private HtopItem[] BuildHtopItems()
         {
-            return BuildHtopItems(_items, _hasInputContent);
+            return BuildHtopItems(_items, _hasInputContent, SensitiveDataDisplayState.IsMaskingEnabled);
         }
 
         internal static HtopItem[] BuildHtopItems(HtopTaskBarItem[] items, bool hasInputContent)
+        {
+            return BuildHtopItems(items, hasInputContent, SensitiveDataDisplayState.IsMaskingEnabled);
+        }
+
+        internal static HtopItem[] BuildHtopItems(HtopTaskBarItem[] items, bool hasInputContent, bool maskSensitiveData)
         {
             if (items == null || items.Length == 0)
             {
@@ -459,10 +464,23 @@ namespace SuperDownload.ConsoleApp
                     continue;
                 }
 
+                string actionId = i.ToString(CultureInfo.InvariantCulture);
+                if (items[i].Action == DownloadCenterAction.ToggleMaskSensitiveData)
+                {
+                    result.Add(HtopBar.CreateBooleanToggleItem(
+                        items[i].KeyLabel,
+                        items[i].TextLabel,
+                        actionId,
+                        maskSensitiveData,
+                        items[i].TrueLabel ?? "是",
+                        items[i].FalseLabel ?? "否"));
+                    continue;
+                }
+
                 result.Add(new HtopItem(
                     items[i].KeyLabel,
                     items[i].TextLabel,
-                    i.ToString(CultureInfo.InvariantCulture)));
+                    actionId));
             }
 
             return result.ToArray();

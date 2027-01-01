@@ -662,10 +662,12 @@ public partial class Program
 
     private static void WriteProbingNotice(string url, ConsoleStrings strings)
     {
-        string maskedUrl = UrlCredentialMasker.MaskSensitiveUrl(url);
+        string displayUrl = SensitiveDataDisplayState.IsMaskingEnabled
+            ? UrlCredentialMasker.MaskSensitiveUrl(url)
+            : url;
         string text = strings.IsZhCn
-            ? $"正在探测远端文件元数据: {maskedUrl}"
-            : $"Probing remote metadata: {maskedUrl}";
+            ? $"正在探测远端文件元数据: {displayUrl}"
+            : $"Probing remote metadata: {displayUrl}";
 
         if (Console.IsOutputRedirected)
         {

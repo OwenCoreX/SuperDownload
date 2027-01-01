@@ -68,7 +68,7 @@ namespace SuperDownload.ConsoleApp.UI
             // 3. Build content lines
             int contentWidth = Math.Max(20, width - 2); // reserve 1 col left padding + 1 col right scrollbar
             List<IReadOnlyList<ColoredSegment>> lines = state.IsViewingDetails
-                ? BuildDetailsContentLines(probe, strings, contentWidth)
+                ? BuildDetailsContentLines(probe, strings, contentWidth, state.MaskSensitiveData)
                 : BuildContentLines(
                     probe,
                     settings,
@@ -203,7 +203,7 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static List<HtopItem> BuildBarItems(
+        internal static List<HtopItem> BuildBarItems(
             HttpHeadRequestItem probe,
             bool readOnlyFileName,
             bool readOnlySaveDirectory,
@@ -215,6 +215,7 @@ namespace SuperDownload.ConsoleApp.UI
                 return
                 [
                     new HtopItem("C", strings.ConfirmDetailsBarCopy, "details_copy", Enabled: true),
+                    HtopBar.CreateBooleanToggleItem("T", strings.TaskBarMaskDataLabel, "toggle_mask_data", state.MaskSensitiveData, strings.TaskBarYes, strings.TaskBarNo),
                     new HtopItem("Esc", strings.ConfirmDetailsBarBack, "details_back", Enabled: true)
                 ];
             }
@@ -295,6 +296,7 @@ namespace SuperDownload.ConsoleApp.UI
                 failItems.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
                 failItems.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
                 failItems.Add(new HtopItem("F6", strings.ConfirmBarDetails, "details", Enabled: true));
+                failItems.Add(HtopBar.CreateBooleanToggleItem("T", strings.TaskBarMaskDataLabel, "toggle_mask_data", state.MaskSensitiveData, strings.TaskBarYes, strings.TaskBarNo));
                 failItems.Add(new HtopItem("Esc", strings.ConfirmBarBack, "cancel", Enabled: true));
                 return failItems;
             }
@@ -326,6 +328,7 @@ namespace SuperDownload.ConsoleApp.UI
             items.Add(new HtopItem("D", strings.ConfirmBarOpenFolder, "open_folder", Enabled: hasSaveDir));
             items.Add(new HtopItem("E", expandLabel, "expand", Enabled: true));
             items.Add(new HtopItem("F6", strings.ConfirmBarDetails, "details", Enabled: true));
+            items.Add(HtopBar.CreateBooleanToggleItem("T", strings.TaskBarMaskDataLabel, "toggle_mask_data", state.MaskSensitiveData, strings.TaskBarYes, strings.TaskBarNo));
             items.Add(new HtopItem("Esc", strings.ConfirmBarCancel, "cancel", Enabled: true));
             return items;
         }
@@ -352,8 +355,8 @@ namespace SuperDownload.ConsoleApp.UI
             int labelColWidth = strings.IsZhCn ? 14 : 18;
             int valueWidth = Math.Max(16, width - labelColWidth - 2);
 
-            // URL (mask signed query parameters and embedded credentials so screenshots never leak temporary tokens)
-            string url = UrlCredentialMasker.MaskSensitiveUrl(probe.Url);
+            // URL (mask signed query parameters and embedded credentials when MaskSensitiveData is enabled)
+            string url = state.MaskSensitiveData ? UrlCredentialMasker.MaskSensitiveUrl(probe.Url) : (probe.Url ?? string.Empty);
             bool urlNeedsEllipsis = TextWidth.Measure(url) > valueWidth;
             string hint = state.Expanded ? strings.ConfirmCollapseHint : strings.ConfirmExpandHint;
             bool showExpandHint = urlNeedsEllipsis || probe.RedirectCount > 0;
@@ -405,8 +408,8 @@ namespace SuperDownload.ConsoleApp.UI
                     for (int i = 0; i < probe.RedirectHops.Count; i++)
                     {
                         HttpRedirectHop hop = probe.RedirectHops[i];
-                        string maskedFrom = UrlCredentialMasker.MaskSensitiveUrl(hop.FromUrl);
-                        string maskedTo = UrlCredentialMasker.MaskSensitiveUrl(hop.ToUrl);
+                        string maskedFrom = state.MaskSensitiveData ? UrlCredentialMasker.MaskSensitiveUrl(hop.FromUrl) : hop.FromUrl;
+                        string maskedTo = state.MaskSensitiveData ? UrlCredentialMasker.MaskSensitiveUrl(hop.ToUrl) : hop.ToUrl;
                         string hopText = $"#{i + 1} [{hop.StatusCode}] {maskedFrom} -> {maskedTo}";
                         int hopWrapWidth = Math.Max(16, valueWidth - 2);
                         IReadOnlyList<string> wrappedHop = TextWidth.Wrap(hopText, hopWrapWidth);
@@ -423,17 +426,19 @@ namespace SuperDownload.ConsoleApp.UI
 
                 if (!string.IsNullOrWhiteSpace(probe.FinalUrl))
                 {
-                    string maskedFinalUrl = UrlCredentialMasker.MaskSensitiveUrl(probe.FinalUrl);
+                    string displayedFinalUrl = state.MaskSensitiveData
+                        ? UrlCredentialMasker.MaskSensitiveUrl(probe.FinalUrl)
+                        : probe.FinalUrl;
                     if (state.Expanded)
                     {
-                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, maskedFinalUrl, labelColWidth, valueWidth, UIColors.Blue, ConsoleColor.Blue);
+                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, displayedFinalUrl, labelColWidth, valueWidth, UIColors.Blue, ConsoleColor.Blue);
                     }
                     else
                     {
                         lines.Add(
                         [
                             MakeLabel(strings.ConfirmLabelFinalUrl, labelColWidth),
-                            new ColoredSegment(TextWidth.Ellipsize(maskedFinalUrl, valueWidth), Fg: UIColors.Blue, FallbackFg: ConsoleColor.Blue)
+                            new ColoredSegment(TextWidth.Ellipsize(displayedFinalUrl, valueWidth), Fg: UIColors.Blue, FallbackFg: ConsoleColor.Blue)
                         ]);
                     }
                 }
@@ -756,11 +761,13 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     for (int i = 0; i < state.CurrentMirrors.Count; i++)
                     {
-                        string maskedMirror = UrlCredentialMasker.MaskSensitiveUrl(state.CurrentMirrors[i]);
+                        string displayedMirror = state.MaskSensitiveData
+                            ? UrlCredentialMasker.MaskSensitiveUrl(state.CurrentMirrors[i])
+                            : state.CurrentMirrors[i];
                         lines.Add(
                         [
                             new ColoredSegment(new string(' ', labelColWidth + 4)),
-                            new ColoredSegment(TextWidth.Ellipsize($"#{i + 1} {maskedMirror}", Math.Max(12, valueWidth - 2)), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+                            new ColoredSegment(TextWidth.Ellipsize($"#{i + 1} {displayedMirror}", Math.Max(12, valueWidth - 2)), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
                         ]);
                     }
                 }

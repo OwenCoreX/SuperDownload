@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using SuperDownload.ConsoleApp;
 using SuperDownload.ConsoleApp.Configuration;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.UI;
@@ -139,5 +141,83 @@ public sealed class UrlCredentialMaskerTests
 
         Assert.IsFalse(detailsText.Contains("SECRET_FINAL_SIG_777"));
         StringAssert.Contains(detailsText, "X-Amz-Signature=***");
+
+        // When MaskSensitiveData is toggled to false ("否"), raw signed parameters are shown.
+        state.MaskSensitiveData = false;
+        string unmaskedMainText = string.Join(
+            '\n',
+            ConfirmScreen.BuildContentLines(
+                probe,
+                new ConsoleAppSettings(),
+                zh,
+                readOnlyFileName: false,
+                readOnlySaveDirectory: false,
+                resumeProgressPercent: null,
+                estimatedChunkCount: 4,
+                width: 120,
+                state).Select(Flatten));
+        StringAssert.Contains(unmaskedMainText, "SECRET_ORIGIN_TOKEN_999");
+        StringAssert.Contains(unmaskedMainText, "SECRET_FINAL_SIG_777");
+
+        string unmaskedDetailsText = string.Join(
+            '\n',
+            ConfirmScreen.BuildDetailsContentLines(probe, zh, 120, maskSensitiveData: false).Select(Flatten));
+        StringAssert.Contains(unmaskedDetailsText, "SECRET_FINAL_SIG_777");
+    }
+
+    [TestMethod]
+    public void TaskbarMaskToggle_DefaultsToTrueAndRendersGreenYesAndRedNoAcrossHomeAndConfirm()
+    {
+        bool original = SensitiveDataDisplayState.IsMaskingEnabled;
+        try
+        {
+            Assert.IsTrue(SensitiveDataDisplayState.IsMaskingEnabled);
+            Assert.IsFalse(SensitiveDataDisplayState.Toggle());
+            Assert.IsFalse(SensitiveDataDisplayState.IsMaskingEnabled);
+            Assert.IsTrue(SensitiveDataDisplayState.Toggle());
+
+            ConsoleStrings zh = ConsoleStrings.FromLanguage("zh-cn");
+            var homeItems = new[]
+            {
+                new HtopTaskBarItem("F6", zh.TaskBarMaskDataLabel, DownloadCenterAction.ToggleMaskSensitiveData, zh.TaskBarYes, zh.TaskBarNo),
+                new HtopTaskBarItem("Ctrl+Q", zh.TaskBarQuitLabel, DownloadCenterAction.Quit)
+            };
+
+            HtopItem[] htopOn = DownloadCenterTaskBar.BuildHtopItems(homeItems, hasInputContent: false, maskSensitiveData: true);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> rowsOn = HtopBar.Layout(htopOn, 80, out IReadOnlyList<HtopHitbox> hitboxesOn);
+            Assert.AreEqual(1, rowsOn.Count);
+            Assert.AreEqual(2, hitboxesOn.Count);
+            ColoredSegment yesSeg = rowsOn[0].Single(s => s.Text == "是");
+            Assert.AreEqual(ConsoleColor.DarkGreen, yesSeg.FallbackBg);
+            Assert.AreEqual(new Rgb(22, 163, 74), yesSeg.Bg);
+
+            HtopItem[] htopOff = DownloadCenterTaskBar.BuildHtopItems(homeItems, hasInputContent: false, maskSensitiveData: false);
+            IReadOnlyList<IReadOnlyList<ColoredSegment>> rowsOff = HtopBar.Layout(htopOff, 80, out _);
+            ColoredSegment noSeg = rowsOff[0].Single(s => s.Text == "否");
+            Assert.AreEqual(ConsoleColor.DarkRed, noSeg.FallbackBg);
+            Assert.AreEqual(new Rgb(185, 28, 28), noSeg.Bg);
+
+            var probe = new HttpHeadRequestItem { IsSuccess = true, IsDownloadable = true };
+            var confirmState = new ConfirmScreen.RenderState
+            {
+                CurrentSaveDirectory = "/downloads",
+                MaskSensitiveData = true
+            };
+            List<HtopItem> confirmBarOn = ConfirmScreen.BuildBarItems(probe, false, false, confirmState, zh);
+            HtopItem toggleItemOn = confirmBarOn.Single(i => i.ActionId == "toggle_mask_data");
+            Assert.AreEqual("是", toggleItemOn.SuffixText);
+            Assert.AreEqual(ConsoleColor.DarkGreen, toggleItemOn.SuffixFallbackBg);
+
+            confirmState.MaskSensitiveData = false;
+            confirmState.IsViewingDetails = true;
+            List<HtopItem> detailsBarOff = ConfirmScreen.BuildBarItems(probe, false, false, confirmState, zh);
+            HtopItem toggleItemOff = detailsBarOff.Single(i => i.ActionId == "toggle_mask_data");
+            Assert.AreEqual("否", toggleItemOff.SuffixText);
+            Assert.AreEqual(ConsoleColor.DarkRed, toggleItemOff.SuffixFallbackBg);
+        }
+        finally
+        {
+            SensitiveDataDisplayState.IsMaskingEnabled = original;
+        }
     }
 }

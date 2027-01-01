@@ -129,7 +129,8 @@ namespace SuperDownload.ConsoleApp.UI
         internal static List<IReadOnlyList<ColoredSegment>> BuildDetailsContentLines(
             HttpHeadRequestItem probe,
             ConsoleStrings strings,
-            int width)
+            int width,
+            bool maskSensitiveData = true)
         {
             var lines = new List<IReadOnlyList<ColoredSegment>>
             {
@@ -157,11 +158,13 @@ namespace SuperDownload.ConsoleApp.UI
             string effectiveUrl = !string.IsNullOrWhiteSpace(probe.FinalUrl) ? probe.FinalUrl : (probe.Url ?? string.Empty);
             if (!string.IsNullOrWhiteSpace(effectiveUrl))
             {
-                string maskedEffectiveUrl = UrlCredentialMasker.MaskSensitiveUrl(effectiveUrl);
+                string displayedEffectiveUrl = maskSensitiveData
+                    ? UrlCredentialMasker.MaskSensitiveUrl(effectiveUrl)
+                    : effectiveUrl;
                 AddOverviewWrappedField(
                     lines,
                     strings.ConfirmLabelFinalUrl,
-                    SanitizeHeaderText(maskedEffectiveUrl),
+                    SanitizeHeaderText(displayedEffectiveUrl),
                     overviewLabelWidth,
                     safeWidth,
                     UIColors.Cyan,
@@ -213,7 +216,7 @@ namespace SuperDownload.ConsoleApp.UI
                         {
                             string key = trimmed[..colon].Trim();
                             string val = trimmed[(colon + 1)..].Trim();
-                            AddHighlightedHeaderEntry(lines, key, val, safeWidth, strings);
+                            AddHighlightedHeaderEntry(lines, key, val, safeWidth, strings, maskSensitiveData);
                         }
                         else
                         {
@@ -254,7 +257,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     foreach (string value in ExpandHeaderValues(header.Key, header.Value))
                     {
-                        AddHighlightedHeaderEntry(lines, header.Key, value, safeWidth, strings);
+                        AddHighlightedHeaderEntry(lines, header.Key, value, safeWidth, strings, maskSensitiveData);
                     }
                 }
             }
@@ -272,7 +275,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     foreach (string value in ExpandHeaderValues(header.Key, header.Value))
                     {
-                        AddHighlightedHeaderEntry(lines, header.Key, value, safeWidth, strings);
+                        AddHighlightedHeaderEntry(lines, header.Key, value, safeWidth, strings, maskSensitiveData);
                     }
                 }
             }
@@ -469,11 +472,12 @@ namespace SuperDownload.ConsoleApp.UI
             string key,
             string value,
             int width,
-            ConsoleStrings strings)
+            ConsoleStrings strings,
+            bool maskSensitiveData)
         {
             string safeKey = SanitizeHeaderText(key);
             string safeValue = SanitizeHeaderText(value);
-            if (safeKey.Equals("Location", StringComparison.OrdinalIgnoreCase))
+            if (maskSensitiveData && safeKey.Equals("Location", StringComparison.OrdinalIgnoreCase))
             {
                 safeValue = UrlCredentialMasker.MaskSensitiveUrl(safeValue);
             }

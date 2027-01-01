@@ -26,7 +26,8 @@ namespace SuperDownload.ConsoleApp
         OpenHistory = 7,
         OpenAbout = 8,
         ClearInput = 9,
-        ResumeTask = 10
+        ResumeTask = 10,
+        ToggleMaskSensitiveData = 11
     }
 
     /// <summary>
@@ -45,7 +46,9 @@ namespace SuperDownload.ConsoleApp
     public readonly record struct HtopTaskBarItem(
         string KeyLabel,
         string TextLabel,
-        DownloadCenterAction Action);
+        DownloadCenterAction Action,
+        string? TrueLabel = null,
+        string? FalseLabel = null);
 
     /// <summary>
     /// Renders a Linux htop-style clickable bottom taskbar while supporting full interactive line editing,
@@ -94,6 +97,7 @@ namespace SuperDownload.ConsoleApp
         private const ushort VkF3 = 0x72;
         private const ushort VkF4 = 0x73;
         private const ushort VkF5 = 0x74;
+        private const ushort VkF6 = 0x75;
 
         private readonly record struct Hitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action, string ActionId);
         private readonly record struct ContentHitbox(int Row, int StartCol, int EndColExclusive, DownloadCenterAction Action, int? TaskIndex);
@@ -351,6 +355,12 @@ namespace SuperDownload.ConsoleApp
                                     continue;
                                 }
 
+                                if (clickedAction == DownloadCenterAction.ToggleMaskSensitiveData)
+                                {
+                                    ToggleMaskSensitiveDataInPrompt(isProbing, inputStartCol, inputStartRow, buffer, cursorIndex);
+                                    continue;
+                                }
+
                                 ClearTaskBar();
                                 RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
                                 return new DownloadCenterPromptResult(clickedAction, TaskIndex: clickedTaskIndex);
@@ -397,6 +407,13 @@ namespace SuperDownload.ConsoleApp
                             return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
                         }
 
+                        // F6 -> Toggle sensitive URL data masking anytime
+                        if (vk == VkF6 && ResolveFunctionKeyAction(vk) == DownloadCenterAction.ToggleMaskSensitiveData)
+                        {
+                            ToggleMaskSensitiveDataInPrompt(isProbing, inputStartCol, inputStartRow, buffer, cursorIndex);
+                            continue;
+                        }
+
                         // Block typing, pasting, and submission while startup clipboard URL probe is running.
                         if (isProbing)
                         {
@@ -422,10 +439,16 @@ namespace SuperDownload.ConsoleApp
                             continue;
                         }
 
-                        // F2 / F3 / F4 / F5 -> resolve against configured taskbar items with sensible defaults
-                        if (vk == VkF2 || vk == VkF3 || vk == VkF4 || vk == VkF5)
+                        // F2 / F3 / F4 / F5 / F6 -> resolve against configured taskbar items with sensible defaults
+                        if (vk is VkF2 or VkF3 or VkF4 or VkF5 or VkF6)
                         {
                             DownloadCenterAction fnAction = ResolveFunctionKeyAction(vk);
+                            if (fnAction == DownloadCenterAction.ToggleMaskSensitiveData)
+                            {
+                                ToggleMaskSensitiveDataInPrompt(isProbing, inputStartCol, inputStartRow, buffer, cursorIndex);
+                                continue;
+                            }
+
                             if (fnAction == DownloadCenterAction.Paste)
                             {
                                 if (TryInsertClipboardText(buffer, ref cursorIndex))
@@ -702,6 +725,12 @@ namespace SuperDownload.ConsoleApp
                                 continue;
                             }
 
+                            if (clickedAction == DownloadCenterAction.ToggleMaskSensitiveData)
+                            {
+                                ToggleMaskSensitiveDataInPrompt(isProbing, inputStartCol, inputStartRow, buffer, cursorIndex);
+                                continue;
+                            }
+
                             ClearTaskBar();
                             RestoreCursorAfterExit(inputStartCol, inputStartRow, buffer);
                             return new DownloadCenterPromptResult(clickedAction, TaskIndex: clickedTaskIndex);
@@ -736,6 +765,13 @@ namespace SuperDownload.ConsoleApp
                         return new DownloadCenterPromptResult(DownloadCenterAction.Quit);
                     }
 
+                    if (key.Key == ConsoleKey.F6 &&
+                        ResolveFunctionKeyAction(VkF6) == DownloadCenterAction.ToggleMaskSensitiveData)
+                    {
+                        ToggleMaskSensitiveDataInPrompt(isProbing, inputStartCol, inputStartRow, buffer, cursorIndex);
+                        continue;
+                    }
+
                     if (isProbing)
                     {
                         continue;
@@ -760,16 +796,23 @@ namespace SuperDownload.ConsoleApp
                         continue;
                     }
 
-                    if (key.Key is ConsoleKey.F2 or ConsoleKey.F3 or ConsoleKey.F4 or ConsoleKey.F5)
+                    if (key.Key is ConsoleKey.F2 or ConsoleKey.F3 or ConsoleKey.F4 or ConsoleKey.F5 or ConsoleKey.F6)
                     {
                         ushort mappedVk = key.Key switch
                         {
                             ConsoleKey.F2 => VkF2,
                             ConsoleKey.F3 => VkF3,
                             ConsoleKey.F4 => VkF4,
-                            _ => VkF5
+                            ConsoleKey.F5 => VkF5,
+                            _ => VkF6
                         };
                         DownloadCenterAction fnAction = ResolveFunctionKeyAction(mappedVk);
+                        if (fnAction == DownloadCenterAction.ToggleMaskSensitiveData)
+                        {
+                            ToggleMaskSensitiveDataInPrompt(isProbing, inputStartCol, inputStartRow, buffer, cursorIndex);
+                            continue;
+                        }
+
                         if (fnAction == DownloadCenterAction.Paste)
                         {
                             if (TryInsertClipboardText(buffer, ref cursorIndex))
@@ -871,6 +914,28 @@ namespace SuperDownload.ConsoleApp
             return true;
         }
 
+        private void ToggleMaskSensitiveDataInPrompt(
+            bool isProbing,
+            int inputStartCol,
+            int inputStartRow,
+            List<char> buffer,
+            int cursorIndex)
+        {
+            SensitiveDataDisplayState.Toggle();
+            if (!isProbing)
+            {
+                try { Console.CursorVisible = false; } catch { }
+            }
+
+            RenderTaskBar();
+
+            if (!isProbing)
+            {
+                PlaceCursorAt(inputStartCol, inputStartRow, buffer, cursorIndex);
+                try { Console.CursorVisible = true; } catch { }
+            }
+        }
+
         private DownloadCenterAction ResolveFunctionKeyAction(ushort vk)
         {
             string keyLabel = vk switch
@@ -879,6 +944,7 @@ namespace SuperDownload.ConsoleApp
                 VkF3 => "F3",
                 VkF4 => "F4",
                 VkF5 => "F5",
+                VkF6 => "F6",
                 _ => string.Empty
             };
 

@@ -94,6 +94,7 @@ namespace SuperDownload.ConsoleApp.UI
             public string EditBuffer { get; set; } = string.Empty;
             public int EditCursor { get; set; }
             public bool IsViewingDetails { get; set; }
+            public bool MaskSensitiveData { get; set; } = true;
             public int SavedMainScrollOffset { get; set; }
             public int ScrollOffset { get; set; }
             public int FileNameContentLineIndex { get; set; } = -1;
@@ -189,7 +190,8 @@ namespace SuperDownload.ConsoleApp.UI
                 CurrentMirrors = initialMirrors != null ? [.. initialMirrors] : [],
                 CompatibleMirrorCount = Math.Max(0, compatibleMirrorCount),
                 CurrentHeaders = initialHeaders,
-                CurrentExpectedHash = initialExpectedHash ?? probe.DetectedExpectedHash
+                CurrentExpectedHash = initialExpectedHash ?? probe.DetectedExpectedHash,
+                MaskSensitiveData = SensitiveDataDisplayState.IsMaskingEnabled
             };
 
             using var events = new BlockingCollection<ScreenEvent>();
@@ -451,6 +453,10 @@ namespace SuperDownload.ConsoleApp.UI
                         CopyDetailsToClipboard(probe, strings, state);
                         return null;
 
+                    case ConsoleKey.T:
+                        ToggleMaskSensitiveData(state);
+                        return null;
+
                     case ConsoleKey.Escape:
                     case ConsoleKey.Backspace:
                     case ConsoleKey.F6:
@@ -630,6 +636,10 @@ namespace SuperDownload.ConsoleApp.UI
                     state.ScrollOffset = 0;
                     return null;
 
+                case ConsoleKey.T:
+                    ToggleMaskSensitiveData(state);
+                    return null;
+
                 case ConsoleKey.UpArrow:
                     state.ScrollOffset = Math.Max(0, state.ScrollOffset - 1);
                     return null;
@@ -722,6 +732,10 @@ namespace SuperDownload.ConsoleApp.UI
 
                 case "details":
                     EnterDetailsView(state);
+                    return null;
+
+                case "toggle_mask_data":
+                    ToggleMaskSensitiveData(state);
                     return null;
 
                 case "details_copy":
@@ -817,6 +831,12 @@ namespace SuperDownload.ConsoleApp.UI
                 ExpectedHashOverride: expectedHashOverride,
                 SaveDirectoryOverride: saveDirectoryOverride,
                 StrategyOverride: strategyOverride);
+        }
+
+        private static void ToggleMaskSensitiveData(RenderState state)
+        {
+            state.MaskSensitiveData = !state.MaskSensitiveData;
+            SensitiveDataDisplayState.IsMaskingEnabled = state.MaskSensitiveData;
         }
 
         private static void CycleStrategy(RenderState state)
