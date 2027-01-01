@@ -31,6 +31,7 @@ namespace SuperDownload.ConsoleApp.UI
     {
         internal const string ActionDownload = "download";
         internal const string ActionOpenBrowser = "open-browser";
+        internal const string ActionOpenUrlPrefix = "open-url:";
         internal const string ActionToggleSkip = "toggle-skip";
         internal const string ActionRefresh = "refresh";
         internal const string ActionBack = "back";
@@ -231,6 +232,11 @@ namespace SuperDownload.ConsoleApp.UI
 
                     if (ev is MouseScreenEvent mouseEv)
                     {
+                        if (!mouseEv.Click.IsLeftButton)
+                        {
+                            continue;
+                        }
+
                         if (TryHitTestBar(mouseEv.Click.X, mouseEv.Click.Y, state.BottomBarStartRow, state.Hitboxes, out string barAction))
                         {
                             UpdateScreenResult? result = HandleAction(
@@ -409,16 +415,7 @@ namespace SuperDownload.ConsoleApp.UI
                         string targetUrl = !string.IsNullOrWhiteSpace(state.Result?.Release?.HtmlUrl)
                             ? state.Result.Release.HtmlUrl
                             : GitHubUpdateChecker.ReleasesPageUrl;
-                        if (urlOpener(targetUrl, out string? error))
-                        {
-                            state.StatusMessage = strings.UpdateStatusOpenedBrowser(targetUrl);
-                            state.StatusColor = UIColors.Green;
-                        }
-                        else
-                        {
-                            state.StatusMessage = strings.UpdateStatusBrowserFailed(error ?? "Unknown error");
-                            state.StatusColor = UIColors.Yellow;
-                        }
+                        OpenBrowserUrl(targetUrl, state, strings, urlOpener);
                         return null;
                     }
 
@@ -441,7 +438,34 @@ namespace SuperDownload.ConsoleApp.UI
                     return null;
 
                 default:
+                    if (actionId.StartsWith(ActionOpenUrlPrefix, StringComparison.Ordinal))
+                    {
+                        string targetUrl = actionId[ActionOpenUrlPrefix.Length..];
+                        if (Uri.TryCreate(targetUrl, UriKind.Absolute, out Uri? uri) &&
+                            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                        {
+                            OpenBrowserUrl(uri.AbsoluteUri, state, strings, urlOpener);
+                        }
+                    }
                     return null;
+            }
+        }
+
+        private static void OpenBrowserUrl(
+            string targetUrl,
+            ScreenState state,
+            ConsoleStrings strings,
+            OpenUrlDelegate urlOpener)
+        {
+            if (urlOpener(targetUrl, out string? error))
+            {
+                state.StatusMessage = strings.UpdateStatusOpenedBrowser(targetUrl);
+                state.StatusColor = UIColors.Green;
+            }
+            else
+            {
+                state.StatusMessage = strings.UpdateStatusBrowserFailed(error ?? "Unknown error");
+                state.StatusColor = UIColors.Yellow;
             }
         }
 
@@ -678,26 +702,25 @@ namespace SuperDownload.ConsoleApp.UI
             AddBlank();
             AddSection(strings.UpdateSectionNotes);
             string body = result?.Release?.Body ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(body))
+            MarkdownRenderResult renderedNotes = TerminalMarkdownRenderer.Render(
+                body,
+                new MarkdownRenderOptions(Width: Math.Max(24, width), LeftIndent: 2));
+
+            if (renderedNotes.Lines.Count == 0)
             {
                 lines.Add([new ColoredSegment($"  {strings.UpdateNotesEmpty}", UIColors.DarkGray, null, Bold: false, FallbackFg: ConsoleColor.DarkGray)]);
             }
             else
             {
-                int noteWidth = Math.Max(20, width - 4);
-                string[] rawLines = body.Replace("\r\n", "\n").Split('\n');
-                foreach (string rawLine in rawLines)
+                int notesStartLine = lines.Count;
+                lines.AddRange(renderedNotes.Lines);
+                foreach (MarkdownLinkHitbox linkBox in renderedNotes.LinkHitboxes)
                 {
-                    if (string.IsNullOrWhiteSpace(rawLine))
-                    {
-                        AddBlank();
-                        continue;
-                    }
-
-                    foreach (string wrapped in WrapText(rawLine, noteWidth))
-                    {
-                        lines.Add([new ColoredSegment($"  {wrapped}", UIColors.White, null, Bold: false, FallbackFg: ConsoleColor.White)]);
-                    }
+                    localHitboxes.Add(new ContentHitbox(
+                        notesStartLine + linkBox.LineIndex,
+                        linkBox.StartCol,
+                        linkBox.EndColExclusive,
+                        ActionOpenUrlPrefix + linkBox.Url));
                 }
             }
 
