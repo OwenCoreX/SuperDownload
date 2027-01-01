@@ -33,7 +33,11 @@ public partial class Program
         QuitApp
     }
 
-    public static async Task Main(string[] args)
+    private readonly record struct SessionFlowResult(
+        SessionFlowOutcome Outcome,
+        int ExitCode = AppExitCodes.Success);
+
+    public static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
         Console.InputEncoding = Encoding.UTF8;
@@ -56,29 +60,7 @@ public partial class Program
         // 当命令行直接传入 URL 或 curl 命令参数时，以非交互模式执行单次下载任务。
         if (args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]))
         {
-            string rawCliInput = args.Length == 1 ? args[0].Trim() : string.Join(' ', args).Trim();
-            ParsedInputResult cliParsed = InputUrlParser.Parse(rawCliInput, strings.IsZhCn);
-            if (cliParsed.IsValid)
-            {
-                if (!string.IsNullOrWhiteSpace(cliParsed.Notice))
-                {
-                    Console.WriteLine(cliParsed.Notice);
-                }
-
-                ConsoleAppSettings cliSettings = ApplyParsedInputOverrides(configResult.Settings, cliParsed);
-                await RunNewDownloadFlowAsync(
-                    cliParsed.PrimaryUrl,
-                    cliSettings,
-                    strings,
-                    isInteractive: false,
-                    initialMirrors: cliParsed.MirrorUrls);
-            }
-            else
-            {
-                await RunNewDownloadFlowAsync(args[0].Trim(), configResult.Settings, strings, isInteractive: false);
-            }
-
-            return;
+            return await RunCliArgsAsync(args, configResult.Settings, strings);
         }
 
         bool isInteractive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
@@ -249,15 +231,16 @@ public partial class Program
                     historyResult.SelectedEntry != null &&
                     !string.IsNullOrWhiteSpace(historyResult.SelectedEntry.Url))
                 {
-                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                    SessionFlowResult result = await RunNewDownloadFlowAsync(
                         historyResult.SelectedEntry.Url,
                         configResult.Settings,
                         strings,
                         isInteractive,
                         initialMirrors: historyResult.SelectedEntry.MirrorUrls);
-                    if (outcome == SessionFlowOutcome.QuitApp)
+                    if (result.Outcome == SessionFlowOutcome.QuitApp)
                     {
-                        return;
+                        TerminalTitle.Restore();
+                        return result.ExitCode;
                     }
                 }
 
@@ -277,15 +260,16 @@ public partial class Program
                 if (aboutResult.Action == AboutScreenAction.DownloadUpdate &&
                     aboutResult.UpdateResult is { Action: UpdateScreenAction.DownloadAsset, DownloadUrl: { } dlUrl })
                 {
-                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                    SessionFlowResult result = await RunNewDownloadFlowAsync(
                         dlUrl,
                         configResult.Settings,
                         strings,
                         isInteractive,
                         initialExpectedHash: aboutResult.UpdateResult.ExpectedHash);
-                    if (outcome == SessionFlowOutcome.QuitApp)
+                    if (result.Outcome == SessionFlowOutcome.QuitApp)
                     {
-                        return;
+                        TerminalTitle.Restore();
+                        return result.ExitCode;
                     }
                 }
                 continue;
@@ -312,14 +296,15 @@ public partial class Program
                     continue;
                 }
 
-                SessionFlowOutcome outcome = await RunResumedDownloadFlowAsync(
+                SessionFlowResult result = await RunResumedDownloadFlowAsync(
                     selectedTask,
                     configResult.Settings,
                     strings,
                     isInteractive);
-                if (outcome == SessionFlowOutcome.QuitApp)
+                if (result.Outcome == SessionFlowOutcome.QuitApp)
                 {
-                    return;
+                    TerminalTitle.Restore();
+                    return result.ExitCode;
                 }
 
                 continue;
@@ -361,15 +346,16 @@ public partial class Program
                 if (aboutResult.Action == AboutScreenAction.DownloadUpdate &&
                     aboutResult.UpdateResult is { Action: UpdateScreenAction.DownloadAsset, DownloadUrl: { } dlUrl })
                 {
-                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                    SessionFlowResult result = await RunNewDownloadFlowAsync(
                         dlUrl,
                         configResult.Settings,
                         strings,
                         isInteractive,
                         initialExpectedHash: aboutResult.UpdateResult.ExpectedHash);
-                    if (outcome == SessionFlowOutcome.QuitApp)
+                    if (result.Outcome == SessionFlowOutcome.QuitApp)
                     {
-                        return;
+                        TerminalTitle.Restore();
+                        return result.ExitCode;
                     }
                 }
                 continue;
@@ -388,15 +374,16 @@ public partial class Program
                 if (updateResult.Action == UpdateScreenAction.DownloadAsset &&
                     !string.IsNullOrWhiteSpace(updateResult.DownloadUrl))
                 {
-                    SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                    SessionFlowResult result = await RunNewDownloadFlowAsync(
                         updateResult.DownloadUrl,
                         configResult.Settings,
                         strings,
                         isInteractive,
                         initialExpectedHash: updateResult.ExpectedHash);
-                    if (outcome == SessionFlowOutcome.QuitApp)
+                    if (result.Outcome == SessionFlowOutcome.QuitApp)
                     {
-                        return;
+                        TerminalTitle.Restore();
+                        return result.ExitCode;
                     }
                 }
                 continue;
@@ -404,10 +391,11 @@ public partial class Program
 
             if (input.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
-                SessionFlowOutcome outcome = await RunBatchResumeAsync(incompleteTasks, configResult.Settings, strings, isInteractive);
-                if (outcome == SessionFlowOutcome.QuitApp)
+                SessionFlowResult result = await RunBatchResumeAsync(incompleteTasks, configResult.Settings, strings, isInteractive);
+                if (result.Outcome == SessionFlowOutcome.QuitApp)
                 {
-                    return;
+                    TerminalTitle.Restore();
+                    return result.ExitCode;
                 }
 
                 continue;
@@ -429,10 +417,11 @@ public partial class Program
 
                 if (selected.Count > 0)
                 {
-                    SessionFlowOutcome outcome = await RunBatchResumeAsync(selected, configResult.Settings, strings, isInteractive);
-                    if (outcome == SessionFlowOutcome.QuitApp)
+                    SessionFlowResult result = await RunBatchResumeAsync(selected, configResult.Settings, strings, isInteractive);
+                    if (result.Outcome == SessionFlowOutcome.QuitApp)
                     {
-                        return;
+                        TerminalTitle.Restore();
+                        return result.ExitCode;
                     }
                 }
                 else
@@ -456,15 +445,16 @@ public partial class Program
                 }
 
                 ConsoleAppSettings taskSettings = ApplyParsedInputOverrides(configResult.Settings, parsedInput);
-                SessionFlowOutcome outcome = await RunNewDownloadFlowAsync(
+                SessionFlowResult result = await RunNewDownloadFlowAsync(
                     parsedInput.PrimaryUrl,
                     taskSettings,
                     strings,
                     isInteractive,
                     initialMirrors: parsedInput.MirrorUrls);
-                if (outcome == SessionFlowOutcome.QuitApp)
+                if (result.Outcome == SessionFlowOutcome.QuitApp)
                 {
-                    return;
+                    TerminalTitle.Restore();
+                    return result.ExitCode;
                 }
 
                 continue;
@@ -475,6 +465,61 @@ public partial class Program
         }
 
         TerminalTitle.Restore();
+        return AppExitCodes.Success;
+    }
+
+    internal static async Task<int> RunCliArgsAsync(
+        string[] args,
+        ConsoleAppSettings settings,
+        ConsoleStrings strings,
+        Func<string, ConsoleAppSettings, IReadOnlyList<string>?, Task<int>>? downloadRunner = null)
+    {
+        if (args.Length == 0 || string.IsNullOrWhiteSpace(args[0]))
+        {
+            return AppExitCodes.InvalidInput;
+        }
+
+        string rawCliInput = args.Length == 1 ? args[0].Trim() : string.Join(' ', args).Trim();
+        ParsedInputResult cliParsed = InputUrlParser.Parse(rawCliInput, strings.IsZhCn);
+
+        string targetUrl;
+        ConsoleAppSettings effectiveSettings;
+        IReadOnlyList<string>? mirrors = null;
+
+        if (cliParsed.IsValid)
+        {
+            if (!string.IsNullOrWhiteSpace(cliParsed.Notice))
+            {
+                Console.WriteLine(cliParsed.Notice);
+            }
+
+            targetUrl = cliParsed.PrimaryUrl;
+            effectiveSettings = ApplyParsedInputOverrides(settings, cliParsed);
+            mirrors = cliParsed.MirrorUrls;
+        }
+        else if (args.Length == 1 && IsValidHttpUrl(args[0].Trim()))
+        {
+            targetUrl = args[0].Trim();
+            effectiveSettings = settings;
+        }
+        else
+        {
+            Console.Error.WriteLine(strings.InvalidTaskInputNotice);
+            return AppExitCodes.InvalidInput;
+        }
+
+        if (downloadRunner != null)
+        {
+            return await downloadRunner(targetUrl, effectiveSettings, mirrors);
+        }
+
+        SessionFlowResult result = await RunNewDownloadFlowAsync(
+            targetUrl,
+            effectiveSettings,
+            strings,
+            isInteractive: false,
+            initialMirrors: mirrors);
+        return result.ExitCode;
     }
 
     private static async Task<UpdateCheckResult?> CheckForUpdatesInBackgroundAsync(ConsoleAppSettings settings)

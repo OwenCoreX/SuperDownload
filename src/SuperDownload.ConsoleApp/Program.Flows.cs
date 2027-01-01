@@ -24,13 +24,14 @@ using SuperDownload.Core.Services;
 
 public partial class Program
 {
-    private static async Task<SessionFlowOutcome> RunBatchResumeAsync(
+    private static async Task<SessionFlowResult> RunBatchResumeAsync(
         IReadOnlyList<IncompleteDownloadInfo> tasksToResume,
         ConsoleAppSettings settings,
         ConsoleStrings strings,
         bool isInteractive)
     {
         int executed = 0;
+        int exitCode = AppExitCodes.Success;
         foreach (IncompleteDownloadInfo info in tasksToResume)
         {
             if (!info.IsIntegrityValid)
@@ -39,14 +40,23 @@ public partial class Program
                 Console.ForegroundColor = ConsoleColor.Red;
                 Console.WriteLine(strings.TamperedTaskSkippedNotice(info.FileName, info.ValidationError ?? "Invalid signature"));
                 Console.ForegroundColor = prevFg;
+                if (exitCode == AppExitCodes.Success)
+                {
+                    exitCode = AppExitCodes.IntegrityMismatch;
+                }
                 continue;
             }
 
             executed++;
-            SessionFlowOutcome outcome = await RunResumedDownloadFlowAsync(info, settings, strings, isInteractive);
-            if (outcome == SessionFlowOutcome.QuitApp)
+            SessionFlowResult result = await RunResumedDownloadFlowAsync(info, settings, strings, isInteractive);
+            if (result.ExitCode != AppExitCodes.Success && exitCode == AppExitCodes.Success)
             {
-                return SessionFlowOutcome.QuitApp;
+                exitCode = result.ExitCode;
+            }
+
+            if (result.Outcome == SessionFlowOutcome.QuitApp)
+            {
+                return new SessionFlowResult(SessionFlowOutcome.QuitApp, exitCode);
             }
         }
 
@@ -57,13 +67,18 @@ public partial class Program
             {
                 WaitAnyKeyAndClear(strings);
             }
+
+            if (exitCode == AppExitCodes.Success)
+            {
+                exitCode = AppExitCodes.GeneralFailure;
+            }
         }
 
-        return SessionFlowOutcome.ReturnHome;
+        return new SessionFlowResult(SessionFlowOutcome.ReturnHome, exitCode);
     }
 
 
-    private static async Task<SessionFlowOutcome> RunNewDownloadFlowAsync(
+    private static async Task<SessionFlowResult> RunNewDownloadFlowAsync(
         string initialUrl,
         ConsoleAppSettings settings,
         ConsoleStrings strings,
@@ -128,7 +143,7 @@ public partial class Program
                     if (confirmResult.Action == ConfirmAction.Cancel)
                     {
                         ClearConsoleSafe();
-                        return SessionFlowOutcome.ReturnHome;
+                        return new SessionFlowResult(SessionFlowOutcome.ReturnHome, AppExitCodes.Cancelled);
                     }
 
                     if (!string.IsNullOrWhiteSpace(confirmResult.SaveDirectoryOverride))
@@ -162,7 +177,7 @@ public partial class Program
             bool skipUniqueRename = overwriteExisting;
             overwriteExisting = false;
 
-            SessionFlowOutcome outcome = await RunDownloadSessionAsync(
+            SessionFlowResult result = await RunDownloadSessionAsync(
                 prepareTaskAsync: async (service, ct) =>
                 {
                     HttpHeadRequestItem effectiveProbe = probe ?? await service.ProbeAsync(currentUrl, ct);
@@ -221,27 +236,27 @@ public partial class Program
                 strings: strings,
                 isInteractive: isInteractive);
 
-            if (outcome == SessionFlowOutcome.RedownloadKeep)
+            if (result.Outcome == SessionFlowOutcome.RedownloadKeep)
             {
                 pendingUrl = currentUrl;
                 overwriteExisting = false;
                 continue;
             }
 
-            if (outcome == SessionFlowOutcome.RedownloadOverwrite)
+            if (result.Outcome == SessionFlowOutcome.RedownloadOverwrite)
             {
                 pendingUrl = currentUrl;
                 overwriteExisting = true;
                 continue;
             }
 
-            return outcome;
+            return result;
         }
 
-        return SessionFlowOutcome.ReturnHome;
+        return new SessionFlowResult(SessionFlowOutcome.ReturnHome);
     }
 
-    private static async Task<SessionFlowOutcome> RunResumedDownloadFlowAsync(
+    private static async Task<SessionFlowResult> RunResumedDownloadFlowAsync(
         IncompleteDownloadInfo info,
         ConsoleAppSettings settings,
         ConsoleStrings strings,
@@ -301,7 +316,7 @@ public partial class Program
                 if (confirm.Action == ConfirmAction.Cancel)
                 {
                     ClearConsoleSafe();
-                    return SessionFlowOutcome.ReturnHome;
+                    return new SessionFlowResult(SessionFlowOutcome.ReturnHome, AppExitCodes.Cancelled);
                 }
 
                 effectiveSettings = ApplyConfirmOverrides(effectiveSettings, confirm);
@@ -334,7 +349,7 @@ public partial class Program
             }
         }
 
-        SessionFlowOutcome outcome = await RunDownloadSessionAsync(
+        SessionFlowResult result = await RunDownloadSessionAsync(
             prepareTaskAsync: async (service, ct) =>
             {
                 DownloadTask restored = await service.PrepareResumeTaskAsync(info.CheckpointFilePath, lastResumeProbe, ct);
@@ -364,17 +379,17 @@ public partial class Program
             strings: strings,
             isInteractive: isInteractive);
 
-        if (outcome == SessionFlowOutcome.RedownloadKeep)
+        if (result.Outcome == SessionFlowOutcome.RedownloadKeep)
         {
             return await RunNewDownloadFlowAsync(info.Url, settings, strings, isInteractive);
         }
 
-        if (outcome == SessionFlowOutcome.RedownloadOverwrite)
+        if (result.Outcome == SessionFlowOutcome.RedownloadOverwrite)
         {
             return await RunNewDownloadFlowAsync(info.Url, settings, strings, isInteractive);
         }
 
-        return outcome;
+        return result;
     }
 
     private static HttpHeadRequestItem BuildResumeConfirmProbe(
@@ -647,9 +662,10 @@ public partial class Program
 
     private static void WriteProbingNotice(string url, ConsoleStrings strings)
     {
+        string maskedUrl = UrlCredentialMasker.MaskSensitiveUrl(url);
         string text = strings.IsZhCn
-            ? $"正在探测远端文件元数据: {url}"
-            : $"Probing remote metadata: {url}";
+            ? $"正在探测远端文件元数据: {maskedUrl}"
+            : $"Probing remote metadata: {maskedUrl}";
 
         if (Console.IsOutputRedirected)
         {

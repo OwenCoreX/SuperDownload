@@ -24,7 +24,7 @@ using SuperDownload.Core.Services;
 
 public partial class Program
 {
-    private static async Task<SessionFlowOutcome> RunDownloadSessionAsync(
+    private static async Task<SessionFlowResult> RunDownloadSessionAsync(
         Func<IDownloadService, CancellationToken, Task<(DownloadTask Task, string? RenamedFrom, HttpHeadRequestItem? Probe)>> prepareTaskAsync,
         string initialLogName,
         string saveDirectory,
@@ -69,7 +69,7 @@ public partial class Program
             ErrorAdvice advice = ErrorAdvisor.Describe(ex, strings);
             WriteErrorAdviceToFileLog(fileLogger, advice, ex);
             RenderErrorAdviceToConsole(advice, strings, fileLogger.LogFilePath, isInteractive);
-            return SessionFlowOutcome.ReturnHome;
+            return new SessionFlowResult(SessionFlowOutcome.ReturnHome, AppExitCodes.FromException(ex));
         }
 
         // Write full unredacted HTTP probe metadata into file log.
@@ -746,7 +746,7 @@ public partial class Program
                 WaitAnyKeyAndClear(strings);
             }
 
-            return SessionFlowOutcome.ReturnHome;
+            return new SessionFlowResult(SessionFlowOutcome.ReturnHome, AppExitCodes.Cancelled);
         }
 
         if (downloadException == null && task.State == DownloadState.Cancelled)
@@ -763,13 +763,13 @@ public partial class Program
                 WaitAnyKeyAndClear(strings);
             }
 
-            return SessionFlowOutcome.ReturnHome;
+            return new SessionFlowResult(SessionFlowOutcome.ReturnHome, AppExitCodes.Cancelled);
         }
 
         bool isFailure = downloadException != null || (!downloadSuccess && task.State == DownloadState.Failed);
         if (!isFailure && (!downloadSuccess || !File.Exists(task.DestinationPath)))
         {
-            return SessionFlowOutcome.ReturnHome;
+            return new SessionFlowResult(SessionFlowOutcome.ReturnHome, AppExitCodes.GeneralFailure);
         }
 
         TimeSpan totalTransferDuration = TimeSpan.FromMilliseconds(task.AccumulatedElapsedMilliseconds);
@@ -814,6 +814,11 @@ public partial class Program
         HashVerificationResult? hashVerification = !isFailure && verifyOnSummary
             ? ExpectedHashExtractor.Verify(task.ExpectedHash, hashResults)
             : null;
+        int sessionExitCode = isFailure
+            ? AppExitCodes.FromException(failureException)
+            : (hashVerification is { HasExpected: true, IsMatch: false }
+                ? AppExitCodes.IntegrityMismatch
+                : AppExitCodes.Success);
 
         var summaryData = new SummaryData(
             Task: task,
@@ -895,7 +900,7 @@ public partial class Program
                 WriteNonInteractiveSummary(summaryData, strings);
             }
 
-            return SessionFlowOutcome.ReturnHome;
+            return new SessionFlowResult(SessionFlowOutcome.ReturnHome, sessionExitCode);
         }
 
         // Interactive SummaryScreen action loop.
@@ -927,20 +932,20 @@ public partial class Program
 
                 case SummaryAction.Done:
                     ClearConsoleSafe();
-                    return SessionFlowOutcome.ReturnHome;
+                    return new SessionFlowResult(SessionFlowOutcome.ReturnHome, sessionExitCode);
 
                 case SummaryAction.Quit:
                     ClearConsoleSafe();
-                    return SessionFlowOutcome.QuitApp;
+                    return new SessionFlowResult(SessionFlowOutcome.QuitApp, sessionExitCode);
 
                 case SummaryAction.RedownloadOverwrite:
                     TryRemoveFileForOverwrite(fullFilePath);
                     ClearConsoleSafe();
-                    return SessionFlowOutcome.RedownloadOverwrite;
+                    return new SessionFlowResult(SessionFlowOutcome.RedownloadOverwrite, sessionExitCode);
 
                 case SummaryAction.RedownloadKeep:
                     ClearConsoleSafe();
-                    return SessionFlowOutcome.RedownloadKeep;
+                    return new SessionFlowResult(SessionFlowOutcome.RedownloadKeep, sessionExitCode);
             }
         }
     }
