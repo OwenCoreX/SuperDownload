@@ -321,17 +321,50 @@ public sealed class CliAppTests
         string tempFile = Path.GetTempFileName();
         try
         {
+            bool guiCalled = false;
             var result = CliConfigEditor.OpenInEditor(
                 tempFile,
                 EnStrings,
-                envVarGetter: _ => null,
-                executableResolver: _ => null);
+                envVarGetter: key => key == "SSH_TTY" ? "/dev/ttys001" : null,
+                executableResolver: _ => null,
+                guiOpener: (_, _) =>
+                {
+                    guiCalled = true;
+                    return (false, "GUI unavailable");
+                });
 
+            Assert.IsFalse(result.Success);
+            Assert.AreEqual(AppExitCodes.FileSystemOrPermissionError, result.ExitCode);
             if (!OperatingSystem.IsWindows())
             {
-                Assert.IsFalse(result.Success);
-                Assert.AreEqual(AppExitCodes.FileSystemOrPermissionError, result.ExitCode);
+                Assert.IsFalse(guiCalled);
                 StringAssert.Contains(result.Error, "VISUAL");
+            }
+            else
+            {
+                Assert.IsTrue(guiCalled);
+            }
+
+            // When a Unix GUI session is present but the OS opener fails, fall back to nano/vi and
+            // still return a friendly error when none are available (never spawning a real GUI app).
+            if (!OperatingSystem.IsWindows())
+            {
+                bool desktopGuiCalled = false;
+                var desktopFallback = CliConfigEditor.OpenInEditor(
+                    tempFile,
+                    EnStrings,
+                    envVarGetter: key => key == "DISPLAY" ? ":0" : null,
+                    executableResolver: _ => null,
+                    guiOpener: (_, _) =>
+                    {
+                        desktopGuiCalled = true;
+                        return (false, null);
+                    });
+
+                Assert.IsTrue(desktopGuiCalled);
+                Assert.IsFalse(desktopFallback.Success);
+                Assert.AreEqual(AppExitCodes.FileSystemOrPermissionError, desktopFallback.ExitCode);
+                StringAssert.Contains(desktopFallback.Error, "VISUAL");
             }
 
             IReadOnlyList<string> split = CliConfigEditor.SplitEditorCommand("\"code\" --wait");
