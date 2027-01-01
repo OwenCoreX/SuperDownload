@@ -5,6 +5,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SuperDownload.Core.Models;
+using SuperDownload.Core.Strings;
 
 namespace SuperDownload.ConsoleApp.Configuration
 {
@@ -53,6 +54,20 @@ namespace SuperDownload.ConsoleApp.Configuration
         /// 控制重新下载已存在文件时的冲突处理策略（默认 "ask" 询问 | "keep" 保留并重命名 | "overwrite" 覆盖）。
         /// </summary>
         public string RedownloadConflict { get; set; } = "ask";
+
+        /// <summary>
+        /// Fallback file naming mode when the actual file name cannot be determined ("short-guid" default | "no-dash-guid" | "standard-guid" | "custom").
+        /// All fallback names automatically append ".superdownload.unknown-filetype".
+        /// 当无法确定实际文件名时的兜底文件名生成模式（默认 "short-guid" | "no-dash-guid" | "standard-guid" | "custom"）。
+        /// 所有兜底文件名都会自动追加 ".superdownload.unknown-filetype" 扩展名。
+        /// </summary>
+        public string FallbackNameMode { get; set; } = "short-guid";
+
+        /// <summary>
+        /// Custom base file name used when <see cref="FallbackNameMode"/> is "custom" (default "download"; ".superdownload.unknown-filetype" is appended automatically).
+        /// 当 <see cref="FallbackNameMode"/> 为 "custom" 时使用的自定义基础文件名（默认 "download"，逻辑会自动追加 ".superdownload.unknown-filetype"）。
+        /// </summary>
+        public string FallbackCustomName { get; set; } = "download";
 
         /// <summary>
         /// Hex background color for the bottom taskbar (default "#00AFD7", classic htop blue-cyan).
@@ -106,6 +121,8 @@ namespace SuperDownload.ConsoleApp.Configuration
             HashAlgorithms = HashAlgorithms != null ? [.. HashAlgorithms] : ["SHA256"],
             ServerHashVerifyMode = ServerHashVerifyMode,
             RedownloadConflict = RedownloadConflict,
+            FallbackNameMode = NormalizeFallbackNameMode(FallbackNameMode),
+            FallbackCustomName = NormalizeFallbackCustomName(FallbackCustomName),
             TaskbarColor = TaskbarColor,
             EnableTaskbarProgress = EnableTaskbarProgress,
             EnableTerminalTitle = EnableTerminalTitle,
@@ -245,6 +262,25 @@ namespace SuperDownload.ConsoleApp.Configuration
             "prerelease" or "pre-release" or "pre" => "prerelease",
             _ => "stable"
         };
+
+        public static FallbackNameMode ParseFallbackNameMode(string? rawMode) => rawMode?.Trim().ToLowerInvariant() switch
+        {
+            "no-dash-guid" or "nodashguid" or "no_dash_guid" => Core.Strings.FallbackNameMode.NoDashGuid,
+            "standard-guid" or "standardguid" or "standard_guid" => Core.Strings.FallbackNameMode.StandardGuid,
+            "custom" => Core.Strings.FallbackNameMode.Custom,
+            _ => Core.Strings.FallbackNameMode.ShortGuid
+        };
+
+        public static string NormalizeFallbackNameMode(string? rawMode) => ParseFallbackNameMode(rawMode) switch
+        {
+            Core.Strings.FallbackNameMode.NoDashGuid => "no-dash-guid",
+            Core.Strings.FallbackNameMode.StandardGuid => "standard-guid",
+            Core.Strings.FallbackNameMode.Custom => "custom",
+            _ => "short-guid"
+        };
+
+        public static string NormalizeFallbackCustomName(string? rawName) =>
+            string.IsNullOrWhiteSpace(rawName) ? "download" : rawName.Trim();
 
         public static DownloadStrategy ParseStrategy(string? rawStrategy) => rawStrategy?.Trim().ToLowerInvariant() switch
         {

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using SuperDownload.Core.Strings;
 
 namespace SuperDownload.ConsoleApp.Configuration
 {
@@ -65,6 +66,7 @@ namespace SuperDownload.ConsoleApp.Configuration
 
                 string jsoncContent = BuildJsoncTemplate(defaultSettings, DateTimeOffset.Now, Guid.NewGuid());
                 File.WriteAllText(filePath, jsoncContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                ApplyRuntimeSettings(defaultSettings);
 
                 return new SettingsLoadResult(defaultSettings, filePath, WasCreated: true);
             }
@@ -75,8 +77,10 @@ namespace SuperDownload.ConsoleApp.Configuration
                 ConsoleAppSettings? loaded = JsonSerializer.Deserialize<ConsoleAppSettings>(rawJsonc, JsonOptions);
                 if (loaded == null)
                 {
+                    var fallback = CreateDefaultSettings();
+                    ApplyRuntimeSettings(fallback);
                     return new SettingsLoadResult(
-                        CreateDefaultSettings(),
+                        fallback,
                         filePath,
                         WasCreated: false,
                         WarningMessage: "Configuration file was empty; using default settings.");
@@ -92,17 +96,15 @@ namespace SuperDownload.ConsoleApp.Configuration
                 {
                     loaded.ServerHashVerifyMode = "always";
                 }
-                loaded.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(loaded.TelemetryMode);
-                loaded.UpdateChannel = ConsoleAppSettings.NormalizeUpdateChannel(loaded.UpdateChannel);
-                loaded.TaskbarColor = UI.UIColors.NormalizeHexRgb(loaded.TaskbarColor);
-                UI.UIColors.ApplyTaskbarColor(loaded.TaskbarColor);
-                UI.TerminalTitle.SetEnabled(loaded.EnableTerminalTitle);
+                ApplyRuntimeSettings(loaded);
                 return new SettingsLoadResult(loaded, filePath, WasCreated: false);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
+                var fallback = CreateDefaultSettings();
+                ApplyRuntimeSettings(fallback);
                 return new SettingsLoadResult(
-                    CreateDefaultSettings(),
+                    fallback,
                     filePath,
                     WasCreated: false,
                     WarningMessage: ex.Message);
@@ -125,11 +127,7 @@ namespace SuperDownload.ConsoleApp.Configuration
             {
                 settings.ServerHashVerifyMode = "always";
             }
-            settings.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(settings.TelemetryMode);
-            settings.UpdateChannel = ConsoleAppSettings.NormalizeUpdateChannel(settings.UpdateChannel);
-            settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
-            UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
-            UI.TerminalTitle.SetEnabled(settings.EnableTerminalTitle);
+            ApplyRuntimeSettings(settings);
 
             string targetPath = string.IsNullOrWhiteSpace(filePath)
                 ? GetConfigFilePath()
@@ -158,6 +156,20 @@ namespace SuperDownload.ConsoleApp.Configuration
                 ServerHashVerifyMode = "always",
                 Download = new DownloadSettings()
             };
+        }
+
+        private static void ApplyRuntimeSettings(ConsoleAppSettings settings)
+        {
+            settings.TelemetryMode = ConsoleAppSettings.NormalizeTelemetryMode(settings.TelemetryMode);
+            settings.UpdateChannel = ConsoleAppSettings.NormalizeUpdateChannel(settings.UpdateChannel);
+            settings.FallbackNameMode = ConsoleAppSettings.NormalizeFallbackNameMode(settings.FallbackNameMode);
+            settings.FallbackCustomName = ConsoleAppSettings.NormalizeFallbackCustomName(settings.FallbackCustomName);
+            settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
+
+            FallbackNameStrategies.CurrentMode = ConsoleAppSettings.ParseFallbackNameMode(settings.FallbackNameMode);
+            FallbackNameStrategies.CustomName = settings.FallbackCustomName;
+            UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
+            UI.TerminalTitle.SetEnabled(settings.EnableTerminalTitle);
         }
 
         private static void TryReadExistingHeaderMetadata(string filePath, out DateTimeOffset createdAt, out Guid configGuid)
@@ -263,6 +275,18 @@ namespace SuperDownload.ConsoleApp.Configuration
             sb.AppendLine("  // Conflict handling when re-downloading a file that already exists. Supported values: \"ask\" (default), \"keep\", \"overwrite\".");
             sb.AppendLine("  // 重新下载已存在文件时的冲突处理策略。可选值：\"ask\"（默认，每次询问）、\"keep\"（保留旧文件并自动重命名）、\"overwrite\"（直接覆盖）。");
             sb.AppendLine($"  \"redownloadConflict\": {SerializeString(settings.RedownloadConflict)},");
+            sb.AppendLine();
+            sb.AppendLine("  // Fallback file naming mode when the actual file name cannot be determined from response headers or URL.");
+            sb.AppendLine("  // Supported values: \"short-guid\" (default, 20-char GUID), \"no-dash-guid\" (32-char GUID), \"standard-guid\" (GUID with hyphens), \"custom\" (uses fallbackCustomName).");
+            sb.AppendLine("  // All fallback file names automatically append \".superdownload.unknown-filetype\".");
+            sb.AppendLine("  // 当无法从响应头或 URL 确定实际文件名时的兜底文件名生成模式。");
+            sb.AppendLine("  // 可选值：\"short-guid\"（默认，20 位短 GUID）、\"no-dash-guid\"（32 位无横杠 GUID）、\"standard-guid\"（带横杠标准 GUID）、\"custom\"（使用下方 fallbackCustomName）。");
+            sb.AppendLine("  // 所有兜底文件名都会自动追加 \".superdownload.unknown-filetype\" 扩展名。");
+            sb.AppendLine($"  \"fallbackNameMode\": {SerializeString(ConsoleAppSettings.NormalizeFallbackNameMode(settings.FallbackNameMode))},");
+            sb.AppendLine();
+            sb.AppendLine("  // Custom base file name used when fallbackNameMode is \"custom\" (default: \"download\"; \".superdownload.unknown-filetype\" is appended automatically).");
+            sb.AppendLine("  // 当 fallbackNameMode 为 \"custom\" 时使用的自定义基础文件名（默认：\"download\"；逻辑会自动追加 \".superdownload.unknown-filetype\"）。");
+            sb.AppendLine($"  \"fallbackCustomName\": {SerializeString(ConsoleAppSettings.NormalizeFallbackCustomName(settings.FallbackCustomName))},");
             sb.AppendLine();
             sb.AppendLine("  // Hex background color for the bottom taskbar (default: \"#00AFD7\").");
             sb.AppendLine("  // 底部任务栏背景十六进制颜色（默认：\"#00AFD7\"）。");
