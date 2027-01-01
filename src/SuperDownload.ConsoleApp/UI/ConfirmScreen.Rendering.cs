@@ -26,11 +26,14 @@ namespace SuperDownload.ConsoleApp.UI
         {
             GetWindowSize(out int width, out int height);
 
-            // 1. Top title bar (dark green on probe success, dark red on probe failure)
+            // 1. Top title bar (dark green on probe success, dark amber when HTML/non-downloadable, dark red on probe failure)
             string titleText = state.IsViewingDetails ? strings.ConfirmDetailsTitle : strings.ConfirmScreenTitle;
-            IReadOnlyList<ColoredSegment> titleSegs = probe.IsSuccess
-                ? HtopBar.TitleGreen(titleText, width)
-                : HtopBar.TitleRed(titleText, width);
+            bool isHtmlOrNonDownloadable = IsHtmlOrNonDownloadableProbe(probe);
+            IReadOnlyList<ColoredSegment> titleSegs = !probe.IsSuccess
+                ? HtopBar.TitleRed(titleText, width)
+                : isHtmlOrNonDownloadable
+                    ? HtopBar.TitleWarning(titleText, width)
+                    : HtopBar.TitleGreen(titleText, width);
             AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop bar items
@@ -45,7 +48,11 @@ namespace SuperDownload.ConsoleApp.UI
                                  (state.ConfirmingInsecureTls ||
                                   ((settings.Download?.AllowInsecureTls == true || state.AllowInsecureTlsOverride == true) &&
                                    string.IsNullOrWhiteSpace(state.StatusMessage)));
-            bool hasStatusLine = !string.IsNullOrWhiteSpace(state.StatusMessage) || showTlsBanner;
+            bool showHtmlBanner = !state.IsViewingDetails &&
+                                  !showTlsBanner &&
+                                  string.IsNullOrWhiteSpace(state.StatusMessage) &&
+                                  isHtmlOrNonDownloadable;
+            bool hasStatusLine = !string.IsNullOrWhiteSpace(state.StatusMessage) || showTlsBanner || showHtmlBanner;
             int barHeight = Math.Max(1, barRows.Count);
             int bottomBarStartRow = Math.Max(2, height - barHeight);
             int statusRow = hasStatusLine && bottomBarStartRow > 2 ? bottomBarStartRow - 1 : -1;
@@ -128,7 +135,7 @@ namespace SuperDownload.ConsoleApp.UI
                 }
             }
 
-            // 5. Render optional transient status / TLS warning banner right above bottom bar
+            // 5. Render optional transient status / TLS / HTML warning banner right above bottom bar
             if (statusRow >= 0)
             {
                 if (showTlsBanner)
@@ -144,6 +151,26 @@ namespace SuperDownload.ConsoleApp.UI
                                 Bold: true,
                                 FallbackFg: ConsoleColor.Yellow,
                                 FallbackBg: ConsoleColor.DarkRed)
+                        ],
+                        width,
+                        padRight: true);
+                }
+                else if (showHtmlBanner)
+                {
+                    string bannerText = HtmlContentDetector.IsHtmlMimeType(probe.MimeType)
+                        ? strings.ConfirmHtmlPageBanner
+                        : strings.ConfirmNonDownloadableWarning;
+                    AnsiWriter.WriteAt(
+                        0,
+                        statusRow,
+                        [
+                            new ColoredSegment(
+                                TextWidth.Fit(TextWidth.Ellipsize(" " + bannerText, width), width, padRight: true),
+                                Fg: UIColors.Yellow,
+                                Bg: HtmlWarningBannerBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.Yellow,
+                                FallbackBg: ConsoleColor.DarkYellow)
                         ],
                         width,
                         padRight: true);
@@ -303,7 +330,10 @@ namespace SuperDownload.ConsoleApp.UI
             return items;
         }
 
-        private static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
+        internal static bool IsHtmlOrNonDownloadableProbe(HttpHeadRequestItem probe) =>
+            probe.IsSuccess && (HtmlContentDetector.IsHtmlMimeType(probe.MimeType) || !probe.IsDownloadable);
+
+        internal static List<IReadOnlyList<ColoredSegment>> BuildContentLines(
             HttpHeadRequestItem probe,
             ConsoleAppSettings settings,
             ConsoleStrings strings,
@@ -501,6 +531,21 @@ namespace SuperDownload.ConsoleApp.UI
                 probe.IsDownloadable ? UIColors.Green : UIColors.Red,
                 probe.IsDownloadable ? ConsoleColor.Green : ConsoleColor.Red,
                 bold: true);
+
+            if (IsHtmlOrNonDownloadableProbe(probe))
+            {
+                string warn = HtmlContentDetector.IsHtmlMimeType(probe.MimeType)
+                    ? strings.ConfirmHtmlPageWarning
+                    : strings.ConfirmNonDownloadableWarning;
+                foreach (string wLine in TextWidth.Wrap(warn, valueWidth))
+                {
+                    lines.Add(
+                    [
+                        new ColoredSegment(new string(' ', labelColWidth + 2)),
+                        new ColoredSegment(wLine, Fg: UIColors.Orange, Bold: true, FallbackFg: ConsoleColor.Yellow)
+                    ]);
+                }
+            }
 
             // Range / Resume support (green Yes / red No / gray Unknown on probe failure)
             if (!probe.IsSuccess)

@@ -871,7 +871,8 @@ public partial class Program
                 Hashes = hashMap,
                 ExpectedHashAlgorithm = task.ExpectedHash?.Algorithm,
                 ExpectedHashValue = task.ExpectedHash?.HexValue,
-                HashVerificationStatus = verifyStatus
+                HashVerificationStatus = verifyStatus,
+                HasHtmlWarning = !isFailure && SummaryScreen.HasHtmlContentWarning(summaryData)
             });
         }
         catch
@@ -1129,6 +1130,10 @@ public partial class Program
             strings.ReportAbsoluteFolderPath(data.FullFolderPath),
             strings.ReportFooter
         };
+        if (data.IsSuccess && SummaryScreen.HasHtmlContentWarning(data))
+        {
+            reportLines.Insert(1, strings.SummaryHtmlContentBanner);
+        }
         fileLogger.WriteBlock("Report", reportLines);
 
         // Hashes
@@ -1222,6 +1227,20 @@ public partial class Program
         int chunkCount = task.GetChunksSnapshot().Count;
 
         Console.WriteLine(strings.ReportHeader);
+        if (data.IsSuccess && SummaryScreen.HasHtmlContentWarning(data))
+        {
+            if (Console.IsOutputRedirected)
+            {
+                Console.WriteLine(strings.SummaryHtmlContentBanner);
+            }
+            else
+            {
+                ConsoleColor prevFg = Console.ForegroundColor;
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine(strings.SummaryHtmlContentBanner);
+                Console.ForegroundColor = prevFg;
+            }
+        }
         Console.WriteLine(strings.ReportFileName(task.FileName));
         Console.WriteLine(strings.ReportFileSize(
             FileHelper.ToReadableFileSize(task.ContentLength ?? task.DownloadBytes),
@@ -1286,6 +1305,7 @@ public partial class Program
             DestinationPath = newDestinationPath,
             FileName = newFileName,
             MimeType = source.MimeType,
+            IsHtmlContentDetected = source.IsHtmlContentDetected,
             Etag = source.Etag,
             LastModified = source.LastModified,
             ContentLength = source.ContentLength,

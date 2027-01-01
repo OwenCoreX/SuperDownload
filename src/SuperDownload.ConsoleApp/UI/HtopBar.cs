@@ -23,6 +23,7 @@ namespace SuperDownload.ConsoleApp.UI
     {
         private static readonly Rgb TitleBarBg = new(30, 58, 95);
         private static readonly Rgb TitleBarGreenBg = new(20, 83, 45);
+        private static readonly Rgb TitleBarWarningBg = new(146, 64, 14);
         private static readonly Rgb TitleBarRedBg = new(127, 29, 29);
         private static readonly Rgb InactiveTabBg = new(31, 41, 55);
         private static readonly Rgb HoverTabBg = new(55, 72, 98);
@@ -324,6 +325,15 @@ namespace SuperDownload.ConsoleApp.UI
         public static IReadOnlyList<ColoredSegment> TitleGreen(string text, int width)
         {
             return BuildTitle(text, width, TitleBarGreenBg, ConsoleColor.DarkGreen);
+        }
+
+        /// <summary>
+        /// Builds a dark-amber <c>htop</c>-style header title bar for warning states.
+        /// 构建用于警告状态的深琥珀底 <c>htop</c> 风格顶部标题栏。
+        /// </summary>
+        public static IReadOnlyList<ColoredSegment> TitleWarning(string text, int width)
+        {
+            return BuildTitle(text, width, TitleBarWarningBg, ConsoleColor.DarkYellow);
         }
 
         /// <summary>

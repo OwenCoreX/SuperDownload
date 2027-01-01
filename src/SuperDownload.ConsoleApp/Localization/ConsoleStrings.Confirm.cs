@@ -203,6 +203,21 @@ namespace SuperDownload.ConsoleApp.Localization
         public string ConfirmNo => T("No", "否", "否");
         public string ConfirmUnknown => T("Unknown", "未知", "未知");
 
+        public string ConfirmHtmlPageWarning => T(
+            "⚠ Warning: Server returned an HTML webpage (possible anti-crawl challenge, login, or error page) instead of a binary file!",
+            "⚠ 警告：服务端返回的是 HTML 网页（可能是反爬验证页、登录页或错误页），并非目标文件！",
+            "⚠ 警告：伺服器傳回的是 HTML 網頁（可能是反爬驗證頁、登入頁或錯誤頁），並非目標檔案！");
+
+        public string ConfirmHtmlPageBanner => T(
+            "⚠ Warning: HTML webpage detected (possible anti-crawl challenge or login page) — verify before starting!",
+            "⚠ 警告：检测到目标返回 HTML 网页（可能是反爬验证页或登录页），继续下载可能仅保存网页源码！",
+            "⚠ 警告：偵測到目標傳回 HTML 網頁（可能是反爬驗證頁或登入頁），繼續下載可能僅儲存網頁原始碼！");
+
+        public string ConfirmNonDownloadableWarning => T(
+            "⚠ Notice: Resource is not marked as a downloadable file; verify MIME type and response headers before starting.",
+            "⚠ 提示：该资源未被识别为可直链下载文件，请在开始前确认 MIME 类型与响应内容。",
+            "⚠ 提示：該資源未被識別為可直鏈下載檔案，請在開始前確認 MIME 類型與回應內容。");
+
         public string ConfirmRangeSupported(int estimatedChunks) => estimatedChunks > 0
             ? T($"Yes (~{estimatedChunks} chunks)", $"是（预计 {estimatedChunks} 个分块）", $"是（預計 {estimatedChunks} 個分塊）")
             : T("Yes", "是", "是");

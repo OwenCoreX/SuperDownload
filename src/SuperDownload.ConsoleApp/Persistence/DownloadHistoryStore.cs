@@ -28,6 +28,7 @@ namespace SuperDownload.ConsoleApp.Persistence
         public string? ExpectedHashAlgorithm { get; init; }
         public string? ExpectedHashValue { get; init; }
         public string HashVerificationStatus { get; init; } = "None";
+        public bool HasHtmlWarning { get; init; }
     }
 
     /// <summary>

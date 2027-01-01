@@ -170,4 +170,68 @@ public sealed class SummaryScreenTests
         StringAssert.Contains(enBanner, "press 3");
         Assert.IsFalse(enBanner.Contains("on the right", StringComparison.Ordinal));
     }
+
+    [TestMethod]
+    public void HtmlContentWarning_SurfacesOnSummaryAndConfirmScreensAndLocalizesDiagnostic()
+    {
+        SummaryData baseData = CreateSampleSummary(
+        [
+            new DiagnosticEvent(
+                DateTimeOffset.UtcNow,
+                DiagnosticSeverity.Warning,
+                DiagnosticKind.HtmlContentDetected,
+                "Downloaded file content appears to be an HTML webpage (Content-Type: application/octet-stream); possible anti-crawl verification, login, or error page.")
+        ]);
+        baseData.Task.IsHtmlContentDetected = true;
+
+        Assert.IsTrue(SummaryScreen.HasHtmlContentWarning(baseData));
+
+        ConsoleStrings zhCn = ConsoleStrings.FromLanguage("zh-cn");
+        ConsoleStrings zhTw = ConsoleStrings.FromLanguage("zh-tw");
+        ConsoleStrings enUs = ConsoleStrings.FromLanguage("en-us");
+
+        var state = new SummaryScreen.RenderState();
+        string generalText = string.Join('\n', SummaryScreen.BuildContentLines(baseData, state, zhCn, width: 120).Select(JoinLineText));
+        StringAssert.Contains(generalText, zhCn.SummaryLabelContentWarning);
+        StringAssert.Contains(generalText, zhCn.SummaryHtmlContentDetailValue);
+
+        string localizedZhCn = zhCn.FormatDiagnosticMessage(baseData.Diagnostics[0]);
+        string localizedZhTw = zhTw.FormatDiagnosticMessage(baseData.Diagnostics[0]);
+        string localizedEnUs = enUs.FormatDiagnosticMessage(baseData.Diagnostics[0]);
+        StringAssert.Contains(localizedZhCn, "HTML");
+        StringAssert.Contains(localizedZhCn, "反爬验证页");
+        StringAssert.Contains(localizedZhTw, "反爬驗證頁");
+        StringAssert.Contains(localizedEnUs, "anti-crawl");
+
+        var htmlProbe = new HttpHeadRequestItem
+        {
+            Url = "https://example.com/archive.tar.gz",
+            FinalUrl = "https://example.com/challenge",
+            IsSuccess = true,
+            IsDownloadable = false,
+            MimeType = "text/html",
+            ContentLength = 1024 * 1024,
+            HttpStatusCode = System.Net.HttpStatusCode.OK
+        };
+        Assert.IsTrue(ConfirmScreen.IsHtmlOrNonDownloadableProbe(htmlProbe));
+
+        var confirmState = new ConfirmScreen.RenderState
+        {
+            CurrentFileName = "archive.tar.gz",
+            CurrentSaveDirectory = "/downloads"
+        };
+        string confirmText = string.Join(
+            '\n',
+            ConfirmScreen.BuildContentLines(
+                htmlProbe,
+                new SuperDownload.ConsoleApp.Configuration.ConsoleAppSettings(),
+                zhCn,
+                readOnlyFileName: false,
+                readOnlySaveDirectory: false,
+                resumeProgressPercent: null,
+                estimatedChunkCount: 0,
+                width: 120,
+                confirmState).Select(JoinLineText));
+        StringAssert.Contains(confirmText, zhCn.ConfirmHtmlPageWarning);
+    }
 }

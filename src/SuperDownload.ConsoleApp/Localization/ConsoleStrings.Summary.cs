@@ -9,6 +9,11 @@ namespace SuperDownload.ConsoleApp.Localization
             $"下载完成 ─ {fileName}",
             $"下載完成 ─ {fileName}");
 
+        public string SummaryScreenHtmlWarningTitle(string fileName) => T(
+            $"Download Complete (HTML Warning) ─ {fileName}",
+            $"下载完成（HTML 警告）─ {fileName}",
+            $"下載完成（HTML 警告）─ {fileName}");
+
         public string SummaryScreenFailureTitle(string fileName) => T(
             $"Download Failed ─ {fileName}",
             $"下载失败 ─ {fileName}",
@@ -32,6 +37,15 @@ namespace SuperDownload.ConsoleApp.Localization
 
         public string SummaryLabelFileName => T("File Name", "文件名", "檔案名稱");
         public string SummaryLabelFileSize => T("File Size", "文件大小", "檔案大小");
+        public string SummaryLabelContentWarning => T("Content Warning", "内容警告", "內容警告");
+        public string SummaryHtmlContentDetailValue => T(
+            "⚠ HTML webpage detected (possible anti-crawl challenge, login, or error page)",
+            "⚠ 检测到 HTML 网页内容（可能是反爬验证页、登录页或错误页）",
+            "⚠ 偵測到 HTML 網頁內容（可能是反爬驗證頁、登入頁或錯誤頁）");
+        public string SummaryHtmlContentBanner => T(
+            "[!]: WARNING: Downloaded content is an HTML webpage (possible anti-crawl verification, login, or error page) — press 3 for Diagnostics",
+            "[!]: 警告：下载到的内容是 HTML 网页（可能是反爬验证页、登录页或错误页），请注意甄别！按 3 查看「错误/警告」",
+            "[!]: 警告：下載到的內容是 HTML 網頁（可能是反爬驗證頁、登入頁或錯誤頁），請注意甄別！按 3 查看「錯誤/警告」");
         public string SummaryLabelServerLocation => T("Server Location", "服务器位置", "伺服器位置");
         public string SummaryLabelPartialProgress => T("Downloaded", "已下载进度", "已下載進度");
         public string SummaryLabelMultiThread => T("Multi-threaded", "多线程下载", "多執行緒下載");

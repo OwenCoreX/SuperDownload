@@ -73,6 +73,7 @@ namespace SuperDownload.ConsoleApp.UI
 
         private static readonly Rgb WarningBannerBg = new(34, 32, 26);
         private static readonly Rgb WarningBannerFg = new(226, 183, 105);
+        private static readonly Rgb HtmlWarningBannerBg = new(146, 64, 14);
         private static readonly Rgb ErrorBannerBg = new(127, 29, 29);
         private static readonly Rgb SuccessBannerBg = new(20, 83, 45);
         private static readonly Rgb StatusNoticeBg = new(24, 34, 48);

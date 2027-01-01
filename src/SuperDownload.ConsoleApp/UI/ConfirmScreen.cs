@@ -48,6 +48,7 @@ namespace SuperDownload.ConsoleApp.UI
     {
         private static readonly HashSet<char> InvalidFileNameChars = new(Path.GetInvalidFileNameChars());
         private static readonly Rgb TlsWarningBannerBg = new(127, 29, 29);
+        private static readonly Rgb HtmlWarningBannerBg = new(146, 64, 14);
 
         private abstract record ScreenEvent;
         private sealed record KeyScreenEvent(ConsoleKeyEvent Key) : ScreenEvent;
@@ -56,7 +57,7 @@ namespace SuperDownload.ConsoleApp.UI
         private sealed record WheelScreenEvent(ConsoleMouseWheel Wheel) : ScreenEvent;
         private sealed record ResizeScreenEvent(int Width, int Height) : ScreenEvent;
 
-        private sealed class RenderState
+        internal sealed class RenderState
         {
             public string CurrentFileName { get; set; } = string.Empty;
             public string OriginalExtension { get; init; } = string.Empty;

@@ -21,16 +21,21 @@ namespace SuperDownload.ConsoleApp.UI
         {
             GetWindowSize(out int width, out int height);
 
-            // 1. Top title bar (green on success, red on failure)
+            // 1. Top title bar (green on success, amber on HTML warning, red on failure)
             string fileName = data.Task.FileName ?? Path.GetFileName(data.FullFilePath);
+            bool hasHtmlWarning = HasHtmlContentWarning(data);
             string titleText = state.IsViewingErrorDetails
                 ? strings.SummaryErrorDetailsTitle(fileName)
-                : data.IsSuccess
-                    ? strings.SummaryScreenTitle(fileName)
-                    : strings.SummaryScreenFailureTitle(fileName);
+                : !data.IsSuccess
+                    ? strings.SummaryScreenFailureTitle(fileName)
+                    : hasHtmlWarning
+                        ? strings.SummaryScreenHtmlWarningTitle(fileName)
+                        : strings.SummaryScreenTitle(fileName);
             IReadOnlyList<ColoredSegment> titleSegs = (state.IsViewingErrorDetails || !data.IsSuccess)
                 ? HtopBar.TitleRed(titleText, width)
-                : HtopBar.TitleGreen(titleText, width);
+                : hasHtmlWarning
+                    ? HtopBar.TitleWarning(titleText, width)
+                    : HtopBar.TitleGreen(titleText, width);
             AnsiWriter.WriteAt(0, 0, titleSegs, width, padRight: true);
 
             // 2. Bottom htop action bar
@@ -76,7 +81,7 @@ namespace SuperDownload.ConsoleApp.UI
                 int bodyStartRow = 1 + topBarRowCount;
                 bool renderedBanner = false;
 
-                // 2.5 Prominent banner right below top tab bar (Hash MISMATCH > Diagnostics > Hash MATCH)
+                // 2.5 Prominent banner right below top tab bar (Hash MISMATCH > HTML Content Warning > Diagnostics > Hash MATCH)
                 if (state.CurrentVerification is { HasExpected: true, IsMatch: false } mismatchVer && contentBottomRow >= bodyStartRow + 3)
                 {
                     string alg = mismatchVer.Expected?.Algorithm ?? "HASH";
@@ -92,6 +97,26 @@ namespace SuperDownload.ConsoleApp.UI
                                 Bold: true,
                                 FallbackFg: ConsoleColor.Yellow,
                                 FallbackBg: ConsoleColor.DarkRed)
+                        ],
+                        width,
+                        padRight: true);
+                    bodyStartRow++;
+                    renderedBanner = true;
+                }
+                else if (data.IsSuccess && hasHtmlWarning && contentBottomRow >= bodyStartRow + 3)
+                {
+                    string bannerText = " " + strings.SummaryHtmlContentBanner;
+                    AnsiWriter.WriteAt(
+                        0,
+                        bodyStartRow,
+                        [
+                            new ColoredSegment(
+                                TextWidth.Fit(TextWidth.Ellipsize(bannerText, width), width, padRight: true),
+                                Fg: UIColors.Yellow,
+                                Bg: HtmlWarningBannerBg,
+                                Bold: true,
+                                FallbackFg: ConsoleColor.Yellow,
+                                FallbackBg: ConsoleColor.DarkYellow)
                         ],
                         width,
                         padRight: true);
@@ -189,6 +214,27 @@ namespace SuperDownload.ConsoleApp.UI
                     AnsiWriter.WriteAt(0, row, barRows[i], width, padRight: true);
                 }
             }
+        }
+
+        internal static bool HasHtmlContentWarning(SummaryData data)
+        {
+            if (data.Task.IsHtmlContentDetected)
+            {
+                return true;
+            }
+
+            if (data.Diagnostics != null)
+            {
+                for (int i = 0; i < data.Diagnostics.Count; i++)
+                {
+                    if (data.Diagnostics[i].Kind == DiagnosticKind.HtmlContentDetected)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         internal static HtopItem[] BuildTopTabItems(SummaryData data, ConsoleStrings strings)
@@ -326,6 +372,19 @@ namespace SuperDownload.ConsoleApp.UI
                 ? $"{FileHelper.ToReadableFileSize(sizeBytes)} ({sizeBytes.Value:N0} B)"
                 : strings.UnknownSize;
             AddField(lines, strings.SummaryLabelFileSize, sizeStr, labelColWidth, valueWidth, UIColors.White, ConsoleColor.White, bold: true);
+
+            if (data.IsSuccess && HasHtmlContentWarning(data))
+            {
+                AddField(
+                    lines,
+                    strings.SummaryLabelContentWarning,
+                    strings.SummaryHtmlContentDetailValue,
+                    labelColWidth,
+                    valueWidth,
+                    UIColors.Orange,
+                    ConsoleColor.Yellow,
+                    bold: true);
+            }
 
             string summaryUnknownLoc = strings.IsZhCn ? "未知(Unknown)" : "Unknown";
             string summaryLocText = !string.IsNullOrWhiteSpace(data.ServerLocation)

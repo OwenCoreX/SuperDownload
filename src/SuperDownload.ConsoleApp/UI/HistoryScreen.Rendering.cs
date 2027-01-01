@@ -337,9 +337,17 @@ namespace SuperDownload.ConsoleApp.UI
 
             // 1. Status cell
             string marker = isSelected ? "▸" : " ";
-            string statusIcon = entry.IsSuccess ? "✓" : "✗";
-            Rgb statusFg = entry.IsSuccess ? UIColors.BrightGreen : UIColors.Red;
-            ConsoleColor statusFallback = entry.IsSuccess ? ConsoleColor.Green : ConsoleColor.Red;
+            string statusIcon = entry.IsSuccess ? (entry.HasHtmlWarning ? "⚠" : "✓") : "✗";
+            Rgb statusFg = !entry.IsSuccess
+                ? UIColors.Red
+                : entry.HasHtmlWarning
+                    ? UIColors.Yellow
+                    : UIColors.BrightGreen;
+            ConsoleColor statusFallback = !entry.IsSuccess
+                ? ConsoleColor.Red
+                : entry.HasHtmlWarning
+                    ? ConsoleColor.Yellow
+                    : ConsoleColor.Green;
 
             segs.Add(new ColoredSegment(
                 $" {marker}",
@@ -518,11 +526,21 @@ namespace SuperDownload.ConsoleApp.UI
             AddSection(isZh ? "基本信息" : "General");
             AddKeyValue(
                 isZh ? "状态" : "Status",
-                entry.IsSuccess
-                    ? (isZh ? "✓ 下载成功" : "✓ Success")
-                    : (isZh ? "✗ 下载失败" : "✗ Failed"),
-                entry.IsSuccess ? UIColors.BrightGreen : UIColors.Red,
-                entry.IsSuccess ? ConsoleColor.Green : ConsoleColor.Red,
+                !entry.IsSuccess
+                    ? (isZh ? "✗ 下载失败" : "✗ Failed")
+                    : entry.HasHtmlWarning
+                        ? (isZh ? "⚠ 下载完成（检测到 HTML 网页）" : "⚠ Success (HTML webpage warning)")
+                        : (isZh ? "✓ 下载成功" : "✓ Success"),
+                !entry.IsSuccess
+                    ? UIColors.Red
+                    : entry.HasHtmlWarning
+                        ? UIColors.Yellow
+                        : UIColors.BrightGreen,
+                !entry.IsSuccess
+                    ? ConsoleColor.Red
+                    : entry.HasHtmlWarning
+                        ? ConsoleColor.Yellow
+                        : ConsoleColor.Green,
                 boldValue: true);
             AddKeyValue(isZh ? "文件名" : "File Name", string.IsNullOrWhiteSpace(entry.FileName) ? "-" : entry.FileName);
             AddKeyValue(isZh ? "时间" : "Timestamp", entry.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz"));

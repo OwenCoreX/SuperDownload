@@ -17,6 +17,10 @@ namespace SuperDownload.ConsoleApp.UI
         {
             string fileName = data.Task.FileName ?? Path.GetFileName(data.FullFilePath);
             Console.WriteLine(data.IsSuccess ? strings.ReportHeader : strings.SummaryScreenFailureTitle(fileName));
+            if (data.IsSuccess && HasHtmlContentWarning(data))
+            {
+                Console.WriteLine(strings.SummaryHtmlContentBanner);
+            }
             if (!data.IsSuccess && data.FailureAdvice != null)
             {
                 Console.WriteLine(data.FailureAdvice.Title);

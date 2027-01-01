@@ -1121,6 +1121,28 @@ namespace SuperDownload.ConsoleApp.Localization
                     $"HTTP HEAD 探測在 {sec}s 後逾時。");
             }
 
+            // 10. HTML Content-Type returned by server
+            Match htmlMimeMatch = HtmlContentTypeRegex().Match(message);
+            if (htmlMimeMatch.Success)
+            {
+                string mime = htmlMimeMatch.Groups["mime"].Value;
+                return T(
+                    $"Server returned HTML Content-Type ({mime}); downloaded file may be an anti-crawl verification, login, or error page.",
+                    $"服务端返回了 HTML Content-Type（{mime}）；下载内容可能是反爬验证页、登录页或错误页，而非目标文件。",
+                    $"伺服器傳回了 HTML Content-Type（{mime}）；下載內容可能是反爬驗證頁、登入頁或錯誤頁，而非目標檔案。");
+            }
+
+            // 11. HTML payload detected after download
+            Match htmlPayloadMatch = HtmlPayloadRegex().Match(message);
+            if (htmlPayloadMatch.Success)
+            {
+                string mime = htmlPayloadMatch.Groups["mime"].Value;
+                return T(
+                    $"Downloaded file content appears to be an HTML webpage (Content-Type: {mime}); possible anti-crawl verification, login, or error page.",
+                    $"检测到已下载文件内容为 HTML 网页（Content-Type: {mime}）；可能是反爬验证页、登录页或错误页，而非目标文件。",
+                    $"偵測到已下載檔案內容為 HTML 網頁（Content-Type: {mime}）；可能是反爬驗證頁、登入頁或錯誤頁，而非目標檔案。");
+            }
+
             return message;
         }
 
@@ -1165,5 +1187,11 @@ namespace SuperDownload.ConsoleApp.Localization
 
         [GeneratedRegex(@"^HTTP HEAD probe timed out after (?<sec>[\d.]+)s\.$", RegexOptions.CultureInvariant)]
         private static partial Regex HeadProbeTimeoutRegex();
+
+        [GeneratedRegex(@"^Server returned HTML Content-Type \((?<mime>[^)]+)\); downloaded file may be an anti-crawl verification, login, or error page\.$", RegexOptions.CultureInvariant)]
+        private static partial Regex HtmlContentTypeRegex();
+
+        [GeneratedRegex(@"^Downloaded file content appears to be an HTML webpage \(Content-Type: (?<mime>[^)]+)\); possible anti-crawl verification, login, or error page\.$", RegexOptions.CultureInvariant)]
+        private static partial Regex HtmlPayloadRegex();
     }
 }
