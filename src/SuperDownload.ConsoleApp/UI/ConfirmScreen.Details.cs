@@ -157,10 +157,11 @@ namespace SuperDownload.ConsoleApp.UI
             string effectiveUrl = !string.IsNullOrWhiteSpace(probe.FinalUrl) ? probe.FinalUrl : (probe.Url ?? string.Empty);
             if (!string.IsNullOrWhiteSpace(effectiveUrl))
             {
+                string maskedEffectiveUrl = UrlCredentialMasker.MaskSensitiveUrl(effectiveUrl);
                 AddOverviewWrappedField(
                     lines,
                     strings.ConfirmLabelFinalUrl,
-                    SanitizeHeaderText(effectiveUrl),
+                    SanitizeHeaderText(maskedEffectiveUrl),
                     overviewLabelWidth,
                     safeWidth,
                     UIColors.Cyan,
@@ -472,6 +473,10 @@ namespace SuperDownload.ConsoleApp.UI
         {
             string safeKey = SanitizeHeaderText(key);
             string safeValue = SanitizeHeaderText(value);
+            if (safeKey.Equals("Location", StringComparison.OrdinalIgnoreCase))
+            {
+                safeValue = UrlCredentialMasker.MaskSensitiveUrl(safeValue);
+            }
             string displayValue = string.IsNullOrEmpty(safeValue) ? "-" : safeValue;
 
             (Rgb keyColor, ConsoleColor keyFallback, Rgb valColor, ConsoleColor valFallback) = ClassifyHeaderColors(safeKey);

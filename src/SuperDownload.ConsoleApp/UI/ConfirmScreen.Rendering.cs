@@ -352,8 +352,8 @@ namespace SuperDownload.ConsoleApp.UI
             int labelColWidth = strings.IsZhCn ? 14 : 18;
             int valueWidth = Math.Max(16, width - labelColWidth - 2);
 
-            // URL
-            string url = probe.Url ?? string.Empty;
+            // URL (mask signed query parameters and embedded credentials so screenshots never leak temporary tokens)
+            string url = UrlCredentialMasker.MaskSensitiveUrl(probe.Url);
             bool urlNeedsEllipsis = TextWidth.Measure(url) > valueWidth;
             string hint = state.Expanded ? strings.ConfirmCollapseHint : strings.ConfirmExpandHint;
             bool showExpandHint = urlNeedsEllipsis || probe.RedirectCount > 0;
@@ -405,7 +405,9 @@ namespace SuperDownload.ConsoleApp.UI
                     for (int i = 0; i < probe.RedirectHops.Count; i++)
                     {
                         HttpRedirectHop hop = probe.RedirectHops[i];
-                        string hopText = $"#{i + 1} [{hop.StatusCode}] {hop.FromUrl} -> {hop.ToUrl}";
+                        string maskedFrom = UrlCredentialMasker.MaskSensitiveUrl(hop.FromUrl);
+                        string maskedTo = UrlCredentialMasker.MaskSensitiveUrl(hop.ToUrl);
+                        string hopText = $"#{i + 1} [{hop.StatusCode}] {maskedFrom} -> {maskedTo}";
                         int hopWrapWidth = Math.Max(16, valueWidth - 2);
                         IReadOnlyList<string> wrappedHop = TextWidth.Wrap(hopText, hopWrapWidth);
                         foreach (string wLine in wrappedHop)
@@ -421,16 +423,17 @@ namespace SuperDownload.ConsoleApp.UI
 
                 if (!string.IsNullOrWhiteSpace(probe.FinalUrl))
                 {
+                    string maskedFinalUrl = UrlCredentialMasker.MaskSensitiveUrl(probe.FinalUrl);
                     if (state.Expanded)
                     {
-                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, probe.FinalUrl, labelColWidth, valueWidth, UIColors.Blue, ConsoleColor.Blue);
+                        AddWrappedField(lines, strings.ConfirmLabelFinalUrl, maskedFinalUrl, labelColWidth, valueWidth, UIColors.Blue, ConsoleColor.Blue);
                     }
                     else
                     {
                         lines.Add(
                         [
                             MakeLabel(strings.ConfirmLabelFinalUrl, labelColWidth),
-                            new ColoredSegment(TextWidth.Ellipsize(probe.FinalUrl, valueWidth), Fg: UIColors.Blue, FallbackFg: ConsoleColor.Blue)
+                            new ColoredSegment(TextWidth.Ellipsize(maskedFinalUrl, valueWidth), Fg: UIColors.Blue, FallbackFg: ConsoleColor.Blue)
                         ]);
                     }
                 }
@@ -753,10 +756,11 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     for (int i = 0; i < state.CurrentMirrors.Count; i++)
                     {
+                        string maskedMirror = UrlCredentialMasker.MaskSensitiveUrl(state.CurrentMirrors[i]);
                         lines.Add(
                         [
                             new ColoredSegment(new string(' ', labelColWidth + 4)),
-                            new ColoredSegment(TextWidth.Ellipsize($"#{i + 1} {state.CurrentMirrors[i]}", Math.Max(12, valueWidth - 2)), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
+                            new ColoredSegment(TextWidth.Ellipsize($"#{i + 1} {maskedMirror}", Math.Max(12, valueWidth - 2)), Fg: UIColors.Gray, FallbackFg: ConsoleColor.Gray)
                         ]);
                     }
                 }
