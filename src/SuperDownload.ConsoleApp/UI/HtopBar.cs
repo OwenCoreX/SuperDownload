@@ -36,12 +36,14 @@ namespace SuperDownload.ConsoleApp.UI
         private static readonly Rgb TitleBarRedBg = new(127, 29, 29);
         private static readonly Rgb InactiveTabBg = new(31, 41, 55);
         private static readonly Rgb HoverTabBg = new(55, 72, 98);
-        private static readonly Rgb ToggleYesBg = new(22, 163, 74);
-        private static readonly Rgb ToggleNoBg = new(185, 28, 28);
+        private static readonly Rgb ToggleYesBg = new(10, 46, 24);
+        private static readonly Rgb ToggleYesFg = new(74, 222, 128);
+        private static readonly Rgb ToggleNoBg = new(56, 12, 12);
+        private static readonly Rgb ToggleNoFg = new(255, 92, 92);
 
         /// <summary>
-        /// Creates a clickable boolean toggle item whose trailing Yes/No value is highlighted in green/red.
-        /// 创建底部任务栏开关项，尾部“是/否”分别以绿色/红色高亮显示。
+        /// Creates a clickable boolean toggle item whose trailing Yes/No value is highlighted in high-contrast green/red.
+        /// 创建底部任务栏开关项，尾部“是/否”分别以高对比度绿色/红色高亮显示。
         /// </summary>
         public static HtopItem CreateBooleanToggleItem(
             string key,
@@ -51,16 +53,17 @@ namespace SuperDownload.ConsoleApp.UI
             string yesText,
             string noText)
         {
+            string valueText = value ? yesText : noText;
             return new HtopItem(
                 Key: key,
-                Label: labelPrefix,
+                Label: labelPrefix.TrimEnd(),
                 ActionId: actionId,
                 Enabled: true,
-                SuffixText: value ? yesText : noText,
-                SuffixFg: UIColors.White,
+                SuffixText: $" {valueText} ",
+                SuffixFg: value ? ToggleYesFg : ToggleNoFg,
                 SuffixBg: value ? ToggleYesBg : ToggleNoBg,
-                SuffixFallbackFg: ConsoleColor.White,
-                SuffixFallbackBg: value ? ConsoleColor.DarkGreen : ConsoleColor.DarkRed);
+                SuffixFallbackFg: value ? ConsoleColor.Green : ConsoleColor.Red,
+                SuffixFallbackBg: ConsoleColor.Black);
         }
 
         /// <summary>

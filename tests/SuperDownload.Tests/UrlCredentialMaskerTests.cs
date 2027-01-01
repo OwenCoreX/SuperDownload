@@ -187,15 +187,19 @@ public sealed class UrlCredentialMaskerTests
             IReadOnlyList<IReadOnlyList<ColoredSegment>> rowsOn = HtopBar.Layout(htopOn, 80, out IReadOnlyList<HtopHitbox> hitboxesOn);
             Assert.AreEqual(1, rowsOn.Count);
             Assert.AreEqual(2, hitboxesOn.Count);
-            ColoredSegment yesSeg = rowsOn[0].Single(s => s.Text == "是");
-            Assert.AreEqual(ConsoleColor.DarkGreen, yesSeg.FallbackBg);
-            Assert.AreEqual(new Rgb(22, 163, 74), yesSeg.Bg);
+            ColoredSegment yesSeg = rowsOn[0].Single(s => s.Text == " 是 ");
+            Assert.AreEqual(ConsoleColor.Green, yesSeg.FallbackFg);
+            Assert.AreEqual(ConsoleColor.Black, yesSeg.FallbackBg);
+            Assert.AreEqual(new Rgb(74, 222, 128), yesSeg.Fg);
+            Assert.AreEqual(new Rgb(10, 46, 24), yesSeg.Bg);
 
             HtopItem[] htopOff = DownloadCenterTaskBar.BuildHtopItems(homeItems, hasInputContent: false, maskSensitiveData: false);
             IReadOnlyList<IReadOnlyList<ColoredSegment>> rowsOff = HtopBar.Layout(htopOff, 80, out _);
-            ColoredSegment noSeg = rowsOff[0].Single(s => s.Text == "否");
-            Assert.AreEqual(ConsoleColor.DarkRed, noSeg.FallbackBg);
-            Assert.AreEqual(new Rgb(185, 28, 28), noSeg.Bg);
+            ColoredSegment noSeg = rowsOff[0].Single(s => s.Text == " 否 ");
+            Assert.AreEqual(ConsoleColor.Red, noSeg.FallbackFg);
+            Assert.AreEqual(ConsoleColor.Black, noSeg.FallbackBg);
+            Assert.AreEqual(new Rgb(255, 92, 92), noSeg.Fg);
+            Assert.AreEqual(new Rgb(56, 12, 12), noSeg.Bg);
 
             var probe = new HttpHeadRequestItem { IsSuccess = true, IsDownloadable = true };
             var confirmState = new ConfirmScreen.RenderState
@@ -205,15 +209,15 @@ public sealed class UrlCredentialMaskerTests
             };
             List<HtopItem> confirmBarOn = ConfirmScreen.BuildBarItems(probe, false, false, confirmState, zh);
             HtopItem toggleItemOn = confirmBarOn.Single(i => i.ActionId == "toggle_mask_data");
-            Assert.AreEqual("是", toggleItemOn.SuffixText);
-            Assert.AreEqual(ConsoleColor.DarkGreen, toggleItemOn.SuffixFallbackBg);
+            Assert.AreEqual(" 是 ", toggleItemOn.SuffixText);
+            Assert.AreEqual(ConsoleColor.Green, toggleItemOn.SuffixFallbackFg);
 
             confirmState.MaskSensitiveData = false;
             confirmState.IsViewingDetails = true;
             List<HtopItem> detailsBarOff = ConfirmScreen.BuildBarItems(probe, false, false, confirmState, zh);
             HtopItem toggleItemOff = detailsBarOff.Single(i => i.ActionId == "toggle_mask_data");
-            Assert.AreEqual("否", toggleItemOff.SuffixText);
-            Assert.AreEqual(ConsoleColor.DarkRed, toggleItemOff.SuffixFallbackBg);
+            Assert.AreEqual(" 否 ", toggleItemOff.SuffixText);
+            Assert.AreEqual(ConsoleColor.Red, toggleItemOff.SuffixFallbackFg);
         }
         finally
         {
