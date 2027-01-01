@@ -307,7 +307,7 @@ namespace SuperDownload.ConsoleApp.Cli
                 switch (result.Status)
                 {
                     case UpdateCheckStatus.UpdateAvailable:
-                        output.WriteLine($"Latest Version  : {result.LatestVersion} (Update available)");
+                        output.WriteLine($"Latest Version  : {result.LatestVersion} ({strings.CliUpdateAvailableLabel})");
                         if (!string.IsNullOrWhiteSpace(result.MatchedAsset?.DownloadUrl))
                         {
                             output.WriteLine($"Download URL    : {result.MatchedAsset.DownloadUrl}");
@@ -319,11 +319,11 @@ namespace SuperDownload.ConsoleApp.Cli
                         return AppExitCodes.Success;
 
                     case UpdateCheckStatus.UpToDate:
-                        output.WriteLine($"Latest Version  : {result.LatestVersion?.ToString() ?? result.CurrentDisplayVersion} (Up to date)");
+                        output.WriteLine($"Latest Version  : {result.LatestVersion?.ToString() ?? result.CurrentDisplayVersion} ({strings.CliUpToDateLabel})");
                         return AppExitCodes.Success;
 
                     default:
-                        error.WriteLine($"Update check failed: {result.ErrorMessage ?? result.Status.ToString()}");
+                        error.WriteLine(strings.CliUpdateCheckFailed(result.ErrorMessage ?? result.Status.ToString()));
                         return AppExitCodes.GeneralFailure;
                 }
             });
@@ -386,7 +386,7 @@ namespace SuperDownload.ConsoleApp.Cli
                 string pct = task.TotalBytes > 0
                     ? $"{(task.DownloadedBytes * 100.0 / task.TotalBytes):F1}%"
                     : $"{task.DownloadedBytes} B";
-                string status = task.IsIntegrityValid ? "OK" : "TAMPERED";
+                string status = task.IsIntegrityValid ? strings.CliStatusOk : strings.CliStatusTampered;
                 output.WriteLine($"[{i + 1}] {task.FileName} ({pct}, {status})");
             }
 
@@ -420,7 +420,7 @@ namespace SuperDownload.ConsoleApp.Cli
         {
             if (!File.Exists(configPath))
             {
-                error.WriteLine($"{strings.CliConfigValidationFailed(configPath)} (File not found)");
+                error.WriteLine($"{strings.CliConfigValidationFailed(configPath)} ({strings.CliConfigFileNotFoundReason})");
                 return AppExitCodes.InvalidInput;
             }
 
@@ -443,7 +443,7 @@ namespace SuperDownload.ConsoleApp.Cli
                 ConsoleAppSettings? parsed = JsonSerializer.Deserialize<ConsoleAppSettings>(jsonc, serializerOptions);
                 if (parsed == null)
                 {
-                    error.WriteLine($"{strings.CliConfigValidationFailed(configPath)} (Empty JSON)");
+                    error.WriteLine($"{strings.CliConfigValidationFailed(configPath)} ({strings.CliConfigEmptyJsonReason})");
                     return AppExitCodes.InvalidInput;
                 }
 
@@ -475,7 +475,7 @@ namespace SuperDownload.ConsoleApp.Cli
 
             foreach (DownloadHistoryEntry entry in entries.Take(limit))
             {
-                string status = entry.IsSuccess ? "OK" : "FAIL";
+                string status = entry.IsSuccess ? strings.CliStatusOk : strings.CliStatusFail;
                 string time = entry.TimestampUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 output.WriteLine($"[{time}] [{status}] {entry.FileName} ({entry.TotalBytes} B)");
             }

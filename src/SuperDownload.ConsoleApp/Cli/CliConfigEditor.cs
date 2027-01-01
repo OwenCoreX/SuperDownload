@@ -23,7 +23,7 @@ namespace SuperDownload.ConsoleApp.Cli
         {
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
             {
-                return (false, AppExitCodes.FileSystemOrPermissionError, $"File not found: {filePath}");
+                return (false, AppExitCodes.FileSystemOrPermissionError, strings.CliEditorFileNotFound(filePath));
             }
 
             envVarGetter ??= Environment.GetEnvironmentVariable;

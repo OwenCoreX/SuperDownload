@@ -91,6 +91,21 @@ namespace SuperDownload.ConsoleApp.Localization
             "静默模式，抑制非必要提示输出。",
             "靜默模式，抑制非必要提示輸出。");
 
+        public string CliHelpOptionDescription => T(
+            "Show help and usage information.",
+            "显示帮助与用法信息。",
+            "顯示說明與用法資訊。");
+
+        public string CliHelpDescriptionHeading => T(
+            "Description:",
+            "描述:",
+            "描述:");
+
+        public string CliVersionOptionDescription => T(
+            "Show version information.",
+            "显示版本信息。",
+            "顯示版本資訊。");
+
         // ── Validation Errors ────────────────────────────────────────────────
 
         public string CliOverwriteConflictMismatchError(string conflictValue) => T(
@@ -274,5 +289,23 @@ namespace SuperDownload.ConsoleApp.Localization
             $"Unsupported shell '{shell}'. Supported shells: powershell, bash, zsh, fish.",
             $"不支持的 Shell 类型 '{shell}'。支持：powershell、bash、zsh、fish。",
             $"不支援的 Shell 類型 '{shell}'。支援：powershell、bash、zsh、fish。");
+
+        public string CliConfigFileNotFoundReason => T("File not found", "文件不存在", "檔案不存在");
+        public string CliConfigEmptyJsonReason => T("Empty JSON", "JSON 内容为空", "JSON 內容為空");
+        public string CliUpdateAvailableLabel => T("Update available", "发现新版本", "發現新版本");
+        public string CliUpToDateLabel => T("Up to date", "已是最新版本", "已是最新版本");
+        public string CliUpdateCheckFailed(string detail) => T(
+            $"Update check failed: {detail}",
+            $"检查更新失败: {detail}",
+            $"檢查更新失敗: {detail}");
+
+        public string CliStatusOk => T("OK", "正常", "正常");
+        public string CliStatusFail => T("FAIL", "失败", "失敗");
+        public string CliStatusTampered => T("TAMPERED", "已篡改", "已竄改");
+
+        public string CliEditorFileNotFound(string path) => T(
+            $"File not found: {path}",
+            $"找不到文件: {path}",
+            $"找不到檔案: {path}");
     }
 }

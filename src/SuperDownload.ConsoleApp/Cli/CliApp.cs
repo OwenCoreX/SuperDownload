@@ -54,6 +54,22 @@ namespace SuperDownload.ConsoleApp.Cli
             // 2. Build RootCommand + Download + Subcommands.
             var rootOptions = new CliDownloadOptionSet(strings, inputRequired: false);
             var rootCommand = new RootCommand(strings.CliRootDescription);
+            foreach (Option opt in rootCommand.Options)
+            {
+                if (opt is System.CommandLine.Help.HelpOption helpOption)
+                {
+                    helpOption.Description = strings.CliHelpOptionDescription;
+                    if (helpOption.Action is System.CommandLine.Invocation.SynchronousCommandLineAction originalHelpAction &&
+                        strings.IsZh)
+                    {
+                        helpOption.Action = new LocalizedHelpAction(originalHelpAction, strings.CliHelpDescriptionHeading);
+                    }
+                }
+                else if (opt is System.CommandLine.VersionOption)
+                {
+                    opt.Description = strings.CliVersionOptionDescription;
+                }
+            }
             rootOptions.AttachTo(rootCommand);
 
             rootCommand.SetAction((parseResult, _) =>
@@ -217,6 +233,49 @@ namespace SuperDownload.ConsoleApp.Cli
             }
 
             return await Program.ExecuteCliDownloadRequestAsync(request, strings);
+        }
+
+        private sealed class LocalizedHelpAction : System.CommandLine.Invocation.SynchronousCommandLineAction
+        {
+            private readonly System.CommandLine.Invocation.SynchronousCommandLineAction _inner;
+            private readonly string _descriptionHeading;
+
+            public LocalizedHelpAction(
+                System.CommandLine.Invocation.SynchronousCommandLineAction inner,
+                string descriptionHeading)
+            {
+                _inner = inner;
+                _descriptionHeading = descriptionHeading;
+            }
+
+            public override int Invoke(ParseResult parseResult)
+            {
+                var buffer = new StringWriter();
+                var originalOut = parseResult.InvocationConfiguration.Output;
+                parseResult.InvocationConfiguration.Output = buffer;
+                int result;
+                try
+                {
+                    result = _inner.Invoke(parseResult);
+                }
+                finally
+                {
+                    parseResult.InvocationConfiguration.Output = originalOut;
+                }
+
+                string text = buffer.ToString();
+                if (text.StartsWith("Description:", StringComparison.Ordinal))
+                {
+                    text = _descriptionHeading + text["Description:".Length..];
+                }
+                else
+                {
+                    text = text.Replace("\nDescription:", "\n" + _descriptionHeading, StringComparison.Ordinal);
+                }
+
+                originalOut.Write(text);
+                return result;
+            }
         }
     }
 }
