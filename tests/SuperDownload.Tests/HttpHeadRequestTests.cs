@@ -82,9 +82,12 @@ public sealed class HttpHeadRequestTests
     }
 
     [DataTestMethod]
+    [DataRow(HttpStatusCode.BadRequest)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    [DataRow(HttpStatusCode.NotFound)]
     [DataRow(HttpStatusCode.MethodNotAllowed)]
     [DataRow(HttpStatusCode.NotImplemented)]
-    public async Task GetHeadAsync_HeadRejected405Or501_FallsBackToGetRangeZeroZero(HttpStatusCode rejectStatus)
+    public async Task GetHeadAsync_HeadRejectedOrMissed_FallsBackToGetRangeZeroZero(HttpStatusCode rejectStatus)
     {
         using var handler = new StubHttpMessageHandler((req, _) =>
         {
@@ -118,6 +121,24 @@ public sealed class HttpHeadRequestTests
         Assert.AreEqual(HttpMethod.Get, handler.RecordedRequests[1].Method);
         Assert.AreEqual(0L, handler.RecordedRequests[1].Range?.Ranges.First().From);
         Assert.AreEqual(0L, handler.RecordedRequests[1].Range?.Ranges.First().To);
+    }
+
+    [TestMethod]
+    public async Task GetHeadAsync_HeadAndFallbackGetBothReturn404_ReportsNotFoundFailure()
+    {
+        using var handler = new StubHttpMessageHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var httpClient = new HttpClient(handler);
+        var probe = new HttpHeadRequest(httpClient);
+
+        HttpHeadRequestItem item = await probe.GetHeadAsync("https://cdn.example.com/missing.exe");
+
+        Assert.IsFalse(item.IsSuccess);
+        Assert.IsFalse(item.IsDownloadable);
+        Assert.AreEqual(HttpStatusCode.NotFound, item.HttpStatusCode);
+        Assert.AreEqual(DownloadErrorCategory.FatalClientError, item.ErrorCategory);
+        Assert.AreEqual(2, handler.RecordedRequests.Count);
+        Assert.AreEqual(HttpMethod.Head, handler.RecordedRequests[0].Method);
+        Assert.AreEqual(HttpMethod.Get, handler.RecordedRequests[1].Method);
     }
 
     [TestMethod]

@@ -129,6 +129,20 @@ namespace SuperDownload.ConsoleApp.UI
                     HttpCompletionOption.ResponseHeadersRead,
                     cts.Token).ConfigureAwait(false);
 
+                if (HttpHeadRequest.ShouldFallbackToRangeGet(response.StatusCode))
+                {
+                    using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
+                    getRequest.Headers.AcceptEncoding.ParseAdd("identity");
+                    getRequest.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
+
+                    using HttpResponseMessage getResponse = await httpClient.SendAsync(
+                        getRequest,
+                        HttpCompletionOption.ResponseHeadersRead,
+                        cts.Token).ConfigureAwait(false);
+
+                    return HttpHeadRequest.IsDownloadableResponse(getResponse);
+                }
+
                 return HttpHeadRequest.IsDownloadableResponse(response);
             }
             catch

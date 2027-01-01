@@ -134,6 +134,34 @@ public sealed class ClipboardUrlProberTests
         Assert.IsFalse(result);
     }
 
+    [DataTestMethod]
+    [DataRow(HttpStatusCode.BadRequest)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    [DataRow(HttpStatusCode.NotFound)]
+    [DataRow(HttpStatusCode.MethodNotAllowed)]
+    public async Task IsDownloadableAsync_HeadRejectedOr404_FallsBackToGetRangeZeroZero(HttpStatusCode headStatus)
+    {
+        using var handler = new StubHttpMessageHandler(req =>
+        {
+            if (req.Method == HttpMethod.Head)
+            {
+                return new HttpResponseMessage(headStatus);
+            }
+
+            var partial = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent([0x01])
+            };
+            partial.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            return partial;
+        });
+
+        using var client = new HttpClient(handler);
+        bool result = await ClipboardUrlProber.IsDownloadableAsync(client, "https://cdn.example.com/file.exe");
+
+        Assert.IsTrue(result);
+    }
+
     [TestMethod]
     public async Task IsDownloadableAsync_ReturnsFalseOnTimeoutOrException()
     {

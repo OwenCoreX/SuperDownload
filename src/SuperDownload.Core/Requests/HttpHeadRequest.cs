@@ -91,10 +91,11 @@ namespace SuperDownload.Core.Requests
                         };
                     }
 
-                    // Fallback: when server disables HEAD (405 Method Not Allowed or 501 Not Implemented),
+                    // Fallback: when server disables HEAD (405 / 501) or rejects/misses HEAD on signed URLs / CDN edges (400 / 403 / 404),
                     // probe with GET Range: bytes=0-0 instead (also following redirects manually).
-                    // 降级：当服务端禁用 HEAD（405 或 501）时，自动改用 GET 配合 Range: bytes=0-0 探测元数据与分片能力（同样手动追踪重定向）。
-                    if (result.Response.StatusCode is HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
+                    // 降级：当服务端禁用 HEAD（405 / 501）或对签名 URL / CDN 节点返回 400 / 403 / 404 时，
+                    // 自动改用 GET 配合 Range: bytes=0-0 探测元数据与分片能力（同样手动追踪重定向）。
+                    if (ShouldFallbackToRangeGet(result.Response.StatusCode))
                     {
                         return await ProbeWithRangeGetAsync(
                             url,
@@ -268,6 +269,17 @@ namespace SuperDownload.Core.Requests
                 return (response, finalUrl, requestHeadersText, false, hasHttpsToHttpDowngrade);
             }
         }
+
+        /// <summary>
+        /// Determines whether an HTTP HEAD status code should fall back to a GET Range: bytes=0-0 probe.
+        /// 判断 HTTP HEAD 响应状态码是否应降级为 GET + Range: bytes=0-0 重试探测。
+        /// </summary>
+        public static bool ShouldFallbackToRangeGet(HttpStatusCode statusCode) =>
+            statusCode is HttpStatusCode.BadRequest
+                or HttpStatusCode.Forbidden
+                or HttpStatusCode.NotFound
+                or HttpStatusCode.MethodNotAllowed
+                or HttpStatusCode.NotImplemented;
 
         private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
             statusCode is HttpStatusCode.MovedPermanently
