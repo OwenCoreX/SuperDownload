@@ -290,7 +290,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = new HttpResponseMessage(HttpStatusCode.OK);
 
-        Assert.ThrowsException<RangeNotSupportedException>(() =>
+        Assert.ThrowsExactly<RangeNotSupportedException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(response, chunkIndex: 0, requestedStart: 0));
     }
 
@@ -302,7 +302,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = new HttpResponseMessage(statusCode);
 
-        var ex = Assert.ThrowsException<DownloadException>(() =>
+        var ex = Assert.ThrowsExactly<DownloadException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(response, chunkIndex: 0, requestedStart: 0));
 
         Assert.AreEqual(DownloadErrorCategory.ProtocolViolation, ex.Category);
@@ -317,7 +317,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = CreateValid206Response(contentEncoding: encoding);
 
-        Assert.ThrowsException<RangeNotSupportedException>(() =>
+        Assert.ThrowsExactly<RangeNotSupportedException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(response, chunkIndex: 0, requestedStart: 1024));
     }
 
@@ -326,7 +326,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = CreateValid206Response(contentType: "multipart/byteranges");
 
-        var ex = Assert.ThrowsException<DownloadException>(() =>
+        var ex = Assert.ThrowsExactly<DownloadException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(response, chunkIndex: 0, requestedStart: 1024));
 
         Assert.AreEqual(DownloadErrorCategory.ProtocolViolation, ex.Category);
@@ -340,7 +340,7 @@ public sealed class RetryPolicyHelperTests
             Content = new ByteArrayContent(new byte[16])
         };
 
-        var ex = Assert.ThrowsException<DownloadException>(() =>
+        var ex = Assert.ThrowsExactly<DownloadException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(response, chunkIndex: 2, requestedStart: 1024));
 
         Assert.AreEqual(DownloadErrorCategory.ProtocolViolation, ex.Category);
@@ -351,7 +351,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = CreateValid206Response(from: 0, to: 1023);
 
-        var ex = Assert.ThrowsException<DownloadException>(() =>
+        var ex = Assert.ThrowsExactly<DownloadException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(response, chunkIndex: 2, requestedStart: 1024));
 
         Assert.AreEqual(DownloadErrorCategory.ProtocolViolation, ex.Category);
@@ -362,7 +362,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = CreateValid206Response(from: 1024, to: 2047, totalLength: 12_000);
 
-        Assert.ThrowsException<ResourceChangedException>(() =>
+        Assert.ThrowsExactly<ResourceChangedException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(
                 response,
                 chunkIndex: 1,
@@ -375,7 +375,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var hijacked = CreateValid206Response(contentType: "text/html");
 
-        var ex = Assert.ThrowsException<DownloadException>(() =>
+        var ex = Assert.ThrowsExactly<DownloadException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(
                 hijacked,
                 chunkIndex: 0,
@@ -396,7 +396,7 @@ public sealed class RetryPolicyHelperTests
     {
         using var response = CreateValid206Response(etag: new EntityTagHeaderValue("\"v2\""));
 
-        Assert.ThrowsException<ResourceChangedException>(() =>
+        Assert.ThrowsExactly<ResourceChangedException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(
                 response,
                 chunkIndex: 0,
@@ -426,7 +426,7 @@ public sealed class RetryPolicyHelperTests
             etag: new EntityTagHeaderValue("\"v2\"", isWeak: true),
             lastModified: new DateTimeOffset(baseTime.AddSeconds(2)));
 
-        Assert.ThrowsException<ResourceChangedException>(() =>
+        Assert.ThrowsExactly<ResourceChangedException>(() =>
             RetryPolicyHelper.ValidateChunkResponse(
                 drifted,
                 chunkIndex: 0,

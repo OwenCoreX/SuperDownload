@@ -82,7 +82,7 @@ public sealed class TokenBucketRateLimiterTests
         var limiter = new TokenBucketRateLimiter(10_000);
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
 
-        await Assert.ThrowsExceptionAsync<TaskCanceledException>(async () =>
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(async () =>
             await limiter.ThrottleAsync(100_000, cts.Token));
     }
 

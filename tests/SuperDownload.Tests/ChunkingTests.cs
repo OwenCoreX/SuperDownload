@@ -16,11 +16,11 @@ public sealed class ChunkingTests
     [TestMethod]
     public void AdaptiveMicroChunkingStrategy_InvalidConstructorBounds_ThrowArgumentOutOfRangeException()
     {
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             new AdaptiveMicroChunkingStrategy(minChunkSize: 0));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             new AdaptiveMicroChunkingStrategy(minChunkSize: -1));
-        Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
             new AdaptiveMicroChunkingStrategy(minChunkSize: 4 * MiB, maxChunkSize: 2 * MiB));
     }
 

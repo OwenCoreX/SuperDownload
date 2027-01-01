@@ -40,7 +40,7 @@ public sealed class DownloadStrategySelectorTests
     [TestMethod]
     public void SelectInitialStrategy_NullOption_ThrowsArgumentNullException()
     {
-        Assert.ThrowsException<ArgumentNullException>(() =>
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
             DownloadStrategySelector.SelectInitialStrategy(CreateProbe(), null!));
     }
 

@@ -155,7 +155,7 @@ public sealed class DownloadCheckpointManagerTests
         // 1. Tamper URL without re-signing
         record.Url = "https://evil.example.com/malware.exe";
         File.WriteAllText(task.CheckpointFilePath, JsonSerializer.Serialize(record));
-        Assert.ThrowsException<CheckpointTamperedException>(() =>
+        Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(task.CheckpointFilePath));
 
         // 2. Restore original, flip a single hex character in signature
@@ -166,7 +166,7 @@ public sealed class DownloadCheckpointManagerTests
         record.IntegritySignature = flipped + record.IntegritySignature[1..];
         File.WriteAllText(task.CheckpointFilePath, JsonSerializer.Serialize(record));
 
-        Assert.ThrowsException<CheckpointTamperedException>(() =>
+        Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(task.CheckpointFilePath));
 
         IReadOnlyList<IncompleteDownloadInfo> scanned = DownloadCheckpointManager.ScanIncompleteTasks(_tempDir);
@@ -183,7 +183,7 @@ public sealed class DownloadCheckpointManagerTests
         string swappedPath = Path.Combine(_tempDir, $"other.bin{DownloadCheckpointManager.CheckpointExtension}");
         File.Move(task.CheckpointFilePath, swappedPath);
 
-        var ex = Assert.ThrowsException<CheckpointTamperedException>(() =>
+        var ex = Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(swappedPath));
         StringAssert.Contains(ex.Message, "filename mismatch");
     }
@@ -194,7 +194,7 @@ public sealed class DownloadCheckpointManagerTests
         string badJsonPath = Path.Combine(_tempDir, $"corrupt.bin{DownloadCheckpointManager.CheckpointExtension}");
         File.WriteAllText(badJsonPath, "{ not valid json");
 
-        Assert.ThrowsException<CheckpointTamperedException>(() =>
+        Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(badJsonPath));
 
         IReadOnlyList<IncompleteDownloadInfo> scanned = DownloadCheckpointManager.ScanIncompleteTasks(_tempDir);
@@ -207,7 +207,7 @@ public sealed class DownloadCheckpointManagerTests
         record.FormatVersion = 99;
         File.WriteAllText(task.CheckpointFilePath, JsonSerializer.Serialize(record));
 
-        Assert.ThrowsException<CheckpointTamperedException>(() =>
+        Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(task.CheckpointFilePath));
     }
 
@@ -222,7 +222,7 @@ public sealed class DownloadCheckpointManagerTests
         DownloadCheckpointManager.Save(task);
         File.Delete(task.TemporaryFilePath);
 
-        var ex = Assert.ThrowsException<CheckpointTamperedException>(() =>
+        var ex = Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(task.CheckpointFilePath));
         StringAssert.Contains(ex.Message, "Companion data file is missing");
     }
@@ -249,7 +249,7 @@ public sealed class DownloadCheckpointManagerTests
             fs.SetLength(2559);
         }
 
-        var ex = Assert.ThrowsException<CheckpointTamperedException>(() =>
+        var ex = Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(task.CheckpointFilePath));
         StringAssert.Contains(ex.Message, "truncated");
     }
@@ -265,7 +265,7 @@ public sealed class DownloadCheckpointManagerTests
             fs.SetLength(4097);
         }
 
-        var ex = Assert.ThrowsException<CheckpointTamperedException>(() =>
+        var ex = Assert.ThrowsExactly<CheckpointTamperedException>(() =>
             DownloadCheckpointManager.LoadAndVerifyTask(task.CheckpointFilePath));
         StringAssert.Contains(ex.Message, "exceeds expected ContentLength");
     }
