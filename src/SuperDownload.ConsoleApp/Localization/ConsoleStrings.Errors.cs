@@ -238,6 +238,47 @@ namespace SuperDownload.ConsoleApp.Localization
             ];
 
         // 404 / 410
+        public string ErrTitleSignedUrlIncomplete(int statusCode) => T(
+            $"Server Returned Incomplete Signed URL (HTTP {statusCode})",
+            $"服务端返回了参数残缺的签名链接 (HTTP {statusCode})",
+            $"伺服器傳回了參數殘缺的簽章連結 (HTTP {statusCode})");
+
+        public string[] ErrReasonsSignedUrlIncomplete(string paramName, int statusCode) => IsZhTw
+            ?
+            [
+                $"遠端伺服器或 CDN 邊緣節點在 302 重新導向/簽章時產生了殘缺連結（參數 {paramName}= 為空）。",
+                $"下載器僅依標準 HTTP 協定請求該連結，因此伺服器本身傳回了 HTTP {statusCode} 錯誤，並非下載器異常。"
+            ]
+            : IsZhCn
+            ?
+            [
+                $"远端服务器或 CDN 边缘节点在 302 重定向/签名时生成了残缺链接（参数 {paramName}= 为空）。",
+                $"下载器仅按标准 HTTP 协议请求该链接，因此服务器自身返回了 HTTP {statusCode} 错误，并非下载器异常。"
+            ]
+            :
+            [
+                $"The remote server or CDN edge generated an incomplete signed URL (parameter {paramName}= is empty).",
+                $"The downloader followed standard HTTP redirects as instructed, so the HTTP {statusCode} error comes from the server itself."
+            ];
+
+        public string[] ErrSuggestionsSignedUrlIncomplete => IsZhTw
+            ?
+            [
+                "可按 F3 切換代理模式或更換代理節點，避開異常 CDN 邊緣節點後按 R 重試。",
+                "若仍失敗，請在瀏覽器重新取得完整下載連結後再試。"
+            ]
+            : IsZhCn
+            ?
+            [
+                "可按 F3 切换代理模式或更换代理节点，避开异常 CDN 边缘节点后按 R 重试。",
+                "若仍失败，请在浏览器重新获取完整下载链接后再试。"
+            ]
+            :
+            [
+                "Press F3 to switch proxy mode or node to bypass the faulty CDN edge, then press R to retry.",
+                "If it still fails, obtain a fresh download URL from your browser and try again."
+            ];
+
         public string ErrTitleNotFound => T(
             "Remote File Not Found (HTTP 404/410)",
             "远端文件不存在 (HTTP 404/410)",

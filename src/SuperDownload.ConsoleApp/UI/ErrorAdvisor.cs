@@ -154,6 +154,20 @@ namespace SuperDownload.ConsoleApp.UI
                 return new ErrorAdvice(strings.ErrTitleResourceChanged, strings.ErrReasonsResourceChanged, strings.ErrSuggestionsResourceChanged, rawMessage, statusCode);
             }
 
+            if (statusCode is 403 or 404 or 410)
+            {
+                string? emptySignedParam = TryFindEmptySignedUrlParam(probe);
+                if (!string.IsNullOrEmpty(emptySignedParam))
+                {
+                    return new ErrorAdvice(
+                        strings.ErrTitleSignedUrlIncomplete(statusCode.Value),
+                        strings.ErrReasonsSignedUrlIncomplete(emptySignedParam, statusCode.Value),
+                        strings.ErrSuggestionsSignedUrlIncomplete,
+                        rawMessage,
+                        statusCode);
+                }
+            }
+
             if (statusCode.HasValue)
             {
                 ErrorAdvice? byStatus = ClassifyByHttpStatus(statusCode.Value, rawMessage, strings);
@@ -491,6 +505,86 @@ namespace SuperDownload.ConsoleApp.UI
 
             return ex != null && HasExceptionInChain<TimeoutException>(ex) &&
                    message.Contains("read", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static readonly string[] SignedUrlParamNames =
+        [
+            "Key-Pair-Id",
+            "Signature",
+            "Expires",
+            "Policy",
+            "X-Amz-Signature",
+            "X-Amz-Credential"
+        ];
+
+        internal static string? TryFindEmptySignedUrlParam(HttpHeadRequestItem probe)
+        {
+            string? match = FindEmptySignedParamInUrl(probe.FinalUrl)
+                ?? FindEmptySignedParamInUrl(probe.Url);
+
+            if (!string.IsNullOrEmpty(match))
+            {
+                return match;
+            }
+
+            if (probe.RedirectHops is { Count: > 0 })
+            {
+                foreach (HttpRedirectHop hop in probe.RedirectHops)
+                {
+                    match = FindEmptySignedParamInUrl(hop.ToUrl);
+                    if (!string.IsNullOrEmpty(match))
+                    {
+                        return match;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static string? FindEmptySignedParamInUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return null;
+            }
+
+            int queryStart = url.IndexOf('?');
+            if (queryStart < 0 || queryStart == url.Length - 1)
+            {
+                return null;
+            }
+
+            int fragmentStart = url.IndexOf('#', queryStart + 1);
+            string query = fragmentStart >= 0
+                ? url.Substring(queryStart + 1, fragmentStart - queryStart - 1)
+                : url[(queryStart + 1)..];
+
+            foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eqIndex = pair.IndexOf('=');
+                if (eqIndex <= 0)
+                {
+                    continue;
+                }
+
+                string rawKey = pair[..eqIndex].Trim();
+                string rawValue = pair[(eqIndex + 1)..].Trim();
+                if (rawValue.Length != 0)
+                {
+                    continue;
+                }
+
+                foreach (string knownParam in SignedUrlParamNames)
+                {
+                    if (string.Equals(rawKey, knownParam, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return knownParam;
+                    }
+                }
+            }
+
+            return null;
         }
     }
 }
