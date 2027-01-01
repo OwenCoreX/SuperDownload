@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web;
 using SuperDownload.Core.Engine;
+using SuperDownload.Core.Helpers;
 using SuperDownload.Core.Strings;
 using Microsoft.AspNetCore.StaticFiles;
 using SuperDownload.Core.Models;
@@ -857,12 +858,12 @@ namespace SuperDownload.Core.Requests
 
         private string? GetMimeType(HttpResponseMessage? response, string url)
         {
-            if (response == null || response.Content.Headers.ContentType?.MediaType == null)
+            string? mimeType = HtmlContentDetector.GetMediaType(response);
+            if (response == null || mimeType == null)
                 return null;
 
             // 1. Priority: Attempt to extract the MIME type from HTTP response headers
             // 1. 优先尝试从 HTTP 响应标头中提取 MIME 类型
-            string? mimeType = response.Content.Headers.ContentType?.MediaType;
 
             // 2. If the response headers do not return a type and it is not a generic binary stream,
             // attempt to infer the type from the file extension.
@@ -964,16 +965,7 @@ namespace SuperDownload.Core.Requests
 
             // 3. Check the Content-Type (MIME Type) header.
             // 3. 检查 Content-Type 标头 (MIME Type)。
-            string? mediaType = response.Content.Headers.ContentType?.MediaType;
-            if (string.IsNullOrWhiteSpace(mediaType))
-            {
-                string? rawContentType = TryGetHeaderValue(response, "Content-Type");
-                if (!string.IsNullOrWhiteSpace(rawContentType))
-                {
-                    int semicolonIndex = rawContentType.IndexOf(';');
-                    mediaType = (semicolonIndex >= 0 ? rawContentType[..semicolonIndex] : rawContentType).Trim();
-                }
-            }
+            string? mediaType = HtmlContentDetector.GetMediaType(response);
 
             // Many object storage / CDN / CAS endpoints omit Content-Type on HEAD/GET responses.
             // Per RFC 9110, a 2xx response without Content-Type can be treated as downloadable binary data.
@@ -986,8 +978,7 @@ namespace SuperDownload.Core.Requests
 
             // Exclude HTML pages (likely login/error/anti-hotlink/directory pages) when not marked as attachment.
             // 排除未声明为 attachment 的 HTML 页面（通常是网页、登录页、错误页或防盗链劫持页）。
-            if (string.Equals(mediaType, "text/html", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(mediaType, "application/xhtml+xml", StringComparison.OrdinalIgnoreCase))
+            if (HtmlContentDetector.IsHtmlMimeType(mediaType))
             {
                 return false;
             }

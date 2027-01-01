@@ -605,21 +605,20 @@ namespace SuperDownload.Core.Engine
             string? expectedMimeType,
             string label)
         {
-            string? actualMediaType = response.Content.Headers.ContentType?.MediaType;
+            string? actualMediaType = Helpers.HtmlContentDetector.GetMediaType(response);
             if (string.IsNullOrWhiteSpace(actualMediaType))
             {
                 return;
             }
 
-            bool responseIsHtml = string.Equals(actualMediaType, "text/html", StringComparison.OrdinalIgnoreCase);
-            bool expectedIsHtml = !string.IsNullOrWhiteSpace(expectedMimeType) &&
-                                  expectedMimeType.Contains("html", StringComparison.OrdinalIgnoreCase);
+            bool responseIsHtml = Helpers.HtmlContentDetector.IsHtmlMimeType(actualMediaType);
+            bool expectedIsHtml = Helpers.HtmlContentDetector.IsHtmlMimeType(expectedMimeType);
 
             if (responseIsHtml && !expectedIsHtml)
             {
                 throw new DownloadException(
                     DownloadErrorCategory.ProtocolViolation,
-                    $"[{label}] Response Content-Type unexpectedly changed to text/html (possible captive portal login page or expired authentication).",
+                    $"[{label}] Response Content-Type unexpectedly changed to {actualMediaType} (possible captive portal login page or anti-crawl verification page).",
                     response.StatusCode,
                     isRetryable: false);
             }

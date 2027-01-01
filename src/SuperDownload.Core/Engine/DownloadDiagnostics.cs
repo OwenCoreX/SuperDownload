@@ -17,6 +17,7 @@ public enum DiagnosticKind
     Http11Fallback,
     SingleStreamFallback,
     HttpsDowngrade,
+    HtmlContentDetected,
     ChunkFailed,
     FatalHttp,
     TlsError,

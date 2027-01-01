@@ -47,6 +47,13 @@ namespace SuperDownload.Core.Models
         public string FileName { get; set; } = string.Empty;
         public string MimeType { get; init; } = string.Empty;
 
+        /// <summary>
+        /// Indicates whether HTML webpage content was detected (via Content-Type or payload sniffing),
+        /// suggesting a possible anti-crawl challenge, login, or error page.
+        /// 指示是否检测到 HTML 网页内容（来自 Content-Type 或文件头部嗅探），可能为反爬验证页、登录页或错误页。
+        /// </summary>
+        public bool IsHtmlContentDetected { get; set; }
+
         public string? Etag { get; set; }
         public ExpectedHashInfo? ExpectedHash { get; set; }
 

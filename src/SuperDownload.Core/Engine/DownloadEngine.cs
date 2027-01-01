@@ -39,6 +39,7 @@ public sealed class DownloadEngine : IDisposable
     private Stopwatch? _sessionTransferStopwatch;
     private string? _lastMetricsTaskId;
     private int _stopIntent;
+    private int _htmlWarningReportedForTask;
     private DownloadException? _stallTimeoutException;
     private bool _deletePartialFilesOnCancel = true;
     private bool _isDisposed;
@@ -150,12 +151,21 @@ public sealed class DownloadEngine : IDisposable
         {
             _scheduler.ResetWorkerMetrics();
             _diagnostics.Reset();
+            Interlocked.Exchange(ref _htmlWarningReportedForTask, 0);
             ApplyInitialIntegrityBadge(task);
             if (!string.IsNullOrWhiteSpace(task.ServerLocation))
             {
                 _diagnostics.ObserveServerLocation(task.ServerLocation);
             }
             _lastMetricsTaskId = task.Id;
+        }
+
+        if (task.IsHtmlContentDetected || HtmlContentDetector.IsHtmlMimeType(task.MimeType))
+        {
+            string mimeLabel = string.IsNullOrWhiteSpace(task.MimeType) ? "text/html" : task.MimeType;
+            ReportHtmlContentWarningOnce(
+                task,
+                $"Server returned HTML Content-Type ({mimeLabel}); downloaded file may be an anti-crawl verification, login, or error page.");
         }
 
         _cts?.Dispose();
@@ -417,6 +427,15 @@ public sealed class DownloadEngine : IDisposable
                 }
 
                 DownloadCheckpointManager.DeleteCheckpointFiles(task, deleteTemporaryDataFile: false);
+
+                if (!task.IsHtmlContentDetected && HtmlContentDetector.IsHtmlFile(task.DestinationPath))
+                {
+                    string mimeLabel = string.IsNullOrWhiteSpace(task.MimeType) ? "unknown" : task.MimeType;
+                    ReportHtmlContentWarningOnce(
+                        task,
+                        $"Downloaded file content appears to be an HTML webpage (Content-Type: {mimeLabel}); possible anti-crawl verification, login, or error page.");
+                }
+
                 EmitProgressSnapshot(task, progress);
                 TransitionTo(DownloadState.Completed);
             }
@@ -728,6 +747,19 @@ public sealed class DownloadEngine : IDisposable
         ProgressChanged?.Invoke(this, report);
         progress?.Report(report);
         return sampledSpeed;
+    }
+
+    private void ReportHtmlContentWarningOnce(DownloadTask task, string message)
+    {
+        task.IsHtmlContentDetected = true;
+        if (Interlocked.Exchange(ref _htmlWarningReportedForTask, 1) == 0)
+        {
+            _diagnostics.Report(
+                DiagnosticSeverity.Warning,
+                DiagnosticKind.HtmlContentDetected,
+                message);
+            _logger.LogWarning("{Message}", message);
+        }
     }
 
     private void ApplyInitialIntegrityBadge(DownloadTask task)

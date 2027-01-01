@@ -486,6 +486,11 @@ namespace SuperDownload.Core.Services
             // 在允许断点续传前执行 HMAC-SHA256 防篡改校验与结构一致性检查。
             DownloadTask task = DownloadCheckpointManager.LoadAndVerifyTask(checkpointFilePath);
 
+            if (probe != null && HtmlContentDetector.IsHtmlMimeType(probe.MimeType))
+            {
+                task.IsHtmlContentDetected = true;
+            }
+
             // Apply initial download strategy (only affects runtime concurrency/retry/timeout; existing chunks stay intact).
             // 应用初始下载策略（仅影响运行时并发、重试与超时参数，保持断点文件中既有分块结构不变）。
             HttpHeadRequestItem effectiveProbe = probe ?? new HttpHeadRequestItem
