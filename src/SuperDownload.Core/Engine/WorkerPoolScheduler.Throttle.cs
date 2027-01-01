@@ -461,7 +461,7 @@ namespace SuperDownload.Core.Engine
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
                     headerCts.Token).ConfigureAwait(false);
-                if (_diagnostics.NewConnections == connectionsBefore)
+                if (_diagnostics.NewConnections == connectionsBefore || _diagnostics.IsViaProxy)
                 {
                     _diagnostics.ObserveReusedHeaderLatency(Stopwatch.GetElapsedTime(requestStart).TotalMilliseconds);
                 }

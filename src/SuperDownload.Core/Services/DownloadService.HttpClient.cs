@@ -338,19 +338,34 @@ namespace SuperDownload.Core.Services
 
                 if (diagnostics != null)
                 {
-                    diagnostics.ObserveConnectLatency(Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds);
+                    double connectMs = Stopwatch.GetElapsedTime(connectStart).TotalMilliseconds;
                     string? remoteIp = TryExtractRemoteIp(stream);
                     Uri? requestUri = context.InitialRequestMessage?.RequestUri;
+                    string? targetHost = requestUri?.Host ?? context.DnsEndPoint.Host;
                     bool viaProxy = IsUsingProxyForRequest(handler, requestUri);
-                    if (!viaProxy && !string.IsNullOrWhiteSpace(remoteIp) &&
-                        System.Net.IPAddress.TryParse(remoteIp, out var parsedRemote) &&
-                        System.Net.IPAddress.IsLoopback(parsedRemote))
+                    if (!viaProxy &&
+                        !string.IsNullOrWhiteSpace(remoteIp) &&
+                        IPAddress.TryParse(remoteIp, out IPAddress? parsedRemote) &&
+                        IPAddress.IsLoopback(parsedRemote) &&
+                        !IsLoopbackHostName(targetHost))
                     {
                         viaProxy = true;
                     }
-                    string? targetHost = viaProxy ? (requestUri?.Host ?? context.DnsEndPoint.Host) : context.DnsEndPoint.Host;
-                    diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy);
-                    TriggerBackgroundGeoLookup(targetHost, remoteIp, viaProxy);
+
+                    if (viaProxy)
+                    {
+                        // Local proxy TCP connect only measures loopback latency, not remote server RTT.
+                        // 本地代理的 TCP 握手仅反映回环耗时，不能作为远端服务器 RTT，也不应将代理地址记为远端 IP。
+                        diagnostics.ObserveNewConnection();
+                        diagnostics.ObserveRemoteEndpoint(null, null, viaProxy: true);
+                        TriggerBackgroundGeoLookup(targetHost, null, viaProxy: true);
+                    }
+                    else
+                    {
+                        diagnostics.ObserveConnectLatency(connectMs);
+                        diagnostics.ObserveRemoteEndpoint(remoteIp, null, viaProxy: false);
+                        TriggerBackgroundGeoLookup(context.DnsEndPoint.Host, remoteIp, viaProxy: false);
+                    }
                 }
 
                 return stream;
@@ -378,6 +393,18 @@ namespace SuperDownload.Core.Services
             }
 
             return null;
+        }
+
+        private static bool IsLoopbackHostName(string? host)
+        {
+            if (string.IsNullOrWhiteSpace(host))
+            {
+                return false;
+            }
+
+            string trimmed = host.Trim().Trim('[', ']');
+            return string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                   (IPAddress.TryParse(trimmed, out IPAddress? ip) && IPAddress.IsLoopback(ip));
         }
 
         private static bool IsUsingProxyForRequest(SocketsHttpHandler handler, Uri? requestUri)

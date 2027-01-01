@@ -120,6 +120,7 @@ public sealed class DownloadDiagnostics
     public Version? LastHttpVersion => Volatile.Read(ref _lastHttpVersion);
     public TlsConnectionInfo? LastTlsInfo => Volatile.Read(ref _lastTlsInfo);
     public long NewConnections => Interlocked.Read(ref _newConnections);
+    public bool IsViaProxy => string.Equals(Volatile.Read(ref _routeLabel), "Proxy", StringComparison.OrdinalIgnoreCase);
 
     public double ReusedHeaderLatencyMs
     {
@@ -217,6 +218,11 @@ public sealed class DownloadDiagnostics
         ChunkFirstResponse?.Invoke(this, info);
     }
 
+    public void ObserveNewConnection()
+    {
+        Interlocked.Increment(ref _newConnections);
+    }
+
     public void ObserveConnectLatency(double ms)
     {
         if (!double.IsFinite(ms) || ms < 0)
@@ -271,7 +277,11 @@ public sealed class DownloadDiagnostics
 
     public void ObserveRemoteEndpoint(string? ip, string? serverOrCdnHint, bool viaProxy)
     {
-        if (!string.IsNullOrWhiteSpace(ip))
+        if (viaProxy)
+        {
+            Volatile.Write(ref _remoteIp, null);
+        }
+        else if (!string.IsNullOrWhiteSpace(ip))
         {
             Volatile.Write(ref _remoteIp, ip.Trim());
         }
@@ -332,8 +342,21 @@ public sealed class DownloadDiagnostics
         double jitterMs;
         lock (_netTelemetryLock)
         {
-            rttMs = _hasRttSample ? _rttEmaMs : 0.0;
-            jitterMs = _hasRttSample ? _jitterEmaMs : 0.0;
+            if (_hasRttSample)
+            {
+                rttMs = _rttEmaMs;
+                jitterMs = _jitterEmaMs;
+            }
+            else if (_hasReusedHeaderLatencySample)
+            {
+                rttMs = _reusedHeaderLatencyEmaMs;
+                jitterMs = 0.0;
+            }
+            else
+            {
+                rttMs = 0.0;
+                jitterMs = 0.0;
+            }
         }
 
         double diskWriteLatencyMs;
