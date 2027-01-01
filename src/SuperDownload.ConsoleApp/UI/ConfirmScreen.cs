@@ -73,7 +73,7 @@ namespace SuperDownload.ConsoleApp.UI
             public int StrategyContentLineIndex { get; set; } = -1;
             public long CustomMinChunkSize { get; init; }
             public long CustomMaxChunkSize { get; init; }
-            public bool Expanded { get; set; }
+            public bool Expanded { get; set; } = true;
             public bool IsEditingFileName { get; set; }
             public bool IsEditingSaveDirectory { get; set; }
             public bool IsEditingProxyUrl { get; set; }
