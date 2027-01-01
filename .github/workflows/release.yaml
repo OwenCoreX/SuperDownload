@@ -20,10 +20,10 @@ jobs:
           - os: windows-latest
             rid: win-x64
             ext: .zip
-          - os: macos-latest
+          - os: [self-hosted, macOS, ARM64]
             rid: osx-arm64
             ext: .tar.gz
-          - os: macos-latest
+          - os: [self-hosted, macOS, ARM64]
             rid: osx-x64
             ext: .tar.gz
           - os: ubuntu-latest
