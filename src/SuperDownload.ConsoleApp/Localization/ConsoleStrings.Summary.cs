@@ -23,12 +23,12 @@ namespace SuperDownload.ConsoleApp.Localization
         public string SummarySectionGeneral => T("General Summary", "常规总结", "一般總結");
         public string SummarySectionGeneralShort => T("General", "常规总结", "一般總結");
         public string SummarySectionHashes => T("Hash Checksums", "哈希校验", "雜湊校驗");
-        public string SummarySectionWorkers => T("Worker Summary", "工人总结", "工人總結");
-        public string SummarySectionWorkersShort => T("Workers", "工人总结", "工人總結");
+        public string SummarySectionWorkers => T("Worker Summary", "分块下载任务详情", "分塊下載任務詳情");
+        public string SummarySectionWorkersShort => T("Workers", "分块下载任务详情", "分塊下載任務詳情");
         public string SummarySectionWorkersWithScale(int barScalePercent) => T(
             $"Worker Summary (Bar Full = {barScalePercent}%)",
-            $"工人总结 (进度条满格 = {barScalePercent}%)",
-            $"工人總結 (進度條滿格 = {barScalePercent}%)");
+            $"分块下载任务详情 (进度条满格 = {barScalePercent}%)",
+            $"分塊下載任務詳情 (進度條滿格 = {barScalePercent}%)");
         public string SummarySectionDiagnostics => T("Errors & Warnings", "错误 / 警告总结", "錯誤 / 警告總結");
         public string SummarySectionDiagnosticsShort => T("Diagnostics", "错误/警告", "錯誤/警告");
         public string SummarySectionDiagnosticsTab(int issueCount) => issueCount > 0
