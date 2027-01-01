@@ -66,7 +66,21 @@ jobs:
 
       - name: Archive (macOS / Linux)
         if: runner.os != 'Windows'
-        run: tar -czvf SuperDownload-ConsoleApp-${{ matrix.rid }}.tar.gz -C ./publish/${{ matrix.rid }} .
+        shell: bash
+        run: |
+          chmod +x ./publish/${{ matrix.rid }}/SuperDownload.ConsoleApp
+          tar -czvf SuperDownload-ConsoleApp-${{ matrix.rid }}.tar.gz -C ./publish/${{ matrix.rid }} .
+
+      - name: Verify Archive Executable Bit (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          ARCHIVE="SuperDownload-ConsoleApp-${{ matrix.rid }}.tar.gz"
+          tar -tvzf "$ARCHIVE" | grep -E '^-..x.*\./SuperDownload\.ConsoleApp$'
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+          test -x "$TMP_DIR/SuperDownload.ConsoleApp"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -85,6 +99,21 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Verify Unix Tar Executable Permissions
+        shell: bash
+        run: |
+          shopt -s nullglob
+          ARCHIVES=(dist/SuperDownload-ConsoleApp-linux-*.tar.gz dist/SuperDownload-ConsoleApp-osx-*.tar.gz)
+          test ${#ARCHIVES[@]} -gt 0
+          for ARCHIVE in "${ARCHIVES[@]}"; do
+            echo "Verifying executable permission in $ARCHIVE..."
+            tar -tvzf "$ARCHIVE" | grep -E '^-..x.*\./SuperDownload\.ConsoleApp$'
+            TMP_DIR="$(mktemp -d)"
+            tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+            test -x "$TMP_DIR/SuperDownload.ConsoleApp"
+            rm -rf "$TMP_DIR"
+          done
 
       - name: Generate SHA256SUMS.txt & Release Notes Table
         run: |

@@ -41,3 +41,26 @@ jobs:
 
       - name: Test
         run: dotnet test SuperDownload.slnx -c Release --no-build
+
+      - name: Verify Linux Tar Executable Permissions
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          PUBLISH_DIR="$WORK_DIR/publish"
+          ARCHIVE="$WORK_DIR/SuperDownload-ConsoleApp-linux-x64.tar.gz"
+          EXTRACT_DIR="$WORK_DIR/extract"
+          mkdir -p "$PUBLISH_DIR" "$EXTRACT_DIR"
+          dotnet publish src/SuperDownload.ConsoleApp/SuperDownload.ConsoleApp.csproj \
+            -c Release \
+            -r linux-x64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            --no-restore \
+            -o "$PUBLISH_DIR"
+          chmod +x "$PUBLISH_DIR/SuperDownload.ConsoleApp"
+          tar -czf "$ARCHIVE" -C "$PUBLISH_DIR" .
+          tar -tvzf "$ARCHIVE" | grep -E '^-..x.*\./SuperDownload\.ConsoleApp$'
+          tar -xzf "$ARCHIVE" -C "$EXTRACT_DIR"
+          test -x "$EXTRACT_DIR/SuperDownload.ConsoleApp"
