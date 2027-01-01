@@ -71,10 +71,25 @@ namespace SuperDownload.ConsoleApp.UI
             var sb = new StringBuilder(Math.Min(text.Length, maxColumns));
             int currentWidth = 0;
 
-            foreach (char ch in text)
+            for (int i = 0; i < text.Length; i++)
             {
+                char ch = text[i];
                 if (ch is '\r' or '\n' or '\0')
                 {
+                    continue;
+                }
+
+                if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                {
+                    if (currentWidth + 2 > maxColumns)
+                    {
+                        break;
+                    }
+
+                    sb.Append(ch);
+                    sb.Append(text[i + 1]);
+                    currentWidth += 2;
+                    i++;
                     continue;
                 }
 

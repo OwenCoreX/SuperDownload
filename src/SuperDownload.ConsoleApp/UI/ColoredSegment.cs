@@ -22,7 +22,10 @@ namespace SuperDownload.ConsoleApp.UI
         Rgb? Bg = null,
         bool Bold = false,
         ConsoleColor? FallbackFg = null,
-        ConsoleColor? FallbackBg = null);
+        ConsoleColor? FallbackBg = null,
+        bool Italic = false,
+        bool Underline = false,
+        bool Strikethrough = false);
 
     /// <summary>
     /// Shared TrueColor palette constants for SuperDownload ConsoleApp UI.
@@ -332,7 +335,7 @@ namespace SuperDownload.ConsoleApp.UI
                         break;
                     }
 
-                    AppendAnsiStyle(sb, seg.Fg, seg.Bg, seg.Bold);
+                    AppendAnsiStyle(sb, seg.Fg, seg.Bg, seg.Bold, seg.Italic, seg.Underline, seg.Strikethrough);
                     sb.Append(fitted);
                     usedWidth += TextWidth.Measure(fitted);
                     lastStyleSegment = seg;
@@ -344,7 +347,7 @@ namespace SuperDownload.ConsoleApp.UI
                 if (lastStyleSegment.HasValue)
                 {
                     ColoredSegment s = lastStyleSegment.Value;
-                    AppendAnsiStyle(sb, s.Fg, s.Bg, s.Bold);
+                    AppendAnsiStyle(sb, s.Fg, s.Bg, s.Bold, s.Italic, s.Underline, s.Strikethrough);
                 }
                 else
                 {
@@ -588,12 +591,34 @@ namespace SuperDownload.ConsoleApp.UI
             }
         }
 
-        private static void AppendAnsiStyle(StringBuilder sb, Rgb? fg, Rgb? bg, bool bold)
+        private static void AppendAnsiStyle(
+            StringBuilder sb,
+            Rgb? fg,
+            Rgb? bg,
+            bool bold,
+            bool italic = false,
+            bool underline = false,
+            bool strikethrough = false)
         {
             sb.Append("\x1b[0");
             if (bold)
             {
                 sb.Append(";1");
+            }
+
+            if (italic)
+            {
+                sb.Append(";3");
+            }
+
+            if (underline)
+            {
+                sb.Append(";4");
+            }
+
+            if (strikethrough)
+            {
+                sb.Append(";9");
             }
 
             if (fg.HasValue)
