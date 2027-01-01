@@ -100,7 +100,7 @@ public partial class Program
         {
             bool multiThread = multiThreadOverride ?? task.UsedMultiThread;
             var nextHeader = new SessionHeaderInfo(
-                FileName: task.FileName,
+                FileName: task.FileName ?? string.Empty,
                 FileSize: task.FileSize,
                 SupportsRange: task.SupportsRange,
                 MultiThread: multiThread,
