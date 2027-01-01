@@ -309,4 +309,157 @@ public sealed class TerminalMarkdownRendererTests
                 $"Line width {TextWidth.Measure(lineStr)} exceeded 40: {lineStr}");
         }
     }
+
+    [TestMethod]
+    public void Render_TableEscapedPipesInlineCodePipesAlignmentsAndNarrowFallback_WorkCorrectly()
+    {
+        string md = """
+            | LeftCol | CenterCol | RightCol |
+            | :--- | :---: | ---: |
+            | `a \| b` | mid | 42 |
+            | plain\|pipe | `x` | 100 |
+            """;
+
+        MarkdownRenderResult wide = TerminalMarkdownRenderer.Render(md, new MarkdownRenderOptions(80, LeftIndent: 2));
+        string wideText = JoinAll(wide);
+
+        StringAssert.Contains(wideText, "a | b");
+        StringAssert.Contains(wideText, "plain|pipe");
+        // Verify right alignment puts spaces before "42" inside its cell.
+        StringAssert.Contains(wideText, "│       42 │");
+        // Verify center alignment pads around "mid".
+        StringAssert.Contains(wideText, "│    mid    │");
+
+        // Narrow terminal (24 cols) falls back cleanly to compact key-value list without clipping.
+        MarkdownRenderResult narrow = TerminalMarkdownRenderer.Render(md, new MarkdownRenderOptions(24, LeftIndent: 2));
+        string narrowText = JoinAll(narrow);
+        StringAssert.Contains(narrowText, "• LeftCol: a | b");
+        StringAssert.Contains(narrowText, "RightCol: 42");
+        foreach (IReadOnlyList<ColoredSegment> line in narrow.Lines)
+        {
+            Assert.IsTrue(TextWidth.Measure(JoinLine(line)) <= 24);
+        }
+    }
+
+    [TestMethod]
+    public void Render_UnsafeUrlsAndHtmlAnchors_FilterSchemesAndPreserveAnchorStyles()
+    {
+        string md = """
+            Ignore [XSS](javascript:alert(1)) and [Local](file:///etc/passwd),
+            but keep <a href="https://example.com/safe"><b>Bold</b> Link</a>.
+            """;
+
+        MarkdownRenderResult result = TerminalMarkdownRenderer.Render(md, new MarkdownRenderOptions(100));
+        string fullText = JoinAll(result);
+
+        StringAssert.Contains(fullText, "XSS");
+        StringAssert.Contains(fullText, "Local");
+        StringAssert.Contains(fullText, "Bold Link");
+
+        Assert.AreEqual(1, result.LinkHitboxes.Count);
+        Assert.AreEqual("https://example.com/safe", result.LinkHitboxes[0].Url);
+
+        List<ColoredSegment> allSegs = result.Lines.SelectMany(l => l).ToList();
+        ColoredSegment boldAnchorSeg = allSegs.First(s => s.Text == "Bold");
+        Assert.IsTrue(boldAnchorSeg.Bold);
+        Assert.IsTrue(boldAnchorSeg.Underline);
+        Assert.AreEqual(UIColors.Cyan, boldAnchorSeg.Fg);
+    }
+
+    [TestMethod]
+    public void Render_EscapedSyntaxRenderLinksWithUrlsAndHtmlWrapperTags_RenderCleanly()
+    {
+        string md = """
+            <h1 align="center">Title</h1>
+            <div align="center">
+              <img src="demo.png" alt="Demo Screenshot">
+            </div>
+            Escaped \*not italic\* and \`not code\` and \[not link\].
+            See [Release Guide](https://example.com/release) for details.
+            """;
+
+        MarkdownRenderResult result = TerminalMarkdownRenderer.Render(
+            md,
+            new MarkdownRenderOptions(100, LeftIndent: 2, RenderLinksWithUrls: true));
+        string text = JoinAll(result);
+
+        StringAssert.Contains(text, "Title");
+        StringAssert.Contains(text, "[IMG: Demo Screenshot]");
+        StringAssert.Contains(text, "*not italic*");
+        StringAssert.Contains(text, "`not code`");
+        StringAssert.Contains(text, "[not link]");
+        StringAssert.Contains(text, "Release Guide (https://example.com/release)");
+        Assert.IsFalse(text.Contains("<h1", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(text.Contains("<div", StringComparison.OrdinalIgnoreCase));
+        Assert.IsFalse(text.Contains("<img", StringComparison.OrdinalIgnoreCase));
+
+        ColoredSegment notItalicSeg = result.Lines
+            .SelectMany(l => l)
+            .First(s => s.Text.Contains("*not italic*", StringComparison.Ordinal));
+        Assert.IsFalse(notItalicSeg.Italic);
+    }
+
+    [TestMethod]
+    public void Render_NestedBlockquotesAllAlertTypesAndCodeInsideQuote_RenderProperly()
+    {
+        string md = """
+            > Outer quote
+            > > Nested quote
+            >
+            > ```bash
+            > echo hi
+            > ```
+
+            > [!NOTE]
+            > Informational text
+
+            > [!TIP]
+            > Helpful tip
+
+            > [!IMPORTANT]
+            > Key detail
+
+            > [!CAUTION]
+            > Danger zone
+            """;
+
+        MarkdownRenderResult result = TerminalMarkdownRenderer.Render(md, new MarkdownRenderOptions(80));
+        string text = JoinAll(result);
+
+        StringAssert.Contains(text, "│ Outer quote");
+        StringAssert.Contains(text, "│ │ Nested quote");
+        StringAssert.Contains(text, "│ ┌─ bash");
+        StringAssert.Contains(text, "│ │ echo hi");
+        StringAssert.Contains(text, "┃ ℹ Note");
+        StringAssert.Contains(text, "┃ ★ Tip");
+        StringAssert.Contains(text, "┃ ◆ Important");
+        StringAssert.Contains(text, "┃ ✕ Caution");
+
+        ColoredSegment cautionSeg = result.Lines
+            .SelectMany(l => l)
+            .First(s => s.Text.Contains("Caution", StringComparison.Ordinal));
+        Assert.AreEqual(UIColors.Red, cautionSeg.Fg);
+    }
+
+    [TestMethod]
+    public void TextWidthFit_AndAnsiWriterRenderLine_PreserveSurrogatePairsAndStyleFlags()
+    {
+        Assert.AreEqual(string.Empty, TextWidth.Fit("🚀Hello", 1));
+        Assert.AreEqual("🚀", TextWidth.Fit("🚀Hello", 2));
+        Assert.AreEqual("🚀H", TextWidth.Fit("🚀Hello", 3));
+
+        ColoredSegment styled = new(
+            "SuperDownload",
+            Fg: UIColors.Cyan,
+            Bold: true,
+            Italic: true,
+            Underline: true,
+            Strikethrough: true);
+        string rendered = AnsiWriter.RenderLine([styled], maxColumns: 8, ellipsize: true);
+
+        StringAssert.Contains(rendered, ";1;3;4;9;");
+        StringAssert.Contains(rendered, "SuperDo");
+        StringAssert.Contains(rendered, "…");
+        StringAssert.EndsWith(rendered, "\x1b[0m");
+    }
 }

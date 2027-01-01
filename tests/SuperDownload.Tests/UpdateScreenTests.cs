@@ -228,6 +228,72 @@ public sealed class UpdateScreenTests
         Assert.AreEqual("https://example.com/guide", openedUrl);
     }
 
+    [DataTestMethod]
+    [DataRow("javascript:alert(1)", false)]
+    [DataRow("file:///C:/Windows/System32/cmd.exe", false)]
+    [DataRow("https://github.com/OwenCoreX/SuperDownload", true)]
+    public void HandleAction_OpenUrlPrefix_OnlyOpensHttpAndHttpsSchemes(string candidateUrl, bool shouldOpen)
+    {
+        ConsoleStrings en = ConsoleStrings.FromLanguage("en-us");
+        var settings = new ConsoleAppSettings();
+        var state = new UpdateScreen.ScreenState { Result = CreateSampleResult() };
+        string? openedUrl = null;
+        int callCount = 0;
+
+        UpdateScreenResult? res = UpdateScreen.HandleAction(
+            UpdateScreen.ActionOpenUrlPrefix + candidateUrl,
+            settings,
+            state,
+            en,
+            openUrl: (string? url, out string? error) =>
+            {
+                callCount++;
+                openedUrl = url;
+                error = null;
+                return true;
+            });
+
+        Assert.IsNull(res);
+        if (shouldOpen)
+        {
+            Assert.AreEqual(1, callCount);
+            Assert.AreEqual(candidateUrl, openedUrl);
+        }
+        else
+        {
+            Assert.AreEqual(0, callCount);
+            Assert.IsNull(openedUrl);
+        }
+    }
+
+    [TestMethod]
+    public void BuildContentLines_CommentOnlyReleaseNotes_FallsBackToEmptyPlaceholder()
+    {
+        ConsoleStrings en = ConsoleStrings.FromLanguage("en-us");
+        var settings = new ConsoleAppSettings();
+        UpdateCheckResult baseResult = CreateSampleResult();
+        UpdateCheckResult commentOnly = baseResult with
+        {
+            Release = new CachedReleaseInfo
+            {
+                TagName = baseResult.Release!.TagName,
+                HtmlUrl = baseResult.Release.HtmlUrl,
+                Body = "<!-- 在这里粘贴你的版本更新说明 -->\n   \n"
+            }
+        };
+
+        List<IReadOnlyList<ColoredSegment>> lines = UpdateScreen.BuildContentLines(
+            settings,
+            commentOnly,
+            isChecking: false,
+            en,
+            width: 80,
+            out _);
+
+        string fullText = string.Join('\n', lines.Select(JoinLineText));
+        StringAssert.Contains(fullText, en.UpdateNotesEmpty);
+    }
+
     [TestMethod]
     public void AboutScreen_ExecuteAction_CheckUpdates_SetsOpenUpdatesRequestedAndExitsSession()
     {
