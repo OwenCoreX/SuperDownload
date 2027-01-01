@@ -109,6 +109,7 @@ public partial class Program
 
         // Interactive Download Center loop.
         // 无参数启动时进入交互式主循环。
+        using IDisposable appAltScreen = AnsiWriter.EnterAlternateScreen();
         string? statusNotice = null;
         while (true)
         {

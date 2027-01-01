@@ -224,7 +224,16 @@ namespace SuperDownload.ConsoleApp
                 Console.ResetColor();
                 if (_vtEnabled)
                 {
-                    Console.Write($"\x1b[{bottomRow + 1};1H{new string('\n', linesToScroll)}");
+                    if (AnsiWriter.IsInAlternateScreen && barTopRow > 0)
+                    {
+                        // Scroll only the content region above the bottom taskbar (DECSTBM)
+                        // so terminals do not push scrolled lines into scrollback.
+                        Console.Write($"\x1b[1;{barTopRow}r\x1b[{barTopRow};1H{new string('\n', linesToScroll)}\x1b[r");
+                    }
+                    else
+                    {
+                        Console.Write($"\x1b[{bottomRow + 1};1H{new string('\n', linesToScroll)}");
+                    }
                 }
                 else
                 {

@@ -199,7 +199,7 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     try
                     {
-                        Console.Write("\x1b[?1049h\x1b[?7l\x1b[2J\x1b[H");
+                        Console.Write("\x1b[?1049h\x1b[?7l\x1b[2J\x1b[3J\x1b[H");
                     }
                     catch
                     {
@@ -229,7 +229,9 @@ namespace SuperDownload.ConsoleApp.UI
                 {
                     if (VtEnabled)
                     {
-                        Console.Write("\x1b[0m\x1b[2J\x1b[H");
+                        Console.Write(_altScreenDepth > 0
+                            ? "\x1b[0m\x1b[2J\x1b[3J\x1b[H"
+                            : "\x1b[0m\x1b[2J\x1b[H");
                     }
                     else
                     {

@@ -512,8 +512,7 @@ public partial class Program
 
         try
         {
-            Console.ResetColor();
-            Console.Clear();
+            AnsiWriter.ClearViewport();
         }
         catch
         {
