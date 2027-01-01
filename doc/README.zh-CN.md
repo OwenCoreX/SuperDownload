@@ -159,7 +159,7 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ## 📚 文档
 
 - **下载界面参数与遥测指标说明：** 想了解下载进行中界面上各项指标、阶段徽标与状态标签的含义（如 `CPU`/`Mem`/`GC`/`Alloc`/`DiskW`、`线程(活跃, 原始)`、`SS`/`Probe`/`Lock`/`Throt`、`窃取`、`对冲`、`Conn`、`RTT`、`Retry`、`ChanQ`、`SwarmShift™` 策略标签等）？请参阅 [下载界面参数与遥测指标说明](download-telemetry-guide.zh-CN.md)（[English (US)](download-telemetry-guide.md)）。
-- **快速上手与命令行参数：** 直接启动 `SuperDownload.ConsoleApp` 即可进入交互式 htop 风格 TUI，或传入 `--help` 查看支持的命令行参数。
+- **快速上手与命令行（CLI）用法：** 直接启动 `SuperDownload.ConsoleApp` 即可进入交互式 htop 风格 TUI，或使用基于 `System.CommandLine` 的命令行模式（支持 `download`、`resume`、`config`、`history`、`update`、`about`、`completion` 及 `curl` 透传）。完整参数、示例与跨平台自动补全注册方法（`PowerShell`、`Bash`、`Zsh`、`Fish`）请参阅 [命令行（CLI）使用指南](cli-usage.zh-CN.md)（[English](cli-usage.md)）。
 - **配置说明 (`.jsonc`)：** 通过本地配置文件调整 **SwarmShift™** 自适应微切片上下界 (`512 KB – 64 MB`)、下载策略预设、限速值、直连模式（Windows / macOS）以及界面语言（`English` / `简体中文` / `繁體中文`）。
 - **架构深度解析：** 关于 **SwarmShift™** 核心引擎（`SuperDownload.Core` —— AIMD 并发控制、RFC 8305 双栈连接器、HMAC-SHA256 断点快照、RFC 6249 / Metalink 镜像发现）的详细指南请参阅 [`doc/`](https://github.com/OwenCoreX/SuperDownload/tree/main/doc) 目录。
 - **快捷键与日志：** 按下 TUI 底部功能栏对应的功能键，即可内联调整限速、浏览下载历史或打开内置日志查看器。
