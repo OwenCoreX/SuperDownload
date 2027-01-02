@@ -109,18 +109,22 @@
 10. **🚦 Non-Blocking Token Bucket Rate Limiter & Minimal Dependencies**
     A globally shared async token bucket limiter supports live rate updates mid-download and immediately wakes waiting tasks. Built on **.NET 11**, the core library relies on just **2** lightweight NuGet packages.
 
-### 🖥️ SuperDownload.ConsoleApp (Zero-Dependency TUI)
+### 🖥️ SuperDownload.ConsoleApp (Minimal-Dependency TUI & CLI)
 
-1. **🎨 Zero-Dependency htop-Style TrueColor TUI**
-   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a dual HSL gradient startup banner (`SuperDownload` + `SwarmShift™`), customizable bottom taskbar colors with luminance-based contrast, OSC 9;4 OS taskbar/tab progress, mouse-click hitbox detection, and full keyboard shortcuts.
+1. **🎨 Zero-UI-Framework htop-Style TrueColor TUI**
+   Skips heavy UI frameworks in favor of pure ANSI escape sequences with row-level diffing for a flicker-free experience. Features a dual HSL gradient startup banner (`SuperDownload` + `SwarmShift™`), customizable bottom taskbar colors with luminance-based contrast, OSC 9;4 OS taskbar/tab progress, dynamic terminal tab titles, mouse click & hover tracking, and full keyboard shortcuts (`Command+` on macOS).
 2. **📊 Live Speed Chart & System Metrics Dashboard**
    Uses a thread-safe ring buffer to render crisp `▁▂▃▄▅▆▇█` real-time speed sparklines, alongside a unified `detail`/`simple` monitoring bar tracking CPU, memory, threads, handles, disk write throughput, GC pause ratio, free disk space, live strategy tier, and mirror health/hedge/cooldown telemetry.
-3. **🩺 Trilingual Error Advisor & HTTP Response Inspector**
-   Translates cryptic network exceptions, HTTP status codes, TLS certificate errors, captive portal hijacks, and disk-full issues into plain-language titles, likely causes, actionable troubleshooting steps, and full exception chains (`en-US` / `zh-CN` / `zh-TW`), alongside an interactive HTTP response header & redirect details viewer on the confirm screen.
-4. **⚙️ Flicker-Free Inline Controls & Complete Workflow**
-   Adjust speed limits inline while downloading without clearing the screen. Comes ready out of the box with launch-confirmation editing, cross-platform native folder picker, history management, a built-in log viewer, trilingual localization, terminal capability diagnostics, and dual-layout summary reports.
-5. **📋 Zero-Dependency Cross-Platform Clipboard & Native Integration**
-   `ConsoleApp` achieves **zero third-party NuGet dependencies**, providing cross-platform clipboard integration across Windows, macOS, and Linux, native folder picking, and `PerMonitorV2` DPI awareness on Windows—keeping the published binary ultra-lean.
+3. **🩺 Trilingual Error Advisor, HTML Guard & HTTP Response Inspector**
+   Translates cryptic network exceptions, HTTP status codes, TLS certificate errors, captive portal hijacks, and disk-full issues into plain-language titles, likely causes, actionable troubleshooting steps, and full exception chains (`en-US` / `zh-CN` / `zh-TW`), alongside an interactive HTTP response header & redirect details viewer, `Mask Data` privacy toggle for signed URLs, and automatic HTML webpage detection warnings.
+4. **⚙️ Flicker-Free Inline Controls, Settings Tabs & Built-in Updater**
+   Adjust speed limits inline while downloading without clearing the screen. Includes `htop`-tabbed settings, startup clipboard URL prefill with lightweight `HEAD` probing, cross-platform native folder picker, history management, built-in log viewer, terminal capability diagnostics, and an integrated GitHub Releases `UpdateScreen` with Markdown release notes and SHA-256 hash handoff.
+5. **💻 Full CLI Mode, Cross-Platform Clipboard & Native Integration**
+   Powered solely by `System.CommandLine` with zero UI framework dependencies, offering `download`, `resume`, `config`, `history`, `update`, `about`, and `completion` subcommands plus `curl` passthrough, cross-platform clipboard integration (Windows, macOS, Linux), native folder picking, and `PerMonitorV2` DPI awareness on Windows—keeping the published binary ultra-lean.
+6. **📋 Transparent Clipboard Access**
+   Reads your clipboard once solely to detect downloadable URLs, with an explicit on-screen notice.
+7. **🙈 One-Key Data Masking**
+   Toggle `F6 Mask Data` directly in the TUI footer to mask sensitive paths, URLs, or endpoints when sharing screenshots or recordings.
 
 ## 📦 Installation
 
@@ -151,7 +155,7 @@
 git clone https://github.com/OwenCoreX/SuperDownload.git
 cd SuperDownload
 
-# Run the zero-dependency console app directly
+# Run the console app directly
 dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ```
 
@@ -164,6 +168,15 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 - **Keyboard Shortcuts & Logs:** Press the corresponding function keys shown on the bottom bar of the TUI to adjust speed limits inline, browse download history, or open the built-in log viewer.
 
 ## 📰 What's New
+
+### v1.2.0 — Full CLI Mode, Built-in Self-Updater, Interactive TUI & Privacy Upgrades
+
+- **Full CLI Mode (`System.CommandLine`):** Added a complete non-interactive CLI alongside the TUI, featuring `download`, `resume`, `config`, `history`, `update`, `about`, and `completion` subcommands, `curl`-style parameter passthrough, shell auto-completion scripts (`PowerShell`, `Bash`, `Zsh`, `Fish`), trilingual localized help/status output, SSH/headless config editor fallback, and cross-platform non-zero exit codes. See [CLI Command Usage Guide](doc/cli-usage.md).
+- **Built-in Update Checker & Markdown Release Notes:** Added GitHub Releases update checking (`SemVerVersion`, `AppVersionResolver`), platform-specific asset matching, expected SHA-256 hash handoff for verified update downloads, an `htop`-style `UpdateScreen` integrated into Home & About, and a zero-dependency `TerminalMarkdownRenderer` supporting GFM styles, alerts, and clickable OSC 8 links.
+- **TUI Interaction, Settings Tabs & Clipboard Prefill:** Redesigned `SettingsScreen` with `htop` category tabs and a minimalist form layout; added cross-platform mouse hover tracking and taskbar/tab hover highlights across full-screen views; added dynamic terminal tab titles, startup clipboard URL prefill with lightweight `HEAD` downloadable probing, privacy notice bar, mouse onboarding hint with clickable resume arrows, macOS `Command+` shortcut labels, and alternate-screen scrollback artifact prevention.
+- **Privacy Masking, HTML Guard & Probing Resilience:** Added a synced `Mask Data` (`Yes`/`No`) toggle on Home and Confirm taskbars to redact signed URL query parameters and credentials; added MIME and payload-based HTML webpage detection with warning diagnostics in Confirm, Summary, History, and Logs; added incomplete signed CDN URL detection in probe advice and `HEAD` `400`/`403`/`404` fallback to `GET Range 0-0`.
+- **Fallback Naming & Network Fixes:** Exposed `FallbackFileNameStrategy` options in `.jsonc` settings mapped cleanly to `DownloadOption`; added macOS `IP_BOUND_IF` TUN bypass in `DirectNetworkConnector`; fixed connection telemetry to avoid reporting local proxy IPs and loopback RTTs.
+- **Build, Tests & Packaging:** Migrated to `.slnx`, upgraded NuGet packages and MSTest v4 assertions, and verified Unix `.tar.gz` executable bit preservation in CI/Release workflows.
 
 ### v1.1.0 — Introducing SwarmShift™, Adaptive Strategies, Cross-Platform UX & Telemetry Upgrade
 

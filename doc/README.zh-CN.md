@@ -108,18 +108,22 @@
 10. **🚦 无阻塞令牌桶限速与极简依赖 (Token Bucket Rate Limiter & Minimal Deps)**
     全局共享异步令牌桶限速器，支持下载途中实时热更新限速值并立即唤醒等待协程。整个核心库基于 **.NET 11**，仅依赖 **2** 个轻量 NuGet 包。
 
-### 🖥️ SuperDownload.ConsoleApp（零依赖终端界面）
+### 🖥️ SuperDownload.ConsoleApp（轻量级终端界面 & CLI）
 
-1. **🎨 零外部依赖的 htop 风格界面 (TrueColor TUI)**
-   拒绝重型 UI 框架，纯原生 ANSI 搭配行级差异刷新告别闪烁。内置双段式启动 HSL 渐变 Banner（`SuperDownload` + `SwarmShift™`）、可自定义底部任务栏配色（基于亮度自适应前景色对比度）、OSC 9;4 系统任务栏/终端标签页进度条、鼠标点击命中检测以及完整的键盘快捷键。
+1. **🎨 零 UI 框架依赖的 htop 风格界面 (TrueColor TUI)**
+   拒绝重型 UI 框架，纯原生 ANSI 搭配行级差异刷新告别闪烁。内置双段式启动 HSL 渐变 Banner（`SuperDownload` + `SwarmShift™`）、可自定义底部任务栏配色（基于亮度自适应前景色对比度）、OSC 9;4 系统任务栏/终端标签页进度条、动态终端标签页标题、鼠标点击与悬停高亮以及完整的键盘快捷键（macOS 显示 `Command+` 组合键）。
 2. **📊 实时速率图与系统仪表盘 (Live Speed Chart & Metrics)**
    内置线程安全环形缓冲区，渲染精致的 `▁▂▃▄▅▆▇█` 实时速率柱形图；同时提供统一的 `detail`/`simple` 双模式监控栏，实时展示 CPU、内存、线程数、句柄数、磁盘写入吞吐、GC 暂停占比、剩余空间、实时策略档位以及镜像健康度、对冲竞速与冷却状态。
-3. **🩺 三语智能错误诊断与 HTTP 响应详情视图 (Error Advisor & Response Inspector)**
-   将枯燥的网络异常、HTTP 状态码、TLS 证书错误、Captive Portal 劫持或磁盘不足，精准翻译为人话标题 + 可能原因 + 可执行排查建议 + 完整异常链（支持 `en-US` / `zh-CN` / `zh-TW`），并在任务确认页提供结构化 HTTP 响应头与重定向详情视图。
-4. **⚙️ 零闪烁内联交互与完整工作流 (Flicker-Free Workflow)**
-   支持在下载进行中无清屏内联调整限速，自带启动确认编辑、跨平台原生文件夹选择器、历史记录管理、内置日志查看器、终端能力诊断、三语本地化与双栏汇总报告页面，开箱即用。
-5. **📋 零依赖跨平台剪贴板与原生集成 (Cross-Platform Native Integration)**
-   `ConsoleApp` 实现了真正的**零第三方 NuGet 依赖**，完整支持 Windows、macOS 与 Linux 跨平台剪贴板读写、原生文件夹选择以及 Windows `PerMonitorV2` 高 DPI 感知，让发布包保持极致轻量化。
+3. **🩺 三语智能错误诊断、HTML 误下预警与 HTTP 响应详情视图**
+   将枯燥的网络异常、HTTP 状态码、TLS 证书错误、Captive Portal 劫持或磁盘不足，精准翻译为人话标题 + 可能原因 + 可执行排查建议 + 完整异常链（支持 `en-US` / `zh-CN` / `zh-TW`）；任务确认页提供结构化 HTTP 响应头与重定向详情视图，支持 `Mask Data` 一键隐藏签名链接敏感参数，并自动识别 HTML 网页响应发出预警。
+4. **⚙️ 零闪烁内联交互、分栏设置与内置自更新器**
+   支持在下载进行中无清屏内联调整限速，提供 `htop` 分类页签式设置界面、启动剪贴板 URL 自动探测预填、跨平台原生文件夹选择器、历史记录管理、内置日志查看器、终端能力诊断，以及集成 GitHub Releases 检查、`TerminalMarkdownRenderer` 发行说明渲染与 SHA-256 校验接力的更新界面。
+5. **💻 全功能 CLI 模式、跨平台剪贴板与原生集成**
+   界面层零第三方 UI 框架依赖，仅引入 `System.CommandLine` 提供完整的命令行模式（支持 `download`、`resume`、`config`、`history`、`update`、`about`、`completion` 子命令与 `curl` 参数透传），同时完整支持 Windows、macOS 与 Linux 跨平台剪贴板读写、原生文件夹选择以及 Windows `PerMonitorV2` 高 DPI 感知，让发布包保持极致轻量化。
+6. **📋 透明的剪贴板访问 (Transparent Clipboard Access)**
+   仅读取一次剪贴板用于检测可下载链接，并在屏幕上明确提示。
+7. **🙈 一键隐私脱敏 (One-Key Data Masking)**
+   直接在 TUI 底部栏按 `F6 Mask Data` 即可一键隐藏敏感路径、URL 或终端节点，方便安全分享截图或录屏。
 
 ---
 
@@ -152,7 +156,7 @@
 git clone https://github.com/OwenCoreX/SuperDownload.git
 cd SuperDownload
 
-# 直接运行零依赖控制台应用
+# 直接运行控制台应用
 dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ```
 
@@ -167,6 +171,15 @@ dotnet run --project src/SuperDownload.ConsoleApp -c Release
 ---
 
 ## 📰 更新日志
+
+### v1.2.0 — 全功能 CLI 模式、内置自更新器、交互式 TUI 与隐私安全升级
+
+- **全功能命令行模式 (`System.CommandLine`)：** 在交互式 TUI 之外新增完整的非交互式 CLI，支持 `download`、`resume`、`config`、`history`、`update`、`about` 与 `completion` 子命令，支持 `curl` 风格参数透传、多 Shell 自动补全脚本生成（`PowerShell`、`Bash`、`Zsh`、`Fish`）、三语帮助与状态提示、SSH/无头环境配置编辑回退以及跨平台非零退出码。详见 [命令行（CLI）使用指南](cli-usage.zh-CN.md)。
+- **内置更新检查与 Markdown 发行说明渲染：** 新增 GitHub Releases 更新检查（`SemVerVersion`、`AppVersionResolver`）、多平台发行包自动匹配与一键接力校验（Expected SHA-256 传递）、集成于主页与关于页面的 `htop` 风格 `UpdateScreen`，以及零依赖的 `TerminalMarkdownRenderer`（支持 GFM 样式、Alerts 提示块与 OSC 8 可点击链接）。
+- **TUI 交互、分栏设置与剪贴板预填：** 重构「设置」页面为 `htop` 分类页签 + 极简表单布局；新增跨平台鼠标悬停追踪与底部任务栏/页签悬停高亮；新增动态终端标签页标题、启动剪贴板 URL 轻量级 `HEAD` 探测预填、隐私提示栏、鼠标引导提示与可点击续传箭头、macOS `Command+` 快捷键显示，以及备用屏幕下滚动残影清理。
+- **隐私脱敏、HTML 误下预警与探测增强：** 在主页与确认页任务栏新增同步的 `Mask Data`（`Yes`/`No`）开关，用于遮蔽签名 URL 查询参数与凭据信息；新增基于 MIME 与负载内容的 HTML 网页响应检测，在确认、总结、历史与日志界面输出预警提示；增强探测失败建议中的不完整签名 CDN URL 识别，并在 `HEAD` 返回 `400`/`403`/`404` 时自动回退为 `GET Range 0-0` 探测。
+- **回退文件名策略与网络修复：** 在 `.jsonc` 设置中开放 `FallbackFileNameStrategy` 配置并映射至 `DownloadOption`；新增 macOS `IP_BOUND_IF` 物理网卡直连绕过 TUN 支持；修复连接遥测中误报本地代理 IP 与回环 RTT 的问题。
+- **工程化、测试与打包：** 迁移解决方案文件至 `.slnx`，升级 NuGet 依赖与 MSTest v4 断言，并在 CI/Release 工作流中校验 Unix `.tar.gz` 可执行权限位保留。
 
 ### v1.1.0 — 推出 SwarmShift™ 引擎、自适应下载策略、跨平台体验与遥测全面升级
 
