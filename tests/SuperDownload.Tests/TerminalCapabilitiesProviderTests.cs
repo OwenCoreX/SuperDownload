@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SuperDownload.ConsoleApp.Localization;
 using SuperDownload.ConsoleApp.UI;
+using SuperDownload.ConsoleApp.Updates;
 
 namespace SuperDownload.Tests;
 
@@ -221,7 +222,7 @@ public sealed class TerminalCapabilitiesProviderTests
         StringAssert.Contains(report, $"**{zh.AboutLabelFeatures}**");
         StringAssert.Contains(report, $"**{zh.AboutLabelEngine}**");
         StringAssert.Contains(report, "SwarmShift™");
-        Assert.AreEqual($"v{SuperDownload.ConsoleApp.Configuration.ConsoleAppConfigurationData.Version}", info.Version);
+        Assert.AreEqual(AppVersionResolver.ResolveDisplayVersion(typeof(AboutInfoProvider).Assembly), info.Version);
     }
 
     [TestMethod]

@@ -1,6 +1,5 @@
 using System;
 using System.Reflection;
-using SuperDownload.ConsoleApp.Configuration;
 
 namespace SuperDownload.ConsoleApp.Updates
 {
@@ -17,10 +16,11 @@ namespace SuperDownload.ConsoleApp.Updates
         {
             Assembly target = assembly ?? Assembly.GetEntryAssembly() ?? typeof(AppVersionResolver).Assembly;
             string? infoVersion = target.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            string? assemblyVersion = FormatAssemblyVersion(target.GetName().Version);
             return ResolveCurrentVersionFromInputs(
                 infoVersion,
-                ConsoleAppConfigurationData.VersionNumber,
-                ConsoleAppConfigurationData.Version);
+                assemblyVersion,
+                assemblyVersion);
         }
 
         /// <summary>
@@ -30,10 +30,16 @@ namespace SuperDownload.ConsoleApp.Updates
         {
             Assembly target = assembly ?? Assembly.GetEntryAssembly() ?? typeof(AppVersionResolver).Assembly;
             string? infoVersion = target.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            string? assemblyVersion = FormatAssemblyVersion(target.GetName().Version);
             return ResolveDisplayVersionFromInputs(
                 infoVersion,
-                ConsoleAppConfigurationData.VersionNumber,
-                ConsoleAppConfigurationData.Version);
+                assemblyVersion,
+                assemblyVersion);
+        }
+
+        private static string? FormatAssemblyVersion(Version? version)
+        {
+            return version is null ? null : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
         }
 
         internal static SemVerVersion ResolveCurrentVersionFromInputs(

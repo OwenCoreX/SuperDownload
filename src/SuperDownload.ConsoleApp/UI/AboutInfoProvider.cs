@@ -49,7 +49,9 @@ namespace SuperDownload.ConsoleApp.UI
         public const string ProjectName = "SuperDownload.ConsoleApp";
         public const string RepositoryUrl = "https://github.com/OwenCoreX/SuperDownload";
         public const string IssuesUrl = "https://github.com/OwenCoreX/SuperDownload/issues";
-        public static string CopyrightText => ConsoleAppConfigurationData.CopyrightInfo;
+        public static string CopyrightText =>
+            typeof(AboutInfoProvider).Assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright
+            ?? "Copyright (c) OwenCoreX (Core), 2026-2027, All rights reserved. Use MIT License.";
 
         /// <summary>
         /// Builds a fresh <see cref="AboutInfoSnapshot"/> for the current running application instance.
