@@ -1,5 +1,6 @@
 using System.Net;
 using System.Runtime.InteropServices;
+using SuperDownload.Core.Strings;
 
 namespace SuperDownload.Core.Models
 {
@@ -500,5 +501,24 @@ namespace SuperDownload.Core.Models
         /// 慢启动激活时的初始并发上限（默认 8，自动钳制在 1..64 范围内），防止启动瞬间连接风暴打满路由缓存或触发 CDN 限流。
         /// </summary>
         public int SlowStartInitialWorkers { get; init; } = 8;
+
+        /// <summary>
+        /// Fallback file naming mode used when the remote response and URL do not provide a valid file name (default: ShortGuid).
+        /// 当远端响应与 URL 均未提供有效文件名时的兜底命名模式（默认 ShortGuid）。
+        /// </summary>
+        public FallbackNameMode FallbackNameMode { get; init; } = FallbackNameMode.ShortGuid;
+
+        /// <summary>
+        /// Custom base file name used when <see cref="FallbackNameMode"/> is <see cref="FallbackNameMode.Custom"/> (default: "download").
+        /// 当 <see cref="FallbackNameMode"/> 为 <see cref="FallbackNameMode.Custom"/> 时使用的自定义基础文件名（默认 "download"）。
+        /// </summary>
+        public string FallbackCustomName { get; init; } = "download";
+
+        /// <summary>
+        /// Creates a stateless fallback file name generator delegate bound to this option instance.
+        /// 根据当前配置实例创建无状态的兜底文件名生成委托。
+        /// </summary>
+        public Func<string> CreateFallbackNameStrategy() =>
+            FallbackNameStrategies.CreateStrategy(FallbackNameMode, FallbackCustomName);
     }
 }

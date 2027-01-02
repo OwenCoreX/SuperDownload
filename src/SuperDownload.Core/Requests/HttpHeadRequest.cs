@@ -19,6 +19,7 @@ namespace SuperDownload.Core.Requests
         private readonly HttpClient _httpClient;
         private readonly TimeSpan _headerTimeout;
         private readonly int _maxRedirects;
+        private readonly Func<string> _fallbackNameStrategy;
 
         // SearchValues features underlying SIMD hardware acceleration optimization,
         // delivering extremely high search efficiency.
@@ -34,13 +35,18 @@ namespace SuperDownload.Core.Requests
                     .Distinct()
                     .ToArray());
 
-        public HttpHeadRequest(HttpClient httpClient, TimeSpan? headerTimeout = null, int maxRedirects = 10)
+        public HttpHeadRequest(
+            HttpClient httpClient,
+            TimeSpan? headerTimeout = null,
+            int maxRedirects = 10,
+            Func<string>? fallbackNameStrategy = null)
         {
             _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
             _headerTimeout = headerTimeout is TimeSpan t && t > TimeSpan.Zero
                 ? t
                 : TimeSpan.FromSeconds(30);
             _maxRedirects = Math.Clamp(maxRedirects, 1, 30);
+            _fallbackNameStrategy = fallbackNameStrategy ?? FallbackNameStrategies.ShortGuid;
         }
 
         /// <summary>
@@ -711,7 +717,7 @@ namespace SuperDownload.Core.Requests
             // 4. 兜底处理：如果仍未获取到（或清理完变为空），使用兜底文件名
             if (string.IsNullOrWhiteSpace(fileName))
             {
-                fallbackNameStrategy ??= FallbackNameStrategies.Default;
+                fallbackNameStrategy ??= _fallbackNameStrategy;
                 fileName = CleanFileName(fallbackNameStrategy());
             }
 

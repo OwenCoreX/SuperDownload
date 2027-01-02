@@ -32,8 +32,8 @@
     }
 
     /// <summary>
-    /// Strategies for generating fallback file names when the actual file name cannot be determined.
-    /// 当无法确定实际文件名时，用于生成兜底文件名的策略类。
+    /// Stateless strategies for generating fallback file names when the actual file name cannot be determined.
+    /// 当无法确定实际文件名时，用于生成兜底文件名的无状态策略集合。
     /// </summary>
     public static class FallbackNameStrategies
     {
@@ -44,28 +44,23 @@
         public const string UnknownFileTypeExtension = ".superdownload.unknown-filetype";
 
         /// <summary>
-        /// Gets or sets the currently active fallback name mode configured in settings.
-        /// 获取或设置设置中当前选中的兜底文件名生成模式。
+        /// Creates a fallback file name generator delegate for the given <paramref name="mode"/> and optional <paramref name="customName"/>.
+        /// 根据指定的兜底模式与可选自定义名称创建文件名生成委托。
         /// </summary>
-        public static FallbackNameMode CurrentMode { get; set; } = FallbackNameMode.ShortGuid;
-
-        /// <summary>
-        /// Gets or sets the custom file name template when Custom mode is selected.
-        /// 获取或设置当选择 Custom 模式时的自定义文件名模板（默认不含未知类型扩展名，逻辑中会自动追加）。
-        /// </summary>
-        public static string CustomName { get; set; } = "download";
-
-        /// <summary>
-        /// Strategy router: Returns the corresponding Func&lt;string&gt; delegate based on the configured CurrentMode.
-        /// 策略路由：根据设置里的 CurrentMode 自动返回对应的 Func&lt;string&gt; 委托。
-        /// </summary>
-        public static Func<string> Default => CurrentMode switch
+        public static Func<string> CreateStrategy(FallbackNameMode mode, string? customName = null) => mode switch
         {
             FallbackNameMode.NoDashGuid => NoDashGuid,
             FallbackNameMode.StandardGuid => StandardGuid,
-            FallbackNameMode.Custom => CustomString(CustomName),
+            FallbackNameMode.Custom => CustomString(customName),
             FallbackNameMode.ShortGuid or _ => ShortGuid
         };
+
+        /// <summary>
+        /// Generates a fallback file name immediately using the specified <paramref name="mode"/> and optional <paramref name="customName"/>.
+        /// 根据指定的兜底模式与可选自定义名称立即生成一个兜底文件名。
+        /// </summary>
+        public static string Generate(FallbackNameMode mode, string? customName = null) =>
+            CreateStrategy(mode, customName)();
 
         /// <summary>
         /// Higher-Order Function that accepts a custom name and returns a delegate that produces the name with the unknown file type extension appended.
@@ -79,8 +74,11 @@
         /// A function that returns the formatted file name string.
         /// 返回格式化后文件名字符串的函数。
         /// </returns>
-        public static Func<string> CustomString(string customName) => () =>
-            (string.IsNullOrWhiteSpace(customName) ? "download" : customName) + UnknownFileTypeExtension;
+        public static Func<string> CustomString(string? customName)
+        {
+            string normalized = string.IsNullOrWhiteSpace(customName) ? "download" : customName.Trim();
+            return () => normalized + UnknownFileTypeExtension;
+        }
 
         /// <summary>
         /// Generates a fallback file name using a standard GUID format with hyphens.

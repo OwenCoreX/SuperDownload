@@ -125,7 +125,11 @@ namespace SuperDownload.Core.Services
 
             _logger.LogInformation("Probing remote metadata for {Url}.", url);
 
-            var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout, _option.MaxAutomaticRedirections);
+            var headRequest = new HttpHeadRequest(
+                _probeHttpClient,
+                _option.HeaderTimeout,
+                _option.MaxAutomaticRedirections,
+                _option.CreateFallbackNameStrategy());
             long probeStart = Stopwatch.GetTimestamp();
             HttpHeadRequestItem headItem = await headRequest.GetHeadAsync(url, cancellationToken).ConfigureAwait(false);
             double probeElapsedMs = Stopwatch.GetElapsedTime(probeStart).TotalMilliseconds;
@@ -284,7 +288,11 @@ namespace SuperDownload.Core.Services
         {
             try
             {
-                var headRequest = new HttpHeadRequest(_probeHttpClient, _option.HeaderTimeout, _option.MaxAutomaticRedirections);
+                var headRequest = new HttpHeadRequest(
+                    _probeHttpClient,
+                    _option.HeaderTimeout,
+                    _option.MaxAutomaticRedirections,
+                    _option.CreateFallbackNameStrategy());
                 long probeStart = Stopwatch.GetTimestamp();
                 HttpHeadRequestItem probe = await headRequest.GetHeadAsync(mirrorUrl, cancellationToken).ConfigureAwait(false);
                 double latencyMs = Stopwatch.GetElapsedTime(probeStart).TotalMilliseconds;
