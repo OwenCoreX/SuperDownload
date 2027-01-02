@@ -166,8 +166,6 @@ namespace SuperDownload.ConsoleApp.Configuration
             settings.FallbackCustomName = ConsoleAppSettings.NormalizeFallbackCustomName(settings.FallbackCustomName);
             settings.TaskbarColor = UI.UIColors.NormalizeHexRgb(settings.TaskbarColor);
 
-            FallbackNameStrategies.CurrentMode = ConsoleAppSettings.ParseFallbackNameMode(settings.FallbackNameMode);
-            FallbackNameStrategies.CustomName = settings.FallbackCustomName;
             UI.UIColors.ApplyTaskbarColor(settings.TaskbarColor);
             UI.TerminalTitle.SetEnabled(settings.EnableTerminalTitle);
         }

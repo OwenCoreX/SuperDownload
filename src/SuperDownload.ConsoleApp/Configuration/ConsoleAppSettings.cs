@@ -205,7 +205,9 @@ namespace SuperDownload.ConsoleApp.Configuration
                 CustomHeaders = d.CustomHeaders is { Count: > 0 }
                     ? new Dictionary<string, string>(d.CustomHeaders, StringComparer.OrdinalIgnoreCase)
                     : null,
-                AllowInsecureTls = d.AllowInsecureTls
+                AllowInsecureTls = d.AllowInsecureTls,
+                FallbackNameMode = ParseFallbackNameMode(FallbackNameMode),
+                FallbackCustomName = NormalizeFallbackCustomName(FallbackCustomName)
             };
 
             if (strategy != DownloadStrategy.Custom)
